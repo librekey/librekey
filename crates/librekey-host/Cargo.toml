@@ -3,12 +3,8 @@ name = "librekey-host"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Host-side simulator and test harness for librekey-core"
+description = "Host-side test harness for librekey-core (VirtualAuthenticator, HostPlatform)"
 
 [dependencies]
 librekey-core = { workspace = true, features = ["memory-storage"] }
 p256.workspace = true
-
-[[bin]]
-name = "librekey-sim"
-path = "src/bin/librekey-sim.rs"

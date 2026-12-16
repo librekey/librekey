@@ -19,8 +19,10 @@
   getNextAssertion (allowList and discoverable credentials), clientPIN
   protocol 1 and 2 (8 retries, PIN blocking), reset, credProtect levels 1–3,
   resident credentials (16 slots), snapshot state persistence.
-* Host simulator + CLI (`librekey-host`, `librekey-sim info|demo`), 11
-  end-to-end protocol tests, 14 core unit tests, crypto known-answer tests.
+* Host test harness (`librekey-host`: `VirtualAuthenticator`, `HostPlatform`,
+  CBOR value tree), 26 integration tests (flows 11, ui_pin 10, router 5) and
+  14 core unit tests, crypto known-answer tests. The user-facing desktop
+  simulator lives in the sibling project `librepass` (reuses `librekey-core`).
 * CH32V203 chip layer: power-loss-safe two-bank flash credential store
   (10 host tests with NOR-semantics fake flash), entropy source (UID + ADC /
   timer jitter → SHA-256 DRBG), USB identity + FIDO HID report descriptor.

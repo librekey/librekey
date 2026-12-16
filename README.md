@@ -25,8 +25,8 @@ crates/
   librekey-ui/       Pure-logic board UI: 4x3 keypad scanner (debounce/long
                      press), PIN entry, settings menu, SSD1306 128x64
                      framebuffer, 5x7 font and screen renderers
-  librekey-host/     Host-side simulator, CBOR value tree, integration tests,
-                     and the `librekey-sim` CLI
+  librekey-host/     Host-side test harness: VirtualAuthenticator, HostPlatform,
+                     CBOR value tree, integration tests
 chips/
   ch32v203/          CH32V203 chip layer: power-loss-safe flash credential store
                      (generic over a tiny PageFlash trait, host-testable) and
@@ -70,14 +70,13 @@ cargo test -p librekey-host
 
 # Flash credential-store tests (host fake flash with CH32V203 erase pattern)
 cargo test -p librekey-ch32v203
-
-# Interactive simulator: info / demo (makeCredential -> getAssertion -> verify)
-cargo run -p librekey-host --bin librekey-sim -- info
-cargo run -p librekey-host --bin librekey-sim -- demo
 ```
 
-`librekey-sim demo` prints the credential ID, sign counter and verifies the
-returned ES256 assertion signature against the credential public key.
+The user-facing desktop simulator lives in the sibling project
+[`librepass`](../librepass) (reuses `librekey-core`; encrypted vault, WebAuthn
+register/login, TCP + virtual HID transports). `librekey-host` in this
+repository is only the test harness (`VirtualAuthenticator` + `HostPlatform`)
+used by the integration tests.
 
 ## Build the CH32V203 firmware
 

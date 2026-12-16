@@ -67,6 +67,10 @@
 * 核心 `Router::tick`：无 pending 时也轮询 `Platform::poll_user`（空闲轮询），让板级菜单/键盘/toast 生效；空闲期返回的事件被核心忽略；`HostPlatform::poll_user` 在无 prompt 时不消费脚本事件（新增 1 项 router 测试）。
 * 文档：`docs/ch32v203.md` 新增「Board UI: keypad + SSD1306 OLED」接线、按键表、界面、菜单动作与上板核对项。
 
+### 模拟器定位调整
+* 桌面模拟器（GUI/CLI、加密 vault、WebAuthn 流程、TCP/虚拟 HID 传输）由兄弟项目 `librepass`（`../librepass`，直接复用 `librekey-core`）承担。
+* 本仓库已移除 `librekey-sim` CLI；`librekey-host` 仅保留为测试夹具（`VirtualAuthenticator`、`HostPlatform`、`value` CBOR 树与集成测试），并作为移植参考实现。
+
 ## 资源占用（CH32V203RBT6，release）
 
 `cargo build -p librekey-fw-ch32v203 --release --target riscv32imc-unknown-none-elf --offline` 产物 `librekey-ch32v203`：

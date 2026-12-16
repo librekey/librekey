@@ -1,10 +1,12 @@
-//! Host-side simulator and test harness for `librekey-core`.
+//! Host-side test harness for `librekey-core`.
 //!
 //! Provides a deterministic [`HostPlatform`] (seeded DRBG + scripted user
 //! events + recorded prompts) and a [`VirtualAuthenticator`] that speaks
 //! CTAPHID over an in-memory 64-byte-report "USB cable", exactly like the
-//! firmware's host would. Used by integration tests, the `librekey-sim` CLI
-//! and as a reference implementation for writing a chip port.
+//! firmware's host would. Used by integration tests and as a reference
+//! implementation for writing a chip port. The user-facing desktop simulator
+//! lives in the sibling project `librepass` (`../librepass`), which reuses
+//! `librekey-core` directly.
 
 use std::collections::VecDeque;
 

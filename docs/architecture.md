@@ -122,10 +122,14 @@ state.
   in fresh input.
 * `sign_der` uses RFC 6979 deterministic ECDSA via `p256::ecdsa::SigningKey`.
 
-## Host simulator (`librekey-host`)
+## Host test harness (`librekey-host`)
 
-* `HostPlatform`: seeded DRBG + scripted user presence (`auto_present` or a
-  `Presence` value set by tests).
+* `HostPlatform`: seeded DRBG + scripted user presence (`auto_present` or
+  queued events pushed by tests). The user-facing desktop simulator is the
+  sibling project `librepass`, which uses `librekey-core` directly.
+* `tests/router.rs`: 5 tests for multi-transport routing (channel isolation,
+  busy, cancelled origins, delayed responses, WINK) plus idle platform poll.
+* `tests/ui_pin.rs`: 10 tests for prompt/event UI behaviour and onboard PIN.
 * `VirtualAuthenticator`: speaks CTAPHID over an in-memory 64-byte-report
   "USB cable" (`init`, `transact`, `send_message`/`pump`, `ctap2`,
   `get_info`, `storage_snapshot`), with a virtual clock advanced per pump.
