@@ -18,7 +18,7 @@
 | P5：高级 UI（WYSIWYS、解绑 BLE 实操、更多设置项） | 🟡 部分完成 | `089a1fa` | 设置菜单骨架/改 PIN 已落地；WYSIWYS 展示与解绑 BLE 动作待 BLE 后端 |
 | 板抽象重构：`librekey-board` + `boards/*` | ✅ 已完成（编译链接通过，未上真实硬件） | `87d8523` | 芯片/存储/外设（输入、LCD/OLED、LED、指纹、控制台）分层；`ButtonPlatform`/`KeypadOledPlatform` 泛型化；CH32V203 与 ESP32-C3 固件 `board.rs` 移除，逻辑迁入板级 crate；host 新增 19 项测试 |
 | 开发工具：`justfile` + 打包脚本 | ✅ 已完成（打包已验证，烧录仅验证缺工具提示） | `148223f` | `just doctor/test/build/size/package/flash-ch32/flash-ch32-wlink/flash-esp32/monitor-esp32/clean`；`scripts/package.sh` 生成 `dist/librekey-<version>-<rev>.tar.gz`（CH32 ELF/BIN/HEX、ESP32 ELF 及有 espflash 时的 merged bin、BUILD-INFO、SHA256SUMS） |
-| 原理图/架构图：KDL 文本定义 + SVG/PNG 渲染 | ✅ 已完成（三张图已渲染检查，未做物理 PCB 校验） | 待填 | 新 host crate `librekey-schematic`（官方 `kdl` 6.7.1）；`docs/schematics/*.kdl` 定义 CH32V203 参考板、ESP32-C3 devkit、架构总览，`just schematics` 输出 SVG + PNG（本机 headless Chrome 栅格化） |
+| 原理图/架构图：KDL 文本定义 + SVG/PNG 渲染 | ✅ 已完成（三张图已渲染检查，未做物理 PCB 校验） | `fe92385` | 新 host crate `librekey-schematic`（官方 `kdl` 6.7.1）；`docs/schematics/*.kdl` 定义 CH32V203 参考板、ESP32-C3 devkit、架构总览，`just schematics` 输出 SVG + PNG（本机 headless Chrome 栅格化） |
 
 最新测试计数：core 14、host 32（flows 11 + ui_pin 10 + router 5 + ble_frames 6）、ch32v203 10、librekey-store 10、librekey-ble 20（packet/policy/frame 11 + fido 9）、librekey-ui 17、librekey-board 17（button_platform 6 + keypad_oled_platform 11）、board-ch32v203-ref 1、board-esp32c3-devkit 1、librekey-schematic 8（KDL 解析 3 + SVG 渲染 4 + 仓库 KDL 回归 1），共 **120** 项，全部通过（`cargo test --workspace --offline --exclude librekey-fw-esp32c3`；ESP32-C3 固件为 RISC-V `no_main` 且 `esp-hal` 与 `ch32-hal` 的 `critical-section` restore-state feature 冲突，host 测试需排除）。
 
