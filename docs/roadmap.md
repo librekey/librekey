@@ -8,6 +8,11 @@
   + `Router` (USB + BLE, isolated channels, cross-transport busy/CANCEL), and
   the `librekey-ble` crate (`BleBackend`, GATT report split/assembly,
   `BleSecurityPolicy`, companion frame protocol + ACK/retransmit tracker).
+* Board UI (`089a1fa`): `librekey-ui` pure logic (4x3 keypad scanner with
+  debounce/long-press, PIN entry, settings menu, SSD1306 128x64 framebuffer +
+  5x7 font + renderers) and CH32V203 firmware integration (PC0–PC6 keypad,
+  PB8/PB9 I2C1 SSD1306, PA0/PA2 buttons, onboard PIN mode by default, long-# 
+  menu with Change PIN and Unpair BLE placeholder). 17 new host tests.
   See [`development-progress.md`](development-progress.md) for details.
 * Portable `no_std` CTAPHID + CTAP2 core (`librekey-core`) with:
   getInfo, makeCredential (`none` attestation, ES256), getAssertion /
@@ -20,18 +25,19 @@
   (10 host tests with NOR-semantics fake flash), entropy source (UID + ADC /
   timer jitter → SHA-256 DRBG), USB identity + FIDO HID report descriptor.
 * CH32V203RBT6 firmware: embassy-executor + embassy-usb HID over `ch32-hal`,
-  5 ms ticker, button/LED platform, 96 MHz HSI clock. Release image ~93 KiB
-  (fits the 112 KiB code region).
+  5 ms ticker, button/LED/keypad/OLED platform, 96 MHz HSI clock. Release
+  image ~108.6 KiB (fits the 112 KiB code region with ~3.4 KiB spare).
 
 ## Next
 
 > The input-confirmation, on-device PIN, BLE transport (backend-agnostic:
 > companion BLE MCU or native MCU BLE) and multi-transport routing work is
 > designed in [`design-input-pin-ble.md`](design-input-pin-ble.md) (phases P1-P5);
-> P1–P3 and the P4a BLE common layer are implemented, see
-> [`development-progress.md`](development-progress.md). Remaining: companion
-> BLE MCU firmware + CH32V203 UART backend, native BLE backend (CH32V208),
-> board keypad/OLED drivers, P5, and hardware bring-up.
+> P1–P3, the P4a BLE common layer and the board UI (keypad + OLED + menu) are
+> implemented, see [`development-progress.md`](development-progress.md).
+> Remaining: companion BLE MCU firmware + CH32V203 UART backend, native BLE
+> backend (CH32V208), WYSIWYS menus/unpair action (P5), and real-hardware
+> bring-up of USB + board UI.
 
 ### Hardware bring-up (CH32V203)
 * Flash and run on a real CH32V203RBT6 board; verify USB enumeration, browser

@@ -22,6 +22,9 @@ crates/
   librekey-ble/      Backend-agnostic BLE building blocks (BleBackend seam,
                      GATT report split/assembly, pairing/security policy,
                      companion MCU frame protocol)
+  librekey-ui/       Pure-logic board UI: 4x3 keypad scanner (debounce/long
+                     press), PIN entry, settings menu, SSD1306 128x64
+                     framebuffer, 5x7 font and screen renderers
   librekey-host/     Host-side simulator, CBOR value tree, integration tests,
                      and the `librekey-sim` CLI
 chips/
@@ -31,7 +34,9 @@ chips/
                      FIDO HID report descriptor)
 firmware/
   ch32v203/          Bare-metal firmware: embassy-executor + embassy-usb HID,
-                     ticker, button/LED platform
+                     ticker, board platform (4x3 keypad PC0-PC6, SSD1306 OLED
+                     on I2C1 PB8/PB9, buttons PA0/PA2, LED PC13), onboard PIN
+                     mode enabled by default, long-# settings menu
 docs/                Architecture, porting guide, CH32V203 notes, design,
                      development progress, roadmap
 ```
