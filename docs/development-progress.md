@@ -13,11 +13,11 @@
 | P3：传输拆分与 Router | ✅ 已完成 | `96cb74c` | `CtapHidLink` 独立 + `Authenticator` 引擎 outbox + `Router`（USB + BLE 链路）；4 项新测试 |
 | P4a：BLE 公共层 | ✅ 已完成 | `91e3597` | `librekey-ble`：`BleBackend`、GATT 分片/重组、`BleSecurityPolicy`、伴生帧协议 + `AckTracker`；11 项新测试 |
 | P4a：伴生 MCU 固件 + CH32V203 UART 接入 | ⏳ 未开始 | — | 需要 CH582/CH592 目标板与 SDK，见下文「下一步」 |
-| P4b：BLE 内置后端（CH32V208 等） | ⏳ 未开始 | — | 需要选定芯片并封装其 BLE C SDK |
+| P4b：BLE 内置后端（ESP32-C3 先行） | ✅ 已完成（编译链接通过，未上真实硬件） | 本轮提交 | `chips/esp32c3` + `firmware/esp32c3`：esp-radio BLE + trouble-host GATT（0xFFFD）/SMP 配对、`NativeBle: BleBackend`、`CtapBleBridge` 复用 Router；ESP32-C 家族共用代码；详见 [`esp32c3.md`](esp32c3.md) |
 | 板级 UI：3×4 键盘 + SSD1306 OLED + 设置菜单 | ✅ 已完成（未上真实硬件） | `089a1fa` | `librekey-ui` 纯逻辑（17 项测试）+ 固件 `board.rs`；改 PIN 可用，解绑 BLE 为占位提示 |
 | P5：高级 UI（WYSIWYS、解绑 BLE 实操、更多设置项） | 🟡 部分完成 | `089a1fa` | 设置菜单骨架/改 PIN 已落地；WYSIWYS 展示与解绑 BLE 动作待 BLE 后端 |
 
-最新测试计数：core 14、host 26（flows 11 + ui_pin 10 + router 5）、ch32v203 10、librekey-ble 11、librekey-ui 17，共 **78** 项，全部通过（`cargo test --workspace --offline`）。
+最新测试计数：core 14、host 32（flows 11 + ui_pin 10 + router 5 + ble_frames 6）、ch32v203 10、librekey-store 10、librekey-ble 20（packet/policy/frame 11 + fido 9）、librekey-ui 17，共 **93** 项，全部通过（`cargo test --workspace --offline --exclude librekey-fw-esp32c3`；ESP32-C3 固件为 RISC-V `no_main` 且 `esp-hal` 与 `ch32-hal` 的 `critical-section` restore-state feature 冲突，host 测试需排除）。
 
 ## 各阶段完成内容
 
@@ -67,6 +67,26 @@
 * 核心 `Router::tick`：无 pending 时也轮询 `Platform::poll_user`（空闲轮询），让板级菜单/键盘/toast 生效；空闲期返回的事件被核心忽略；`HostPlatform::poll_user` 在无 prompt 时不消费脚本事件（新增 1 项 router 测试）。
 * 文档：`docs/ch32v203.md` 新增「Board UI: keypad + SSD1306 OLED」接线、按键表、界面、菜单动作与上板核对项。
 
+### P4b — ESP32-C3 原生 BLE 后端（2026-12-17，未上真实硬件）
+* **共享存储 crate**：把 CH32V203 的双 bank 快照存储抽为 `crates/librekey-store`（`no_std`、10 项 host 测试，含 NOR 语义假 flash）；`chips/ch32v203/src/store.rs` 变薄 shim（按 feature 给出 `FLASH_BYTES`/`STORE_OFFSET`），CH32V203 固件回归通过。
+* **BLE 公共层扩展 `librekey-ble`**：
+  * 新模块 `fido`：FIDO over BLE 常量/UUID、`FidoFrameAssembler`（首片 `CMD(bit7=1)|HLEN|LLEN|data`，续片 `SEQ 0..0x7F`；错序/超长报错并复位；允许空帧）、`FidoFrameSplitter`（按 `min(ATT_MTU-3, 512)` 分片）、`CtapBleBridge`（见下）、`HostOutcome`、`build_hid_reports`；9 项新单测（`librekey-ble` 共 20 项）。
+  * `CtapBleBridge`：BLE 侧对只认 CTAPHID 的 `Router` 做适配——连接时 `link_up()` 发一次合成 CTAPHID `INIT` 取 CID；主机 `MSG(0x83)` ↔ CTAPHID `CBOR(0x10)`、`CANCEL(0xBE)` ↔ `0x11`、`PING(0x81)` 本地回显、`KEEPALIVE(0x82)` ↔ CTAPHID `0x3B`（1=处理中，2=需要触摸）、`ERROR(0xBF)` ↔ `0x3F`（取消 `0x2D` 映射为载荷 `[0x2D]` 的 MSG 帧）。`librekey-core` 零改动。
+  * `BleBackend` 新增默认方法 `pairing_passkey(u32)`（KeyboardOnly/Passkey Entry 本地输入 6 位码），`lib.rs` 重导出 `BleSecurityPolicy`/`PolicyAction` 与 `fido` 类型。
+* **host 端到端测试**：`crates/librekey-host/tests/ble_frames.rs` 6 项，经真实 `Router` 验证 PING 本地回显、MSG `getInfo` 往返、大帧/大 PING、未知命令、空 MSG、重连重建合成通道。
+* **芯片层 `chips/esp32c3`（`librekey-esp32c3`）**：
+  * `store.rs`：re-export `librekey-store`，C3 几何 `SECTOR_SIZE=4096`、`STORE_BYTES=16 KiB`（双 bank 各 8 KiB = 2 个扇区），const assert 对齐。
+  * `hw.rs`：`Entropy`（`esp_hal::rng::Rng` 硬件 RNG）、`HwFlash`（`FlashRegion` → `PageFlash`：`read/write` 相对分区偏移，`erase` 擦除 4 KiB 扇区；只擦非活动 bank）。
+  * `ble.rs`：`NativeBle: BleBackend`（静态 embassy-sync 通道 `RX_REPORTS`(4)/`TX_REPORTS`(16)/`CONTROLS`(8) + `Signal`：`ADV_CHANGED`/`PAIRING_IO`/`PASSKEY_INPUT`/`UNBIND`）；`FidoService`（`0xFFFD`：control_point 512B write/无响应写 authenticated、status notify authenticated、control_point_length `[0x00,0x02]` 读、revision_bitfield `0x20` 读/写）；`#[gatt_server(attribute_table_size = 32, connections_max = 1)]`；`peripheral_task`（默认不广播，等待发现窗口→可连接广播 `0xFFFD`+`LibreKey-C3`→accept→挂 GATT server→`link_up` 注入合成 INIT→未加密则 `request_security()`→`connected_loop`）；`connected_loop` 处理 GATT 写（先 `accept().send().await`，再校验 `secure_link()` = encrypted && authenticated）、`PassKeyInput`（`PairingPasskeyInput`→`pairing_io`→`pass_key_input(code)`/超时 `pass_key_cancel`）、`PassKeyConfirm/Display`（仅 DisplayYesNo 确认，否则取消）、`Encrypted`/`PairingComplete`/`PairingFailed`/`BondLost` 上报 `CONTROLS`、`UNBIND`→`clear_bonds`（`remove_bond_information` 循环清 RAM 绑定表）；`run(controller, resources, address)` 构建 trouble-host 栈（`IoCapabilities::KeyboardOnly`、静态随机地址）并 join runner 与 `peripheral_task`。
+* **固件 `firmware/esp32c3`（bin `librekey-esp32c3`）**：
+  * `partitions.csv`（4 MiB）：`nvs`、`phy_init`、`factory` app 2 MiB @0x10000、`storage` custom `0x40/0x00` 16 KiB。
+  * `board.rs`：`BoardPlatform`（GPIO9 BOOT 按钮：触摸提示下降沿→`Confirm`；空闲下降沿→`take_discovery_request()` 打开 60 s 发现窗口；无 OLED/键盘/LED，`PromptKind::Pin` 不回答 → 走 clientPIN 模式 `uv_mode=false`）。
+  * `main.rs`：`esp_hal::main` + embassy `join`：`ble::run` 与 10 ms `device_loop`；`device_loop` 用 `Router::new(FlashStore, BoardPlatform)` + `NativeBle` + `BleSecurityPolicy::new(KeyboardOnly)`，依次处理控制事件→策略动作（含 `PairingPasskeyInput` 时在 USB Serial/JTAG 控制台提示输入 6 位配对码，30 s 超时）、发现窗口超时、BOOT 请求开窗、BLE 报告进 Router、Router 出站包发 BLE（满时保留 1 个 pending 包回压重试）。
+  * 启动：`ClockConfig`（`CpuClock::max` + `BleLpClkConfig::Xtal`）、64 KiB `esp_alloc` 堆、`esp_rtos::start(timg0.timer0)`、`Flash` 放入 `StaticCell` 读取分区表找到 `storage` 分区、`UsbSerialJtag` 异步控制台（GPIO19/18）、`BleConnector::new(peripherals.BT, Config::default().with_modem_sleep(false))` + `ExternalController::<_,1>::new`、硬件 RNG 生成静态随机地址（最高两位置位）。
+  * 构建：`firmware/esp32c3/build.rs` 给 bin 加 `-Tlinkall.x`（`esp-bootloader-esp-idf` 负责渲染 memory.x/链接脚本到 OUT_DIR）。依赖要点：`esp-backtrace` 需 `println`+`panic-handler`，`esp-println` 需 `jtag-serial`，`esp-bootloader-esp-idf` 需 `unstable-hal`。
+* **文档**：新增 [`esp32c3.md`](esp32c3.md)；更新 [`design-input-pin-ble.md`](design-input-pin-ble.md) §5.1/§5.3/§5.4/§8/§9；`architecture.md`、`roadmap.md`、`README.md`、`ch32v203.md` 同步。
+* **已知限制**：绑定只存 trouble-host 内存表（重启需重配对；`unbind_all` 清 RAM 表）；BLE 地址是每启动一次的静态随机地址而非 RPA；无屏/无键盘/无 LED（配对码走串口控制台，UV 走 clientPIN）；`librekey-core` CTAPHID 位约定与规范相反（既有问题，未改 core，BLE 不受影响）；尚未在真实 ESP32-C3 开发板上验证。
+
 ### 模拟器定位调整
 * 桌面模拟器（GUI/CLI、加密 vault、WebAuthn 流程、TCP/虚拟 HID 传输）由兄弟项目 `librepass`（`../librepass`，直接复用 `librekey-core`）承担。
 * 本仓库已移除 `librekey-sim` CLI；`librekey-host` 仅保留为测试夹具（`VirtualAuthenticator`、`HostPlatform`、`value` CBOR 树与集成测试），并作为移植参考实现。
@@ -86,16 +106,35 @@
 
 相比板级 UI 前（98342 B / .bss 13400 B）：代码 +12.9 KiB（键盘/PIN/菜单状态机、字体与渲染器、SSD1306 驱动、I/O 映射），RAM +2.6 KiB（128×64 帧缓冲 1 KiB + 影子 1 KiB + 路由器增长 176 B + 发送缓冲）。字体/渲染器若需进一步压缩，可把 `glyph` 改为更小的分段查表或去掉部分符号。C8T6（64 KiB flash）仍放不下。
 
+## 资源占用（ESP32-C3，release）
+
+`cargo build -p librekey-fw-esp32c3 --release --target riscv32imc-unknown-none-elf` 产物 `librekey-esp32c3`：
+
+| 区段 | 大小 (B) |
+| --- | --- |
+| `.text` | 407682 |
+| `.rodata` | 58616 |
+| `.rwtext` | 5772 |
+| `.data` | 8096 |
+| `.bss` | 101732 |
+| Total（llvm-size -A） | **936363**（factory 分区 2 MiB，含 Wi-Fi/BLE ROM blob） |
+
+`.bss` 含 64 KiB `esp_alloc` 堆与 trouble-host `HostResources`；ESP32-C3 有 400 KiB SRAM。
+
 ## 复现命令
 
 ```sh
-cargo test --workspace --offline
+cargo test --workspace --offline --exclude librekey-fw-esp32c3
 cargo build -p librekey-fw-ch32v203 --release --target riscv32imc-unknown-none-elf --offline
+cargo check -p librekey-esp32c3 --target riscv32imc-unknown-none-elf
+cargo build -p librekey-fw-esp32c3 --release --target riscv32imc-unknown-none-elf
 ```
 
 ## 下一步
 
-1. **真实硬件验证 + 用户验收**（板级 UI）：按 `docs/ch32v203.md` 的接线与上板清单，确认 PC0–PC6 矩阵键位/极性、PB8/PB9 I2C1 重映射 OLED 地址（0x3C/0x3D 可选）、PA0/PA2 极性；走通 `getInfo`（`uv=true, clientPin=false`）→ 首次设 PIN → 触摸确认 → PIN 验证 → 菜单改 PIN；记录实测现象与按键手感/去抖时间是否需调整。
-2. **P4a 伴生后端落地（硬件）**：在 CH582/CH592 上实现伴生固件（FIDO BLE GATT 服务 + LE Secure Connections + 绑定 Flash + `frame.rs` 协议与 `AckTracker`）—— 与主控共用同一帧格式；主控侧在 `chips/ch32v203` 实现 `CompanionBle`（USART1 RX/TX 中断 + `FrameDecoder` + `BleReportAssembler` + `BleBackend`），固件接入第二个链路并用 `Router::on_report(TransportId::Ble, ..)` / `next_packet(TransportId::Ble, ..)` 驱动，并把菜单 `Unpair BLE` 的 `NO BLE` 占位替换为真实 `unbind_all` 动作 + 结果 toast。需要先确定伴生芯片选型与 UART 引脚/波特率。
-3. **P4b 内置后端**：新增 `chips/ch32v208`，用其 BLE C SDK 封装 `NativeBle: BleBackend`（GATT 回调、`SECURITY_STATE`、SMP 配对回调、独立绑定 Flash 区），复用 `librekey-ble` 与 `Router`，core 不改。
-4. **P5 高级 UI**：触摸确认界面展示更多 WYSIWYS 信息（用户名、create/get 区分），菜单项可扩展（解绑需 BLE 后端、可选重置提示），必要时把 UI 文本加入英文/中文切换或图标。
+1. **ESP32-C3 真实硬件验收**：`espflash flash --monitor --partition-table firmware/esp32c3/partitions.csv target/riscv32imc-unknown-none-elf/release/librekey-esp32c3` 烧录；按 `docs/esp32c3.md` 的上板清单确认串口横幅、BOOT 开 60 s 窗口、`LibreKey-C3` 广播、Passkey Entry 串口输码、配对加密后 `BLE host connected (bonded, encrypted)`，并用 FIDO2 BLE 客户端走通 `getInfo`/`makeCredential`/`getAssertion`/`reset`。
+2. **ESP32-C3 收尾**：trouble-host 绑定持久化（`BondInformation` 存 `storage` 分区或独立 `bond` 分区）、RPA/IRK 地址轮换、按需接 WS2812 LED / OLED 键盘板（DisplayYesNo Numeric Comparison）；验证 ESP32-C2/C6 只需换 chip feature 与引脚/target。
+3. **真实硬件验证 + 用户验收**（CH32V203 板级 UI）：按 `docs/ch32v203.md` 的接线与上板清单，确认 PC0–PC6 矩阵键位/极性、PB8/PB9 I2C1 重映射 OLED 地址（0x3C/0x3D 可选）、PA0/PA2 极性；走通 `getInfo`（`uv=true, clientPin=false`）→ 首次设 PIN → 触摸确认 → PIN 验证 → 菜单改 PIN。
+4. **P4a 伴生后端落地（硬件）**：在 CH582/CH592 上实现伴生固件（FIDO BLE GATT 服务 + LE Secure Connections + 绑定 Flash + `frame.rs` 协议与 `AckTracker`），主控侧在 `chips/ch32v203` 实现 `CompanionBle`（USART1 + `FrameDecoder` + `BleReportAssembler` + `BleBackend`），固件接入第二链路并把菜单 `Unpair BLE` 占位替换为真实 `unbind_all`。
+5. **CTAPHID 位约定疑点**：确认是否修正 `librekey-core` `CtapHidLink` 的初始/续包 bit7 约定（与规范相反，影响真实 USB 主机互操作），修正后同步更新 bridge 适配与测试。
+6. **P5 高级 UI**：触摸确认界面展示更多 WYSIWYS 信息（用户名、create/get 区分），菜单项可扩展（解绑 BLE 后端、重置提示），英文/中文切换或图标。

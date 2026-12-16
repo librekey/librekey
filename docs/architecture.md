@@ -47,8 +47,24 @@ Snapshot semantics:
 The core serializes the whole state (PIN hash/retries, up to 16 credentials,
 sequence counter) into a single snapshot of at most `MAX_STATE_LEN = 4096`
 bytes and commits it on every change. `FlashStore` in
-`chips/ch32v203/src/store.rs` implements these semantics on a two-bank
-append log; see `docs/ch32v203.md` for the on-flash format.
+`crates/librekey-store` implements these semantics on a two-bank append log
+(shared by all flash-backed chips; `chips/ch32v203/src/store.rs` and
+`chips/esp32c3/src/store.rs` are thin geometry shims); see `docs/ch32v203.md`
+for the on-flash format.
+
+### Chip ports
+
+| Crate | Chip | Transport | Notes |
+| --- | --- | --- | --- |
+| `chips/ch32v203` + `firmware/ch32v203` | WCH CH32V203RBT6 (RV32IMAC, 128 KiB flash) | USB HID (`embassy-usb` + `ch32-hal`) | keypad/OLED board UI, onboard PIN (`librekey-ui`), 16 KiB credential store |
+| `chips/esp32c3` + `firmware/esp32c3` | Espressif ESP32-C3 (RV32IMC, 4 MiB flash, BLE 5.0 only, no USB-OTG) | BLE FIDO CTAP2 GATT service (`0xFFFD`) via `esp-radio` BLE controller + `trouble-host` 0.8; USB Serial/JTAG console | shared `librekey-store` in a 16 KiB `storage` partition, hardware RNG, `NativeBle: BleBackend`, `CtapBleBridge` → `Router(TransportId::Ble)`; see `docs/esp32c3.md` |
+
+`librekey-ble` holds the backend-agnostic BLE pieces: `BleBackend` seam,
+`BleReportSplitter`/`Assembler`, `BleSecurityPolicy`, companion frame
+protocol, and `fido` (FIDO-over-BLE frames + `CtapBleBridge` that adapts
+FIDO frames to the router's internal 64-byte CTAPHID reports).
+The ESP32-C chip layer is written as ESP32-C family code; only C3 is compiled
+so far.
 
 ### `platform::Platform`
 
@@ -138,5 +154,9 @@ state.
   resident credentials ordering, clientPIN protocol 1 and 2 (including PIN
   blocking), credProtect levels, state persistence across reboot, silent
   assertions, reset, and UP keepalive/cancel/timeout.
-* `tests` for the flash store live in `chips/ch32v203/src/store.rs` and use a
+* `tests/ble_frames.rs`: 6 tests driving the real `Router` through
+  `librekey-ble::fido` (`CtapBleBridge` + FIDO frame assembler/splitter):
+  local PING echo, MSG `getInfo` round trip, large frame / large PING,
+  unknown command error, empty MSG, reconnect with a fresh synthetic INIT.
+* Flash store tests live in `crates/librekey-store/src/lib.rs` and use a
   fake flash that enforces NOR semantics (programming non-erased pages fails).

@@ -20,9 +20,9 @@ pub mod menu;
 pub mod pin_entry;
 
 pub use display::{
-    page_header, render_idle, render_menu, render_message, render_pin, render_touch, DisplayBuffer,
-    PinNotice, SSD1306_ADDR, SSD1306_INIT, SSD1306_PAGE_STRIDE,
+    DisplayBuffer, PinNotice, SSD1306_ADDR, SSD1306_INIT, SSD1306_PAGE_STRIDE, page_header,
+    render_idle, render_menu, render_message, render_pin, render_touch,
 };
-pub use keypad::{Key, KeyEvent, KeypadScanner, DEBOUNCE_MS, LONG_PRESS_MS};
-pub use menu::{Menu, MenuAction, MENU_ITEMS};
-pub use pin_entry::{PinAction, PinEntry, MIN_PIN_LEN};
+pub use keypad::{DEBOUNCE_MS, Key, KeyEvent, KeypadScanner, LONG_PRESS_MS};
+pub use menu::{MENU_ITEMS, Menu, MenuAction};
+pub use pin_entry::{MIN_PIN_LEN, PinAction, PinEntry};

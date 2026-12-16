@@ -16,6 +16,7 @@ ch32v203rbt6 = ["ch32-hal/ch32v203rbt6"]
 
 [dependencies]
 librekey-core = { workspace = true }
+librekey-store = { workspace = true }
 
 [target.'cfg(target_arch = "riscv32")'.dependencies]
 ch32-hal = { git = "https://github.com/ch32-rs/ch32-hal", rev = "5bf44fe1ddbe653b28d6b40e231182de283be25b", default-features = false }

@@ -33,14 +33,23 @@ pub enum BleControl {
     /// Advertisement state changed.
     Advertising(bool),
     /// Link established; `bonded`/`encrypted` reflect the SMP state.
-    Connected { bonded: bool, encrypted: bool },
+    Connected {
+        bonded: bool,
+        encrypted: bool,
+    },
     Disconnected,
     /// Host displays a 6-digit passkey; the device keypad must enter it.
-    PairingPasskeyInput { retries: u8 },
+    PairingPasskeyInput {
+        retries: u8,
+    },
     /// Device displays a 6-digit code; the user confirms / rejects.
-    PairingNumericCompare { code: u32 },
+    PairingNumericCompare {
+        code: u32,
+    },
     PairingFailed(u8),
-    PairingComplete { slot: u8 },
+    PairingComplete {
+        slot: u8,
+    },
 }
 
 /// Transport-independent BLE backend.
@@ -67,7 +76,17 @@ pub trait BleBackend {
     fn set_discoverable(&mut self, on: bool);
 
     /// Report the IO capability or answer a pairing prompt.
+    ///
+    /// `KeyboardOnly` arms Passkey Entry input (the 6 digits arrive later
+    /// through [`BleBackend::pairing_passkey`]); `DisplayYesNo` confirms a
+    /// Numeric Comparison (or accepts a displayed passkey); `Reject` refuses
+    /// the pairing prompt.
     fn pairing_io(&mut self, io: PairingIo);
+
+    /// Provide the 6-digit passkey entered by the user during Passkey Entry
+    /// pairing (after a [`BleControl::PairingPasskeyInput`] event and a
+    /// `KeyboardOnly` answer to [`BleBackend::pairing_io`]).
+    fn pairing_passkey(&mut self, _passkey: u32) {}
 
     /// Local `reset`: drop all bonds (in addition to a `UnbindAll` frame on
     /// the companion link, a native backend clears its bond store here).

@@ -2,6 +2,20 @@
 
 ## Done
 
+* P4b native BLE backend on **ESP32-C3** (`chips/esp32c3` + `firmware/esp32c3`,
+  this milestone): `esp-hal` 1.3 + `esp-radio` BLE controller + `trouble-host`
+  0.8 stack; FIDO service `0xFFFD` (control point 512 B, status notify,
+  control point length, revision `0x20`) with authenticated permissions and an
+  extra `encrypted && authenticated` check; LE Secure Connections via
+  KeyboardOnly Passkey Entry (6-digit code typed on the USB Serial/JTAG
+  console); `NativeBle: BleBackend` bridging the async stack to the sync
+  `Router` loop; `CtapBleBridge` + FIDO frame codec in `librekey-ble::fido`
+  (core unchanged); shared `crates/librekey-store` extracted from the
+  CH32V203 store; BOOT (GPIO9) opens the 60 s discovery window / confirms
+  touch. Firmware builds and links (`librekey-esp32c3`, ~936 KiB total incl.
+  radio blobs, 2 MiB app partition). 15 new host tests (total 93). Known
+  limits: RAM-only bonds, static random address (no RPA), no keypad/OLED/LED,
+  hardware bring-up still to do. See [`esp32c3.md`](esp32c3.md).
 * P1–P3 + P4a common layer (commits `ce782c2`, `96cb74c`, `91e3597`): prompt/event
   UI seam + `UiModel`, onboard PIN (LKS2 `uv_mode`, SetFirst/Verify/Change,
   blocking, `uv=true`/`clientPin=false` getInfo), per-transport `CtapHidLink`
@@ -37,9 +51,20 @@
 > designed in [`design-input-pin-ble.md`](design-input-pin-ble.md) (phases P1-P5);
 > P1–P3, the P4a BLE common layer and the board UI (keypad + OLED + menu) are
 > implemented, see [`development-progress.md`](development-progress.md).
-> Remaining: companion BLE MCU firmware + CH32V203 UART backend, native BLE
-> backend (CH32V208), WYSIWYS menus/unpair action (P5), and real-hardware
-> bring-up of USB + board UI.
+> Remaining: companion BLE MCU firmware + CH32V203 UART backend, ESP32-C3
+> hardware bring-up + bond persistence/RPA, other ESP32-C chips / CH32V208,
+> WYSIWYS menus/unpair action (P5), and real-hardware bring-up of CH32V203
+> USB + board UI.
+
+### Hardware bring-up (ESP32-C3)
+* Flash with `espflash --partition-table firmware/esp32c3/partitions.csv` and
+  verify the console banner, BOOT discovery window, `LibreKey-C3` advertising,
+  Passkey Entry over the serial console, and a FIDO2-over-BLE
+  makeCredential/getAssertion from a host.
+* Persist trouble-host bonds (flash-backed bond store / partition) and add
+  RPA (resolvable private address with IRK) to match the privacy design.
+* Optional: wire the DevKitM-1 WS2812 LED / add OLED+keypad board for
+  Numeric Comparison and local UI.
 
 ### Hardware bring-up (CH32V203)
 * Flash and run on a real CH32V203RBT6 board; verify USB enumeration, browser
@@ -80,9 +105,10 @@
   requirement clearly.
 
 ### Portability and tests
-* Add a second chip port (e.g. CH32V307 or an ESP32-C3/CH32V003-class device
-  without USB → SPI HID bridge) to validate the porting guide.
-* CI: `cargo test --workspace`, `cargo build --release --target
-  riscv32imc-unknown-none-elf`, and a size-budget check on the ELF.
+* ESP32-C family expansion: ESP32-C2 / C6 / C61 support (chip feature + pin
+  map + target), validated against the same bring-up checklist.
+* CI: `cargo test --workspace --exclude librekey-fw-esp32c3`, `cargo build
+  --release --target riscv32imc-unknown-none-elf` for both firmwares, and a
+  size-budget check on the ELF.
 * Optional: hardware-in-the-loop test harness using a Linux host and
   `python-fido2` over hidraw.

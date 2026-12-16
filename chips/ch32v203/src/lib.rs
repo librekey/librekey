@@ -19,4 +19,4 @@ pub mod hw;
 pub use store::{FlashStore, PageFlash, STORE_BYTES, STORE_CAPACITY, STORE_OFFSET};
 
 #[cfg(target_arch = "riscv32")]
-pub use hw::{chip_name, Entropy, HwFlash};
+pub use hw::{Entropy, HwFlash, chip_name};

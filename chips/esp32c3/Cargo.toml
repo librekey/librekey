@@ -1,0 +1,26 @@
+[package]
+name = "librekey-esp32c3"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "ESP32-C3 chip support for LibreKey: flash store, hardware entropy, and native BLE backend (esp-radio + trouble-host)"
+
+[features]
+default = ["esp32c3"]
+esp32c3 = [
+  "esp-hal/esp32c3",
+  "esp-bootloader-esp-idf/esp32c3",
+]
+
+[dependencies]
+librekey-core = { workspace = true }
+librekey-store = { workspace = true }
+
+[target.'cfg(target_arch = "riscv32")'.dependencies]
+librekey-ble = { workspace = true }
+esp-hal = { version = "1.3.0", features = ["unstable"] }
+esp-bootloader-esp-idf = { version = "0.7.0", features = ["unstable-hal"] }
+embassy-sync = "0.8.0"
+embassy-futures = "0.1.2"
+static_cell = "2.1.1"
+trouble-host = { version = "0.8.0", features = ["security", "default-packet-pool-mtu-255"] }

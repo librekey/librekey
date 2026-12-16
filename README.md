@@ -4,13 +4,20 @@ A hardware **passkey / FIDO2 authenticator** written in Rust: a portable,
 `no_std` CTAPHID + CTAP2 protocol core (`librekey-core`) plus chip ports that
 only have to provide flash storage, randomness and user presence.
 
-The first hardware target is the **WCH CH32V203** (QingKe V4B, RV32IMAC, USB
-HID) using [`ch32-hal`](https://github.com/ch32-rs/ch32-hal).
+Two hardware targets are supported:
+
+* **WCH CH32V203** (QingKe V4B, RV32IMAC, USB HID) using
+  [`ch32-hal`](https://github.com/ch32-rs/ch32-hal) — keypad/OLED board UI,
+  onboard PIN.
+* **Espressif ESP32-C3** (RV32IMC, BLE 5.0 only, no USB-OTG) using `esp-hal`
+  1.3 + `esp-radio`'s BLE controller + `trouble-host` — native FIDO2-over-BLE
+  GATT authenticator, BOOT button + USB Serial/JTAG console. The ESP32-C chip
+  layer is family-generic (C2/C6/C61 by chip feature).
 
 > Status: working prototype. The protocol core passes the host end-to-end
-> test suite; the CH32V203 firmware builds and is size-checked, but has not
-> been validated on physical hardware in this repository yet (see
-> `docs/ch32v203.md` → *Hardware bring-up checklist*).
+> test suite; both firmwares build and link, but have not been validated on
+> physical hardware in this repository yet (see `docs/ch32v203.md` and
+> `docs/esp32c3.md` → *Bring-up checklist*).
 
 ## Repository layout
 
@@ -19,24 +26,34 @@ crates/
   librekey-core/     Portable no_std FIDO2/CTAP2 core (CBOR, P-256, AES, SHA-256,
                      CTAPHID link + Router, CTAP2 commands, PIN protocols 1 & 2
                      and onboard PIN (LKS2), credential table, snapshot state)
+  librekey-store/    Shared two-bank snapshot flash credential store (no_std,
+                     host-tested with NOR-semantics fake flash)
   librekey-ble/      Backend-agnostic BLE building blocks (BleBackend seam,
                      GATT report split/assembly, pairing/security policy,
-                     companion MCU frame protocol)
+                     companion MCU frame protocol, FIDO-over-BLE frames +
+                     CtapBleBridge)
   librekey-ui/       Pure-logic board UI: 4x3 keypad scanner (debounce/long
                      press), PIN entry, settings menu, SSD1306 128x64
                      framebuffer, 5x7 font and screen renderers
   librekey-host/     Host-side test harness: VirtualAuthenticator, HostPlatform,
                      CBOR value tree, integration tests
 chips/
-  ch32v203/          CH32V203 chip layer: power-loss-safe flash credential store
-                     (generic over a tiny PageFlash trait, host-testable) and
-                     the hardware bindings (ch32-hal flash, entropy, USB IDs +
-                     FIDO HID report descriptor)
+  ch32v203/          CH32V203 chip layer: flash store shim (re-exports
+                     librekey-store) and hardware bindings (ch32-hal flash,
+                     entropy, USB IDs + FIDO HID report descriptor)
+  esp32c3/           ESP32-C3 / ESP32-C family chip layer: store geometry
+                     (4 KiB sectors), hardware RNG + FlashRegion PageFlash,
+                     native BLE backend (esp-radio + trouble-host GATT 0xFFFD,
+                     NativeBle: BleBackend, SMP pairing)
 firmware/
   ch32v203/          Bare-metal firmware: embassy-executor + embassy-usb HID,
                      ticker, board platform (4x3 keypad PC0-PC6, SSD1306 OLED
                      on I2C1 PB8/PB9, buttons PA0/PA2, LED PC13), onboard PIN
                      mode enabled by default, long-# settings menu
+  esp32c3/           ESP32-C3 firmware: esp-hal 1.3 + esp-radio BLE +
+                     trouble-host, USB Serial/JTAG console (GPIO19/18) and
+                     BOOT button (GPIO9), BLE-only CTAP2 transport, 16 KiB
+                     `storage` partition (partitions.csv)
 docs/                Architecture, porting guide, CH32V203 notes, design,
                      development progress, roadmap
 ```
@@ -68,8 +85,13 @@ cargo test -p librekey-core --features memory-storage
 # End-to-end CTAPHID + CTAP2 flow tests against the virtual authenticator
 cargo test -p librekey-host
 
-# Flash credential-store tests (host fake flash with CH32V203 erase pattern)
-cargo test -p librekey-ch32v203
+# Flash credential-store tests (host fake flash with NOR semantics)
+cargo test -p librekey-store
+cargo test -p librekey-ble
+
+# Whole workspace host tests (exclude the RISC-V-only ESP32-C3 firmware: its
+# esp-hal enables critical-section/restore-state-u32, clashing with ch32-hal)
+cargo test --workspace --offline --exclude librekey-fw-esp32c3
 ```
 
 The user-facing desktop simulator lives in the sibling project
@@ -113,9 +135,34 @@ proxy with `CARGO_NET_GIT_FETCH_WITH_CLI=true` and `HTTPS_PROXY=...`.
 
 Details and caveats (including why the 64 KiB C8T6 variant is not supported
 yet, and the placeholder USB VID/PID and AAGUID) are in `docs/ch32v203.md`.
+
+## Build the ESP32-C3 firmware
+
+The ESP32-C3 has BLE 5.0 but no USB-OTG: the host transport is FIDO2 over
+BLE, exposed as a native GATT service (`0xFFFD`) by `esp-radio`'s BLE
+controller + `trouble-host`; the USB Serial/JTAG port is only a console for
+logs and the 6-digit Passkey Entry pairing code. BOOT (GPIO9) confirms touch
+prompts and opens the 60 s BLE discovery window when idle.
+
+Prerequisites: Rust stable, `rustup target add riscv32imc-unknown-none-elf`,
+and [`espflash`](https://github.com/esp-rs/espflash).
+
+```sh
+cargo build -p librekey-fw-esp32c3 --release --target riscv32imc-unknown-none-elf
+# Output: target/riscv32imc-unknown-none-elf/release/librekey-esp32c3
+
+espflash flash --monitor --partition-table firmware/esp32c3/partitions.csv \
+    target/riscv32imc-unknown-none-elf/release/librekey-esp32c3
+```
+
+Stack: `esp-hal` 1.3 + `esp-radio` 1.0.0-rc.0 (`ble`) + `esp-rtos` 0.5 +
+`embassy-executor` 0.10 + `trouble-host` 0.8 (`security`). Wiring, GATT table,
+FIDO frame bridge, partition layout, known limitations (RAM-only bonds, no
+RPA yet, no keypad/OLED) and the bring-up checklist are in
+[`docs/esp32c3.md`](docs/esp32c3.md).
 The input-confirmation, on-device PIN, BLE transport and multi-transport
 routing design is in `docs/design-input-pin-ble.md`; implementation status,
-test counts, firmware size and next steps are tracked in
+test counts, firmware sizes and next steps are tracked in
 `docs/development-progress.md`.
 
 ## Security notes
@@ -125,9 +172,15 @@ test counts, firmware size and next steps are tracked in
   using a device key derived at runtime from a DRBG. Reset wipes all state.
 * The CH32V203 has **no hardware TRNG**. Entropy is derived from the 96-bit
   factory UID, ADC noise on a floating pin and timing jitter feeding a
-  SHA-256 DRBG (`librekey-core::crypto::Drbg`). This is a pragmatic prototype
-  choice; a production build should add an external TRNG or use a part with
-  a hardware RNG.
+  SHA-256 DRBG (`librekey-core::crypto::Drbg`). The ESP32-C3 port uses the
+  chip's hardware RNG (`esp-hal::rng::Rng`). A production build should add an
+  external TRNG to CH32V203-class boards.
+* ESP32-C3 BLE: traffic only passes the GATT layer on an encrypted +
+  authenticated link (`permissions(authenticated)` plus a
+  `SecurityLevel::encrypted() && authenticated()` check), pairing is LE Secure
+  Connections Passkey Entry (never Just Works). Bonds are currently kept in
+  RAM only and the BLE address is a per-boot static random address, not an
+  RPA — see `docs/esp32c3.md`.
 * Flash writes are not yet protected against read-out or fault injection, and
   there is no secure boot. Do not ship this for high-value accounts as-is.
 

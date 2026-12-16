@@ -13,11 +13,11 @@ use std::collections::VecDeque;
 use librekey_core::authenticator::{
     Authenticator, BROADCAST_CID, CAPABILITY_CBOR, HID_PACKET_SIZE, hid_cmd,
 };
-use librekey_core::router::Router;
 use librekey_core::crypto::Drbg;
 use librekey_core::platform::{
     Operation, PinBuffer, PinInput, PinPurpose, Platform, Prompt, TransportId, UserEvent,
 };
+use librekey_core::router::Router;
 use librekey_core::storage::MemoryStorage;
 
 pub mod value;
@@ -116,15 +116,30 @@ impl Platform for HostPlatform {
     fn set_prompt(&mut self, prompt: Prompt<'_>) {
         let recorded = match prompt {
             Prompt::None => RecordedPrompt::None,
-            Prompt::Touch { operation, rp_id, user_name, transport } => RecordedPrompt::Touch {
+            Prompt::Touch {
+                operation,
+                rp_id,
+                user_name,
+                transport,
+            } => RecordedPrompt::Touch {
                 operation,
                 rp_id: rp_id.map(str::to_string),
                 user_name: user_name.map(str::to_string),
                 transport,
             },
-            Prompt::Pin { purpose, retries_left, min_len, max_len, transport } => {
-                RecordedPrompt::Pin { purpose, retries_left, min_len, max_len, transport }
-            }
+            Prompt::Pin {
+                purpose,
+                retries_left,
+                min_len,
+                max_len,
+                transport,
+            } => RecordedPrompt::Pin {
+                purpose,
+                retries_left,
+                min_len,
+                max_len,
+                transport,
+            },
         };
         self.prompt = recorded.clone();
         self.prompt_history.push(recorded);
@@ -169,7 +184,10 @@ pub struct VirtualAuthenticator {
 
 impl VirtualAuthenticator {
     pub fn new(seed: &[u8], storage_capacity: usize) -> Self {
-        Self::with_parts(MemoryStorage::new(storage_capacity), HostPlatform::new(seed))
+        Self::with_parts(
+            MemoryStorage::new(storage_capacity),
+            HostPlatform::new(seed),
+        )
     }
 
     pub fn with_parts(storage: MemoryStorage, platform: HostPlatform) -> Self {
@@ -425,7 +443,9 @@ impl VirtualAuthenticator {
 }
 
 /// Helper: encode a CBOR value using a closure (used by tests and the CLI).
-pub fn encode(f: impl FnOnce(&mut librekey_core::cbor::Writer<'_>) -> Result<(), librekey_core::cbor::Error>) -> Vec<u8> {
+pub fn encode(
+    f: impl FnOnce(&mut librekey_core::cbor::Writer<'_>) -> Result<(), librekey_core::cbor::Error>,
+) -> Vec<u8> {
     let mut buf = vec![0u8; 2048];
     let mut w = librekey_core::cbor::Writer::new(&mut buf);
     f(&mut w).expect("encode test CBOR");

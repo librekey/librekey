@@ -248,6 +248,9 @@ pub trait BleBackend {
     fn poll_control(&mut self) -> BleControl;
     fn set_discoverable(&mut self, on: bool);
     fn pairing_io(&mut self, io: PairingIo); // DisplayYesNo / KeyboardOnly / Reject
+    /// Passkey Entry only: the 6-digit code the user typed locally
+    /// (default implementation is a no-op for backends that do not need it).
+    fn pairing_passkey(&mut self, _passkey: u32) {}
 }
 
 pub enum BleControl {
@@ -267,7 +270,7 @@ pub enum BleControl {
 | 后端 | 适用 | 谁做什么 |
 | --- | --- | --- |
 | **伴生后端** `ble-companion` | MCU 没有 BLE 射频（CH32V203 等） | 主控跑 CTAP2 + UI；BLE 伴生 MCU（CH582/CH592 等）跑 BLE 协议栈、FIDO BLE GATT 服务、配对/绑定/广播，通过 UART/SPI 与主控交互（§5.2） |
-| **内置后端** `ble-native` | MCU 自带 BLE 射频（CH32V208 等） | 同一颗 MCU 上同时跑 `librekey-core`、UI 与 BLE 协议栈；chip crate 的 `NativeBle` 直接实现 `BleBackend`（§5.3） |
+| **内置后端** `ble-native` | MCU 自带 BLE 射频（**ESP32-C3 首选**，已验证编译；后续 CH32V208、ESP32-C2/C6 等） | 同一颗 MCU 上同时跑 `librekey-core`、UI 与 BLE 协议栈；chip crate 的 `NativeBle` 直接实现 `BleBackend`（§5.3） |
 
 两种后端共用 `librekey-ble` 公共层（纯逻辑、host 可单测）：
 
@@ -297,26 +300,34 @@ type: DATA(主→伴 CTAPHID 64B) / DATA(伴→主 CTAPHID 64B)
 
 ### 5.3 内置后端（MCU 自带 BLE）
 
-适用于 CH32V208 等带 BLE 的 MCU（后续也可扩展其他带 BLE 的芯片）：
+**首选落地：ESP32-C3**（`chips/esp32c3` + `firmware/esp32c3`，详见 [`esp32c3.md`](esp32c3.md)），ESP32-C 家族共用同一套代码（仅 chip feature/引脚不同）；CH32V208 等后续按同样接缝移植。
 
-* chip crate 实现 `NativeBle`：直接实现 `BleBackend`，对接片上 BLE 协议栈的 GATT 服务回调、ATT MTU 协商、连接/加密状态、SMP 配对事件（Passkey Entry / Numeric Comparison）与广播开关；复用 `librekey-ble` 的 `BleReportAssembler`/`Splitter` 与 `BleSecurityPolicy`，只写薄适配层（WCH BLE 栈是 C SDK，需要 FFI 绑定或移植 GATT 服务层，实现时评估）。
-* 绑定信息需要独立 Flash 区（与 `FlashStore` 的 16 KiB 凭据区分离，由 BLE 栈/适配层管理）；`reset` 时同步清除。
-* 芯片若同时带 USB（CH32V208），USB 与 BLE 两个 Link 天然满足 §6 多传输模型，无需伴生芯片。
+* **协议栈组合**：`esp-hal` 1.3 + `esp-radio` 的 BLE 控制器（`BleConnector`，ROM blob）+ `esp-rtos` + `embassy-executor` + `trouble-host` 0.8（纯 Rust host：GATT server、L2CAP、SMP/LE Secure Connections、绑定）。`trouble-host` 启用 `security` 与 `default-packet-pool-mtu-255`。
+* **chip crate 实现 `NativeBle: BleBackend`**：静态 `embassy-sync` 通道（`RX_REPORTS`/`TX_REPORTS`/`CONTROLS`，各 64 字节报告）连接同步的固件主循环与异步 BLE 任务；`Signal` 传递 `set_discoverable`/`pairing_io`/`pairing_passkey`/`unbind_all`。GATT 服务（`0xFFFD`）与 SMP 事件处理都在 chip crate 的 `ble` 模块，固件只写板级胶水（按钮、控制台、`BleSecurityPolicy` 驱动循环）。
+* **GATT**：`fidoControlPoint`（写/无响应写，authenticated，512 B）、`fidoStatus`（notify，authenticated）、`fidoControlPointLength`（读，512）、`fidoServiceRevisionBitfield`（读/写，`0x20`）。除 trouble 宏的 `permissions(authenticated)` 外，处理写入前再校验 `SecurityLevel::encrypted() && authenticated()`。
+* **配对**：由 `BleBackend::pairing_io` 回答 IO 能力。无屏无键盘的最小板上 `KeyboardOnly` → Passkey Entry：主机显示 6 位码，固件通过 USB Serial/JTAG 控制台读取 6 位数字（30 s 超时/取消则 `Reject`），经 `pairing_passkey(code)` 交给栈的 `pass_key_input`；`DisplayYesNo` 板才允许 Numeric Comparison 确认（`pass_key_confirm`），能力不匹配时 `pass_key_cancel`，禁止 Just Works。
+* **绑定存储的限制**：`trouble-host` 0.8 只有内存绑定表（无持久化 `BondStore` trait），重启后需重新配对，`reset`/`unbind_all` 通过 `remove_bond_information` 清空 RAM 表。持久化到独立 Flash 区为后续工作；ESP32-C3 的 `storage` 分区目前只存 `librekey-store` 凭据快照（与 CH32V203 相同的双 bank 格式，已抽为共享 crate `crates/librekey-store`）。
+* **地址**：当前用硬件 RNG 生成的静态随机地址（每启动一次，最高两位置位），尚未实现 RPA/IRK 轮换（见 §5.5 与 `docs/esp32c3.md` 已知限制）。
+* **传输现实**：ESP32-C3 只有固定功能 USB Serial/JTAG（CDC-ACM），无 USB-OTG/USB HID，因此 BLE 是唯一主机传输；控制台仅用于日志与配对码输入。CH32V208 若同时带 USB，则 USB + BLE 双传输天然满足 §6。
 
-### 5.4 协议与分帧（两种后端一致）
+### 5.4 协议与分帧（FIDO over BLE 帧，bridge 到内部 CTAPHID）
+
+真实 FIDO2 over BLE 传输在 GATT 写入/通知上使用 **FIDO BLE 帧**，不是 64 字节 CTAPHID 报告：
 
 ```
-Host (browser/OS) ── GATT Write/Notify ──> FIDO BLE GATT 服务（伴生 MCU 或片上 BLE 栈）
-      │  ATT 分片/重组（MTU 23 → 20B/写；MTU ≥ 67 → 一包一写）
+Host (browser/OS) ── ATT Write/Notify ──> FIDO BLE GATT 服务（0xFFFD）
+      │  首片：CMD(bit7=1)|HLEN|LLEN|data（CMD: PING 0x81 / KEEPALIVE 0x82 / MSG 0x83 / CANCEL 0xBE / ERROR 0xBF）
+      │  续片：SEQ(0x00..0x7F)|data；每片长度 ≤ min(ATT_MTU-3, controlPointLength)
       v
-64 字节 CTAPHID 包（与 USB HID 报告格式一致：CID|CMD|BCNT|...）
-      v
-CtapHidLink(Ble) ──> Router ──> CTAP2 Engine
+FidoFrameAssembler → CtapBleBridge ──(内部 64B CTAPHID 报告)──> Router(TransportId::Ble) ──> CTAP2 Engine
+      ▲                                      │
+      └── FidoFrameSplitter ←────────── Router 出站报告（KEEPALIVE 0x3B / ERROR 0x3F / CBOR 0x10）
 ```
 
-* FIDO BLE GATT 绑定按 FIDO 官方 CTAP2 BLE Transport 规范实现（Service/Characteristic UUID 与写入/通知语义在实现时逐项对照规范，常见为 `0xFFFD…` 服务下的 Control Point / Data 特征）。
-* 两个后端都在 GATT 边界完成"字节块 ↔ 64 字节 CTAPHID 包"的转换，CTAPHID 状态机与 CTAP2 引擎不感知 BLE 细节。
-* `maxMsgSize` 仍为 1024；keepalive 100 ms 不变；BLE 延迟由 §5.6 连接参数控制。
+* 公共层 `librekey-ble::fido`（`no_std`、host 单测）提供 `FidoFrameAssembler` / `FidoFrameSplitter` 与 `CtapBleBridge`。两种 BLE 后端（伴生/内置）共用这套帧层，CH32V203 的伴生链路（§5.2）则把 GATT 层放到伴生 MCU，主控侧继续传 64 字节 CTAPHID 报告。
+* `CtapBleBridge` 不改 `librekey-core`：每次连接 `link_up()` 先向 `Router` 发一次合成 CTAPHID `INIT` 取回 CID；之后主机 `MSG` ↔ CTAPHID `CBOR(0x10)`、`CANCEL` ↔ CTAPHID `CANCEL(0x11)`、`KEEPALIVE` 状态映射（1=处理中，2=需要触摸）、`ERROR` 映射（`0x3F`→`0xBF`，CTAPHID `MSG_CANCELED 0x2D` 映射为载荷 `[0x2D]` 的 `MSG` 帧）；`PING` 由 bridge 本地回显。断连 `reset()` 清桥状态。
+* **已知疑点**：`librekey-core` 的 CTAPHID 内部约定（`CtapHidLink`：初始命令包用裸命令值，续包用 `0x80|seq`）与 CTAPHID 规范相反（规范初始命令包 bit7=1，续包 seq bit7=0）。BLE 主机看不到 CTAPHID，不受影响；但真实 USB 主机互操作可能受影响，待单独决策是否修 core。bridge 按 core 的内部约定适配。
+* `maxMsgSize` 仍为 1024；keepalive 100 ms；BLE 连接间隔/MTU 由主机协商，分片大小取 `min(ATT_MTU-3, 512)`。
 
 ### 5.5 BLE 安全与隐私策略（公共策略层，两个后端都强制执行）
 
@@ -422,6 +433,7 @@ impl Router<_, _> {
 | PIN 缓冲安全 | 单测：Drop 清零（调试构建可检查）、超长/不足长度拒绝、取消不计重试 |
 | 分帧与多传输 | `BleReportAssembler` 单测：MTU 23/67/247 任意分片；乱序/截断/超长；`Router` 测试：USB 与 BLE 同时 CBOR、pending 归属、跨传输 CANCEL、busy、响应只回原传输 |
 | BLE 公共层（`librekey-ble`） | host 测试：`BleReportAssembler`/`Splitter`（MTU 23/67/247 任意分片）、伴生帧协议（丢帧/重传/心跳/非法帧）、`BleSecurityPolicy`（发现窗口、未绑定/未加密拒绝、配对码超时、次数限速、reset 清绑定） |
+| FIDO over BLE 帧与 bridge（`librekey-ble::fido`） | host 测试：FIDO 帧分片/重组/错误序列/超长；`CtapBleBridge` 9 项单元测试；`librekey-host/tests/ble_frames.rs` 6 项端到端（PING 本地回显、MSG `getInfo` 往返、大帧/大 PING、未知命令、空 MSG、重连合成 INIT） |
 | BLE 后端 | 伴生后端：伴生 MCU 固件 + 模拟主机 HIL；内置后端：同一套用例跑在 `NativeBle` 上。覆盖配对（Numeric Comparison/Passkey Entry）、未加密写入被拒、非绑定主机被拒、广播窗口超时、断连重连后 CTAPHID 恢复、reset 后绑定失效 |
 | 屏幕/键盘驱动 | 板级单元测试仅覆盖按键去抖/矩阵扫描映射；外观与交互由用户手动验收 |
 | 尺寸预算 | CI 检查固件 ELF 大小（当前 93 KiB，112 KiB 上限，新增 UI+BLE link 预计 +4–8 KiB，仍有余量） |
@@ -438,7 +450,7 @@ impl Router<_, _> {
 | P2：内置 PIN | LKS2 状态快照（`uv_mode`）；内置 PIN 首次设置/验证/修改/阻塞；`getInfo` 选项矩阵；单次错误返回 `PIN_INVALID`；键盘/屏幕驱动（`librekey-ui` 或 `chips/ch32v203/ui`）；host 测试覆盖 | host 测试新增 PIN 流程全过；固件在带 OLED+键盘的参考板上可用；用户手动验收 UI |
 | P3：传输拆分与 Router | 把 CTAPHID 链接层从 `Authenticator` 拆出（`CtapHidLink` + `CtapEngine` + `Router`）；单 USB 链路回归通过 | 现有 host 测试 + 新增多传输仿真测试全绿；固件行为无回归 |
 | P4a：BLE 公共层 + 伴生后端 | `librekey-ble`：`BleBackend` trait、`BleReportAssembler`/`Splitter`、`BleSecurityPolicy`、伴生帧协议（host 模拟两端测试）；伴生 MCU 固件（FIDO BLE GATT 服务 + LE Secure Connections + 绑定/广播）；CH32V203 通过 UART 接入伴生后端 + Router | 公共层 host 测试全绿；BLE HIL 通过；浏览器/系统 WebAuthn 可经 BLE 完成注册与登录；记录硬件与配对流程（`docs/ble.md`） |
-| P4b：BLE 内置后端 | 选定带 BLE 的主控（如 CH32V208）新增 chip crate，实现 `NativeBle`（`BleBackend` 对接片上 BLE 栈的 GATT/配对/广播 + 独立绑定 Flash 区），复用公共层与 Router，core 零改动 | 同一套 BLE host 测试与 HIL 用例在内置后端通过；验证 USB + BLE 双传输同时在线 |
+| P4b：BLE 内置后端 | **ESP32-C3 先行**（`chips/esp32c3` + `firmware/esp32c3`，esp-radio BLE + trouble-host）：`NativeBle`、FIDO GATT 服务、SMP 配对（KeyboardOnly Passkey Entry 经串口输码）、`CtapBleBridge` 复用 Router，core 零改动；后续扩展到 ESP32-C2/C6 与 CH32V208，并补绑定持久化 / RPA | ESP32-C3 固件编译链接通过、host 测试全绿、串口/按键/配对流程可用；真实硬件 HIL 与 WebAuthn 流程由用户验收（详见 `docs/esp32c3.md`）；绑定持久化与 RPA 为已知限制 |
 | P5：高级 UI | WYSIWYS（显示完整的 RP ID、用户名、操作），本地设置菜单（修改 PIN、解绑 BLE、恢复出厂），指纹接口预留 | 用户手动验收；威胁模型文档更新 |
 
 ### 待决问题
@@ -447,4 +459,4 @@ impl Router<_, _> {
 2. 伴生 MCU 选型（CH582/CH592 或其他）以及两芯片链路的物理层优先 UART 还是 SPI；伴生固件的维护形态（独立仓库/子目录）。
 3. 参考板是否标配 OLED（决定 Numeric Comparison、WYSIWYS 能否启用，以及 Passkey Entry 的键盘形态）。
 4. 内置 PIN 首次设置的触发方式（当前设计为首次 `uv` 请求触发 `SetFirst` 提示），需与目标浏览器行为确认兼容。
-5. 内置 BLE 主控选型（CH32V208 优先）及其 BLE 协议栈接入方式（C SDK FFI 还是移植 GATT 服务层）。
+5. ~~内置 BLE 主控选型~~ —— 已定 **ESP32-C3 先行**（Rust 生态 `esp-hal` + `esp-radio` + `trouble-host`，无需 C SDK FFI）；CH32V208 后置。剩余待决：trouble-host 绑定持久化方案、RPA/IRK 支持，以及 `librekey-core` CTAPHID 位约定是否修正。

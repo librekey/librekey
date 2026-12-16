@@ -1,0 +1,9 @@
+[package]
+name = "librekey-store"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Power-loss-safe two-bank snapshot store for librekey on NOR flash (shared by chip crates)"
+
+[dependencies]
+librekey-core = { workspace = true }

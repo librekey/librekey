@@ -5,8 +5,11 @@ members = [
     "crates/librekey-host",
     "crates/librekey-ble",
     "crates/librekey-ui",
+    "crates/librekey-store",
     "chips/ch32v203",
+    "chips/esp32c3",
     "firmware/ch32v203",
+    "firmware/esp32c3",
 ]
 
 [workspace.package]
@@ -16,6 +19,9 @@ license = "MIT OR Apache-2.0"
 
 [workspace.dependencies]
 librekey-core = { path = "crates/librekey-core" }
+librekey-store = { path = "crates/librekey-store" }
+librekey-ble = { path = "crates/librekey-ble" }
+librekey-esp32c3 = { path = "chips/esp32c3" }
 librekey-ui = { path = "crates/librekey-ui" }
 librekey-ch32v203 = { path = "chips/ch32v203" }
 

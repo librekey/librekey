@@ -33,9 +33,10 @@ Requirements:
 * Pages are 256 bytes; the last page is zero padded. The core's snapshots are
   at most 4096 bytes.
 
-Reuse on NOR flashes with 256-byte pages: copy
-`chips/ch32v203/src/store.rs` (`FlashStore<F: PageFlash>`) and implement
-`PageFlash` for the new flash driver:
+Reuse on NOR flashes: depend on `crates/librekey-store`
+(`FlashStore<F: PageFlash>`, already used by CH32V203 with 256-byte pages and
+ESP32-C3 with 4 KiB sector erase) and implement `PageFlash` for the new flash
+driver:
 
 ```rust
 trait PageFlash {

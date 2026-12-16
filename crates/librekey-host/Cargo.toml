@@ -8,3 +8,6 @@ description = "Host-side test harness for librekey-core (VirtualAuthenticator, H
 [dependencies]
 librekey-core = { workspace = true, features = ["memory-storage"] }
 p256.workspace = true
+
+[dev-dependencies]
+librekey-ble = { workspace = true }
