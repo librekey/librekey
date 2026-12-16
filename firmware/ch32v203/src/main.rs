@@ -39,7 +39,8 @@ use hal::usbd::Driver;
 use hal::{bind_interrupts, peripherals};
 use librekey_ch32v203::hw::usb as usb_ident;
 use librekey_ch32v203::{Entropy, FlashStore, HwFlash};
-use librekey_core::authenticator::{Activity, Authenticator, HID_PACKET_SIZE};
+use librekey_core::authenticator::{Activity, HID_PACKET_SIZE};
+use librekey_core::router::Router;
 use librekey_core::platform::{Platform, Prompt, TransportId, UserEvent};
 use panic_halt as _;
 
@@ -157,7 +158,7 @@ async fn main(_spawner: Spawner) {
     // --- credential store (top 16 KiB of flash) ----------------------------
     let flash = Flash::new_blocking(p.FLASH);
     let store = FlashStore::new(HwFlash::new(flash));
-    let mut auth = Authenticator::new(store, platform);
+    let mut router = Router::new(store, platform);
 
     // --- status LED (PC13, active low) -------------------------------------
     let mut led = Output::new(p.PC13, Level::High, Speed::Low);
@@ -237,16 +238,16 @@ async fn main(_spawner: Spawner) {
             let now = match select(packet_receiver.receive(), ticker.next()).await {
                 Either::First(pkt) => {
                     let now = now_ms();
-                    auth.handle_packet(&pkt, now);
+                    router.on_report(TransportId::Usb, &pkt, now);
                     now
                 }
                 Either::Second(()) => {
                     let now = now_ms();
-                    auth.tick(now);
+                    router.tick(now);
                     tick_count = tick_count.wrapping_add(1);
                     // LED feedback: slow blink while waiting for touch,
                     // fast blink for WINK, off when idle.
-                    match auth.activity(now) {
+                    match router.engine().activity(now) {
                         Activity::Idle => led.set_high(),
                         Activity::WaitingForUser => {
                             if tick_count % 8 < 4 {
@@ -270,7 +271,7 @@ async fn main(_spawner: Spawner) {
 
             // Drain every queued CTAPHID response packet before reading the
             // next host packet.
-            while auth.next_packet(&mut tx) {
+            while router.next_packet(TransportId::Usb, &mut tx) {
                 match hid_writer.write(&tx).await {
                     Ok(()) => {}
                     Err(EndpointError::Disabled) => {

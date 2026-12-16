@@ -1,0 +1,337 @@
+//! CTAPHID link layer (one per transport) and the multi-transport router.
+//!
+//! * [`CtapHidLink`] owns the CTAPHID channel table, packet reassembly and
+//!   transmission buffer of **one** transport. It answers `INIT`/`PING`
+//!   locally, validates channel IDs / lengths / sequence numbers, and hands
+//!   complete messages (`CBOR`, `CANCEL`, `WINK`, `MSG`, ...) to the engine.
+//! * [`Router`] owns the single [`Authenticator`] engine and the links for
+//!   USB and BLE, routes incoming reports to the right link, and drains the
+//!   engine's outbox back into the originating link.
+//!
+//! CTAPHID channel IDs are scoped per transport, so a USB response can never
+//! be delivered on the BLE link even if the channel IDs collide.
+
+use crate::authenticator::{
+    Authenticator, BROADCAST_CID, CAPABILITY_CBOR, CTAPHID_PROTOCOL_VERSION, DEVICE_VERSION_BUILD,
+    DEVICE_VERSION_MAJOR, DEVICE_VERSION_MINOR, HID_PACKET_SIZE, MAX_CHANNELS, MAX_MSG, MAX_TX,
+    hid_cmd, hid_err,
+};
+use crate::platform::{Platform, TransportId};
+use crate::storage::Storage;
+
+#[derive(Clone, Copy)]
+struct RxState {
+    active: bool,
+    cid: u32,
+    cmd: u8,
+    total: usize,
+    got: usize,
+    seq: u8,
+}
+
+#[derive(Clone, Copy)]
+struct TxState {
+    active: bool,
+    cid: u32,
+    cmd: u8,
+    len: usize,
+    offset: usize,
+    seq: u8,
+}
+
+/// A complete CTAPHID message assembled by a link, waiting for the engine.
+#[derive(Clone, Copy)]
+pub struct Inbound {
+    pub cid: u32,
+    pub cmd: u8,
+    pub len: usize,
+}
+
+pub struct CtapHidLink {
+    transport: TransportId,
+    channels: [u32; MAX_CHANNELS],
+    channel_rr: usize,
+    channel_counter: u32,
+    rx: RxState,
+    rx_buf: [u8; MAX_MSG],
+    tx: TxState,
+    tx_buf: [u8; MAX_TX],
+}
+
+impl CtapHidLink {
+    pub fn new(transport: TransportId, seed: u32) -> Self {
+        Self {
+            transport,
+            channels: [0; MAX_CHANNELS],
+            channel_rr: 0,
+            channel_counter: seed,
+            rx: RxState { active: false, cid: 0, cmd: 0, total: 0, got: 0, seq: 0 },
+            rx_buf: [0; MAX_MSG],
+            tx: TxState { active: false, cid: 0, cmd: 0, len: 0, offset: 0, seq: 0 },
+            tx_buf: [0; MAX_TX],
+        }
+    }
+
+    pub fn transport(&self) -> TransportId {
+        self.transport
+    }
+
+    /// Queue a response message (`CBOR`, `WINK`, `ERROR`, ...) for this link.
+    pub fn queue_tx(&mut self, cid: u32, cmd: u8, payload: &[u8]) -> bool {
+        if self.tx.active || payload.len() > MAX_TX {
+            return false;
+        }
+        self.tx_buf[..payload.len()].copy_from_slice(payload);
+        self.tx = TxState { active: true, cid, cmd, len: payload.len(), offset: 0, seq: 0 };
+        true
+    }
+
+    pub fn queue_error(&mut self, cid: u32, code: u8) -> bool {
+        self.queue_tx(cid, hid_cmd::ERROR, &[code])
+    }
+
+    /// Pop the next 64-byte report for this transport, if any.
+    pub fn next_packet(&mut self, out: &mut [u8; HID_PACKET_SIZE]) -> bool {
+        if !self.tx.active {
+            return false;
+        }
+        out.fill(0);
+        let t = &mut self.tx;
+        out[0..4].copy_from_slice(&t.cid.to_be_bytes());
+        if t.offset == 0 {
+            out[4] = t.cmd;
+            out[5..7].copy_from_slice(&(t.len as u16).to_be_bytes());
+            let n = core::cmp::min(57, t.len);
+            out[7..7 + n].copy_from_slice(&self.tx_buf[..n]);
+            t.offset = n;
+            if n == t.len {
+                t.active = false;
+            }
+        } else {
+            out[4] = 0x80 | (t.seq & 0x7f);
+            let n = core::cmp::min(59, t.len - t.offset);
+            out[5..5 + n].copy_from_slice(&self.tx_buf[t.offset..t.offset + n]);
+            t.offset += n;
+            t.seq = (t.seq + 1) & 0x7f;
+            if t.offset >= t.len {
+                t.active = false;
+            }
+        }
+        true
+    }
+
+    /// Feed one 64-byte report. Returns `Some(Inbound)` when a complete
+    /// message is ready; its payload is then available via
+    /// [`Self::inbound_payload`] until the next call to `handle_packet`.
+    pub fn handle_packet(&mut self, report: &[u8], _now_ms: u64) -> Option<Inbound> {
+        if report.len() < HID_PACKET_SIZE {
+            return None;
+        }
+        let report = &report[..HID_PACKET_SIZE];
+        let cid = u32::from_be_bytes([report[0], report[1], report[2], report[3]]);
+        if report[4] & 0x80 == 0 {
+            let cmd = report[4];
+            let bcnt = u16::from_be_bytes([report[5], report[6]]) as usize;
+            let payload = &report[7..];
+            self.rx.active = false;
+            self.handle_init_packet(cid, cmd, bcnt, payload)
+        } else {
+            let seq = report[4] & 0x7f;
+            let payload = &report[5..];
+            self.handle_cont_packet(cid, seq, payload)
+        }
+    }
+
+    pub fn inbound_payload(&self, len: usize) -> &[u8] {
+        &self.rx_buf[..len]
+    }
+
+    fn handle_init_packet(
+        &mut self,
+        cid: u32,
+        cmd: u8,
+        bcnt: usize,
+        payload: &[u8],
+    ) -> Option<Inbound> {
+        if cmd == hid_cmd::INIT {
+            if bcnt != 12 {
+                self.queue_error(cid, hid_err::INVALID_LEN);
+                return None;
+            }
+            if cid != BROADCAST_CID && !self.channels.contains(&cid) {
+                self.queue_error(cid, hid_err::INVALID_CHANNEL);
+                return None;
+            }
+            let mut nonce = [0u8; 8];
+            nonce.copy_from_slice(&payload[..8]);
+            let assigned = if cid == BROADCAST_CID { self.alloc_channel() } else { cid };
+            let mut resp = [0u8; 17];
+            resp[..8].copy_from_slice(&nonce);
+            resp[8..12].copy_from_slice(&assigned.to_be_bytes());
+            resp[12] = CTAPHID_PROTOCOL_VERSION;
+            resp[13] = DEVICE_VERSION_MAJOR;
+            resp[14] = DEVICE_VERSION_MINOR;
+            resp[15] = DEVICE_VERSION_BUILD;
+            resp[16] = CAPABILITY_CBOR;
+            self.queue_tx(assigned, hid_cmd::INIT, &resp);
+            return None;
+        }
+        if !self.channels.contains(&cid) {
+            self.queue_error(cid, hid_err::INVALID_CHANNEL);
+            return None;
+        }
+        if bcnt > MAX_MSG {
+            self.queue_error(cid, hid_err::INVALID_LEN);
+            return None;
+        }
+        if cmd == hid_cmd::PING {
+            // PING is echoed by the link itself, no engine involvement.
+            if bcnt <= 57 {
+                self.queue_tx(cid, hid_cmd::PING, &payload[..bcnt]);
+                return None;
+            }
+            self.rx_buf[..57].copy_from_slice(&payload[..57]);
+            self.rx = RxState { active: true, cid, cmd, total: bcnt, got: 57, seq: 0 };
+            return None;
+        }
+        if bcnt <= 57 {
+            self.rx_buf[..bcnt].copy_from_slice(&payload[..bcnt]);
+            return Some(Inbound { cid, cmd, len: bcnt });
+        }
+        if payload.len() < 57 {
+            return None;
+        }
+        self.rx_buf[..57].copy_from_slice(&payload[..57]);
+        self.rx = RxState { active: true, cid, cmd, total: bcnt, got: 57, seq: 0 };
+        None
+    }
+
+    fn handle_cont_packet(&mut self, cid: u32, seq: u8, payload: &[u8]) -> Option<Inbound> {
+        if !self.rx.active || self.rx.cid != cid || seq != (self.rx.seq & 0x7f) {
+            self.rx.active = false;
+            if self.channels.contains(&cid) {
+                self.queue_error(cid, hid_err::INVALID_SEQ);
+            }
+            return None;
+        }
+        let need = self.rx.total - self.rx.got;
+        let n = core::cmp::min(need, payload.len());
+        self.rx_buf[self.rx.got..self.rx.got + n].copy_from_slice(&payload[..n]);
+        self.rx.got += n;
+        self.rx.seq = (self.rx.seq + 1) & 0x7f;
+        if self.rx.got >= self.rx.total {
+            let cid = self.rx.cid;
+            let cmd = self.rx.cmd;
+            let len = self.rx.total;
+            self.rx.active = false;
+            if cmd == hid_cmd::PING {
+                // Echo the fully reassembled PING payload.
+                let mut tmp = [0u8; MAX_MSG];
+                tmp[..len].copy_from_slice(&self.rx_buf[..len]);
+                self.queue_tx(cid, hid_cmd::PING, &tmp[..len]);
+                return None;
+            }
+            return Some(Inbound { cid, cmd, len });
+        }
+        None
+    }
+
+    fn alloc_channel(&mut self) -> u32 {
+        let idx = self.channel_rr % MAX_CHANNELS;
+        self.channel_rr = self.channel_rr.wrapping_add(1);
+        loop {
+            self.channel_counter = self.channel_counter.wrapping_add(0x9E37_79B9);
+            let cid = self.channel_counter | 0x1000_0000;
+            if cid != BROADCAST_CID && !self.channels.contains(&cid) {
+                self.channels[idx] = cid;
+                return cid;
+            }
+        }
+    }
+}
+
+const LINK_COUNT: usize = 2;
+
+fn link_index(t: TransportId) -> Option<usize> {
+    match t {
+        TransportId::Usb => Some(0),
+        TransportId::Ble => Some(1),
+        TransportId::Other(_) => None,
+    }
+}
+
+/// Multi-transport router: one CTAP2 engine, one CTAPHID link per transport.
+pub struct Router<S: Storage, P: Platform> {
+    engine: Authenticator<S, P>,
+    links: [CtapHidLink; LINK_COUNT],
+}
+
+impl<S: Storage, P: Platform> Router<S, P> {
+    pub fn new(storage: S, platform: P) -> Self {
+        let mut engine = Authenticator::new(storage, platform);
+        let mut seeds = [0u8; 8];
+        engine.platform_mut().fill_random(&mut seeds);
+        let usb = CtapHidLink::new(TransportId::Usb, u32::from_le_bytes([seeds[0], seeds[1], seeds[2], seeds[3]]));
+        let ble = CtapHidLink::new(TransportId::Ble, u32::from_le_bytes([seeds[4], seeds[5], seeds[6], seeds[7]]));
+        Self { engine, links: [usb, ble] }
+    }
+
+    pub fn engine(&self) -> &Authenticator<S, P> {
+        &self.engine
+    }
+
+    pub fn engine_mut(&mut self) -> &mut Authenticator<S, P> {
+        &mut self.engine
+    }
+
+    pub fn link_mut(&mut self, transport: TransportId) -> Option<&mut CtapHidLink> {
+        link_index(transport).map(|i| &mut self.links[i])
+    }
+
+    /// Feed one 64-byte report from `transport`.
+    pub fn on_report(&mut self, transport: TransportId, report: &[u8], now_ms: u64) {
+        let Some(idx) = link_index(transport) else {
+            return;
+        };
+        let Self { engine, links } = self;
+        let link = &mut links[idx];
+        if let Some(inbound) = link.handle_packet(report, now_ms) {
+            engine.handle_message(
+                transport,
+                inbound.cid,
+                inbound.cmd,
+                link.inbound_payload(inbound.len),
+                now_ms,
+            );
+        }
+        Self::drain(engine, links);
+    }
+
+    /// Pop the next 64-byte report to send on `transport`, if any.
+    pub fn next_packet(&mut self, transport: TransportId, out: &mut [u8; HID_PACKET_SIZE]) -> bool {
+        match link_index(transport) {
+            Some(idx) => self.links[idx].next_packet(out),
+            None => false,
+        }
+    }
+
+    /// Periodically poll the user, drive timeouts / keepalives and flush the
+    /// engine outbox into the links. Call every few milliseconds.
+    pub fn tick(&mut self, now_ms: u64) {
+        self.engine.tick(now_ms);
+        let Self { engine, links } = self;
+        Self::drain(engine, links);
+    }
+
+    fn drain(engine: &mut Authenticator<S, P>, links: &mut [CtapHidLink; LINK_COUNT]) {
+        while let Some(msg) = engine.pop_out() {
+            let idx = link_index(msg.transport).unwrap_or(0);
+            let link = &mut links[idx];
+            if !link.queue_tx(msg.cid, msg.cmd, msg.payload()) {
+                // Link is still transmitting a previous message; keep it.
+                engine.requeue_out(msg);
+                break;
+            }
+        }
+    }
+}

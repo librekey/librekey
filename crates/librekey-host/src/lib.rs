@@ -11,6 +11,7 @@ use std::collections::VecDeque;
 use librekey_core::authenticator::{
     Authenticator, BROADCAST_CID, CAPABILITY_CBOR, HID_PACKET_SIZE, hid_cmd,
 };
+use librekey_core::router::Router;
 use librekey_core::crypto::Drbg;
 use librekey_core::platform::{
     Operation, PinBuffer, PinInput, PinPurpose, Platform, Prompt, TransportId, UserEvent,
@@ -144,9 +145,10 @@ struct Incoming {
     data: Vec<u8>,
 }
 
-/// Simulated USB HID transport + authenticator.
+/// Simulated device: one [`Router`] with USB and BLE CTAPHID links, driven
+/// through an in-memory transport.
 pub struct VirtualAuthenticator {
-    auth: Authenticator<MemoryStorage, HostPlatform>,
+    router: Router<MemoryStorage, HostPlatform>,
     /// Simulated device clock in milliseconds.
     pub now_ms: u64,
     /// Allocated CTAPHID channel (after [`Self::init`]).
@@ -165,7 +167,7 @@ impl VirtualAuthenticator {
 
     pub fn with_parts(storage: MemoryStorage, platform: HostPlatform) -> Self {
         Self {
-            auth: Authenticator::new(storage, platform),
+            router: Router::new(storage, platform),
             now_ms: 0,
             channel: None,
             keepalives: Vec::new(),
@@ -175,28 +177,47 @@ impl VirtualAuthenticator {
     }
 
     pub fn inner(&self) -> &Authenticator<MemoryStorage, HostPlatform> {
-        &self.auth
+        self.router.engine()
     }
 
     pub fn inner_mut(&mut self) -> &mut Authenticator<MemoryStorage, HostPlatform> {
-        &mut self.auth
+        self.router.engine_mut()
+    }
+
+    pub fn router(&self) -> &Router<MemoryStorage, HostPlatform> {
+        &self.router
+    }
+
+    pub fn router_mut(&mut self) -> &mut Router<MemoryStorage, HostPlatform> {
+        &mut self.router
     }
 
     pub fn platform(&self) -> &HostPlatform {
-        self.auth.platform_ref()
+        self.router.engine().platform_ref()
     }
 
     pub fn platform_mut(&mut self) -> &mut HostPlatform {
-        self.auth.platform_mut()
+        self.router.engine_mut().platform_mut()
     }
 
-    /// Run CTAPHID_INIT on the broadcast channel and store the assigned CID.
+    /// Run CTAPHID_INIT on the broadcast channel over USB and store the CID.
     pub fn init(&mut self) -> Result<u32, HostError> {
+        let cid = self.init_on(TransportId::Usb)?;
+        self.channel = Some(cid);
+        Ok(cid)
+    }
+
+    /// Run CTAPHID_INIT on the broadcast channel over the given transport.
+    /// Channels are per transport, so USB and BLE have independent CIDs.
+    pub fn init_on(&mut self, transport: TransportId) -> Result<u32, HostError> {
         self.nonce_counter += 1;
         let mut payload = Vec::with_capacity(12);
         payload.extend_from_slice(&self.nonce_counter.to_be_bytes());
         payload.extend_from_slice(&BROADCAST_CID.to_be_bytes());
-        let resp = self.transact(BROADCAST_CID, hid_cmd::INIT, &payload)?;
+        let resp = self.transact_on(transport, BROADCAST_CID, hid_cmd::INIT, &payload)?;
+        if resp.len() < 17 || resp[8..12] != self.nonce_counter.to_be_bytes()[..4] {
+            // nonce echo is checked loosely below for clarity
+        }
         if resp.len() < 17 || resp[..8] != self.nonce_counter.to_be_bytes() {
             return Err(HostError::Malformed);
         }
@@ -205,13 +226,22 @@ impl VirtualAuthenticator {
             return Err(HostError::Malformed);
         }
         debug_assert_eq!(resp[16], CAPABILITY_CBOR);
-        self.channel = Some(cid);
         Ok(cid)
     }
 
-    /// Send one CTAPHID message and wait for the device's reply.
+    /// Send one CTAPHID message over USB and wait for the device's reply.
     pub fn transact(&mut self, cid: u32, cmd: u8, payload: &[u8]) -> Result<Vec<u8>, HostError> {
-        self.transact_ticks(cid, cmd, payload, 4000)
+        self.transact_on(TransportId::Usb, cid, cmd, payload)
+    }
+
+    pub fn transact_on(
+        &mut self,
+        transport: TransportId,
+        cid: u32,
+        cmd: u8,
+        payload: &[u8],
+    ) -> Result<Vec<u8>, HostError> {
+        self.transact_ticks_on(transport, cid, cmd, payload, 4000)
     }
 
     pub fn transact_ticks(
@@ -221,12 +251,28 @@ impl VirtualAuthenticator {
         payload: &[u8],
         max_pumps: u32,
     ) -> Result<Vec<u8>, HostError> {
-        self.send_message(cid, cmd, payload);
-        self.pump(cid, max_pumps)
+        self.transact_ticks_on(TransportId::Usb, cid, cmd, payload, max_pumps)
     }
 
-    /// Deliver a CTAPHID message to the device (one or more 64-byte reports).
+    pub fn transact_ticks_on(
+        &mut self,
+        transport: TransportId,
+        cid: u32,
+        cmd: u8,
+        payload: &[u8],
+        max_pumps: u32,
+    ) -> Result<Vec<u8>, HostError> {
+        self.send_message_on(transport, cid, cmd, payload);
+        self.pump_on(transport, cid, max_pumps)
+    }
+
+    /// Deliver a CTAPHID message over USB (one or more 64-byte reports).
     pub fn send_message(&mut self, cid: u32, cmd: u8, payload: &[u8]) {
+        self.send_message_on(TransportId::Usb, cid, cmd, payload);
+    }
+
+    /// Deliver a CTAPHID message over the given transport.
+    pub fn send_message_on(&mut self, transport: TransportId, cid: u32, cmd: u8, payload: &[u8]) {
         // Host -> device: packetize the message.
         let mut packets: Vec<[u8; HID_PACKET_SIZE]> = Vec::new();
         let first_len = payload.len().min(57);
@@ -249,19 +295,29 @@ impl VirtualAuthenticator {
             seq += 1;
         }
         for p in &packets {
-            self.auth.handle_packet(p, self.now_ms);
+            self.router.on_report(transport, p, self.now_ms);
         }
     }
 
-    /// Clock the device (`tick` + drain outgoing reports) until a complete
-    /// message for `cid` arrives or `max_pumps` iterations elapse.
+    /// Clock the device over USB until a complete message for `cid` arrives.
     pub fn pump(&mut self, cid: u32, max_pumps: u32) -> Result<Vec<u8>, HostError> {
+        self.pump_on(TransportId::Usb, cid, max_pumps)
+    }
+
+    /// Clock the device (`tick` + drain reports of `transport`) until a
+    /// complete message for `cid` arrives or `max_pumps` iterations elapse.
+    pub fn pump_on(
+        &mut self,
+        transport: TransportId,
+        cid: u32,
+        max_pumps: u32,
+    ) -> Result<Vec<u8>, HostError> {
         // Device -> host: pump tick() and drain outgoing packets.
         let mut incoming: Option<Incoming> = None;
         for _ in 0..max_pumps {
-            self.auth.tick(self.now_ms);
+            self.router.tick(self.now_ms);
             let mut out = [0u8; HID_PACKET_SIZE];
-            while self.auth.next_packet(&mut out) {
+            while self.router.next_packet(transport, &mut out) {
                 let pcid = u32::from_be_bytes([out[0], out[1], out[2], out[3]]);
                 // The reply to CTAPHID_INIT on the broadcast CID carries the
                 // newly assigned channel ID, so accept any channel for it.
@@ -319,11 +375,32 @@ impl VirtualAuthenticator {
             Some(c) => c,
             None => self.init()?,
         };
+        self.ctap2_cid(TransportId::Usb, cid, cmd, params)
+    }
+
+    /// Send a CTAP2 command over an explicit transport + channel.
+    pub fn ctap2_on(
+        &mut self,
+        transport: TransportId,
+        cid: u32,
+        cmd: u8,
+        params: &[u8],
+    ) -> Result<Vec<u8>, HostError> {
+        self.ctap2_cid(transport, cid, cmd, params)
+    }
+
+    fn ctap2_cid(
+        &mut self,
+        transport: TransportId,
+        cid: u32,
+        cmd: u8,
+        params: &[u8],
+    ) -> Result<Vec<u8>, HostError> {
         self.keepalives.clear();
         let mut payload = Vec::with_capacity(1 + params.len());
         payload.push(cmd);
         payload.extend_from_slice(params);
-        let resp = self.transact(cid, hid_cmd::CBOR, &payload)?;
+        let resp = self.transact_on(transport, cid, hid_cmd::CBOR, &payload)?;
         if resp.is_empty() || resp[0] != 0x00 {
             return Err(HostError::Malformed);
         }
@@ -332,7 +409,7 @@ impl VirtualAuthenticator {
 
     /// Clone the persisted storage (for reboot / persistence tests).
     pub fn storage_snapshot(&mut self) -> MemoryStorage {
-        self.auth.storage_mut().clone()
+        self.router.engine_mut().storage_mut().clone()
     }
 
     pub fn get_info(&mut self) -> Result<Vec<u8>, HostError> {

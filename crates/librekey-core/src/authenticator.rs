@@ -174,44 +174,32 @@ impl Pending {
     }
 }
 
-#[derive(Clone, Copy)]
-struct RxState {
-    active: bool,
-    cid: u32,
-    cmd: u8,
-    total: usize,
-    got: usize,
-    seq: u8,
+/// Outgoing message queued by the engine; the [`crate::router::Router`]
+/// drains these into the CTAPHID link of the originating transport.
+pub struct OutMsg {
+    pub transport: TransportId,
+    pub cid: u32,
+    pub cmd: u8,
+    len: usize,
+    data: [u8; MAX_TX],
 }
 
-#[derive(Clone, Copy)]
-struct TxState {
-    active: bool,
-    cid: u32,
-    cmd: u8,
-    len: usize,
-    offset: usize,
-    seq: u8,
+impl OutMsg {
+    pub fn payload(&self) -> &[u8] {
+        &self.data[..self.len]
+    }
 }
+
+/// Number of outgoing messages the engine can buffer.
+pub const OUTBOX_LEN: usize = 3;
 
 pub struct Authenticator<S: Storage, P: Platform> {
     pub(crate) storage: S,
     pub(crate) platform: P,
     pub(crate) state: State,
 
-    // CTAPHID channel table
-    channels: [u32; MAX_CHANNELS],
-    channel_rr: usize,
-    channel_counter: u32,
-
-    // CTAPHID receive reassembly
-    rx: RxState,
-    rx_buf: [u8; MAX_MSG],
-
-    // CTAPHID transmit (one message being streamed out)
-    tx: TxState,
-    tx_buf: [u8; MAX_TX],
-    tx_transport: TransportId,
+    // Outgoing responses/keepalives (consumed by the Router).
+    outbox: [Option<OutMsg>; OUTBOX_LEN],
 
     // CTAP2 runtime state (cleared on power cycle / reset)
     pub(crate) key_agreement: Option<[u8; 32]>,
@@ -247,14 +235,7 @@ impl<S: Storage, P: Platform> Authenticator<S, P> {
             storage,
             platform,
             state,
-            channels: [0; MAX_CHANNELS],
-            channel_rr: 0,
-            channel_counter: u32::from_le_bytes(seed),
-            rx: RxState { active: false, cid: 0, cmd: 0, total: 0, got: 0, seq: 0 },
-            rx_buf: [0; MAX_MSG],
-            tx: TxState { active: false, cid: 0, cmd: 0, len: 0, offset: 0, seq: 0 },
-            tx_buf: [0; MAX_TX],
-            tx_transport: TransportId::Usb,
+            outbox: [const { None }; OUTBOX_LEN],
             key_agreement: None,
             pin_token: None,
             pending: None,
@@ -410,189 +391,55 @@ impl<S: Storage, P: Platform> Authenticator<S, P> {
         self.platform.set_prompt(Prompt::None);
     }
 
-    // -- CTAPHID transmit ---------------------------------------------------
+    // -- Outgoing messages --------------------------------------------------
 
-    fn queue_tx(&mut self, cid: u32, cmd: u8, payload: &[u8]) -> bool {
-        if self.tx.active || payload.len() > MAX_TX {
+    fn queue_tx(&mut self, origin: Origin, cmd: u8, payload: &[u8]) -> bool {
+        if payload.len() > MAX_TX {
             return false;
         }
-        self.tx_buf[..payload.len()].copy_from_slice(payload);
-        self.tx = TxState {
-            active: true,
-            cid,
-            cmd,
-            len: payload.len(),
-            offset: 0,
-            seq: 0,
-        };
-        true
-    }
-
-    fn queue_error(&mut self, cid: u32, code: u8) {
-        self.queue_tx(cid, hid_cmd::ERROR, &[code]);
-    }
-
-    /// Pop the next 64-byte HID report to send to the host, if any.
-    /// Returns `false` when no response is pending.
-    pub fn next_packet(&mut self, out: &mut [u8; HID_PACKET_SIZE]) -> bool {
-        if !self.tx.active {
-            return false;
-        }
-        out.fill(0);
-        let t = &mut self.tx;
-        out[0..4].copy_from_slice(&t.cid.to_be_bytes());
-        if t.offset == 0 {
-            out[4] = t.cmd;
-            out[5..7].copy_from_slice(&(t.len as u16).to_be_bytes());
-            let n = core::cmp::min(57, t.len);
-            out[7..7 + n].copy_from_slice(&self.tx_buf[..n]);
-            t.offset = n;
-            if n == t.len {
-                t.active = false;
-            }
-        } else {
-            out[4] = 0x80 | (t.seq & 0x7f);
-            let n = core::cmp::min(59, t.len - t.offset);
-            out[5..5 + n].copy_from_slice(&self.tx_buf[t.offset..t.offset + n]);
-            t.offset += n;
-            t.seq = (t.seq + 1) & 0x7f;
-            if t.offset >= t.len {
-                t.active = false;
+        for slot in self.outbox.iter_mut() {
+            if slot.is_none() {
+                let mut data = [0u8; MAX_TX];
+                data[..payload.len()].copy_from_slice(payload);
+                *slot = Some(OutMsg {
+                    transport: origin.transport,
+                    cid: origin.cid,
+                    cmd,
+                    len: payload.len(),
+                    data,
+                });
+                return true;
             }
         }
-        true
+        false
     }
 
-    // -- CTAPHID receive ----------------------------------------------------
-
-    /// Feed one 64-byte HID report received from the USB transport.
-    pub fn handle_packet(&mut self, report: &[u8], now_ms: u64) {
-        self.handle_packet_from(TransportId::Usb, report, now_ms);
+    fn queue_error(&mut self, origin: Origin, code: u8) {
+        self.queue_tx(origin, hid_cmd::ERROR, &[code]);
     }
 
-    /// Feed one 64-byte report from the given transport.
-    pub fn handle_packet_from(&mut self, transport: TransportId, report: &[u8], now_ms: u64) {
-        if report.len() < HID_PACKET_SIZE {
-            return;
+    /// Pop the oldest queued outgoing message, if any.
+    pub fn pop_out(&mut self) -> Option<OutMsg> {
+        for slot in self.outbox.iter_mut() {
+            if slot.is_some() {
+                return slot.take();
+            }
         }
-        self.tx_transport = transport;
-        let report = &report[..HID_PACKET_SIZE];
-        let cid = u32::from_be_bytes([report[0], report[1], report[2], report[3]]);
-        if report[4] & 0x80 == 0 {
-            // Initialization packet: CID | CMD | BCNT(2) | payload(57)
-            let cmd = report[4];
-            let bcnt = u16::from_be_bytes([report[5], report[6]]) as usize;
-            let payload = &report[7..];
-            // A new initialization packet always aborts a partial message.
-            self.rx.active = false;
-            self.handle_init_packet(transport, cid, cmd, bcnt, payload, now_ms);
-        } else {
-            // Continuation packet: CID | SEQ(0x80|n) | payload(59)
-            let seq = report[4] & 0x7f;
-            let payload = &report[5..];
-            self.handle_cont_packet(transport, cid, seq, payload, now_ms);
-        }
+        None
     }
 
-    fn handle_init_packet(
-        &mut self,
-        transport: TransportId,
-        cid: u32,
-        cmd: u8,
-        bcnt: usize,
-        payload: &[u8],
-        now_ms: u64,
-    ) {
-        if cmd == hid_cmd::INIT {
-            if bcnt != 12 {
-                self.queue_error(cid, hid_err::INVALID_LEN);
+    /// Put a message back at the front of the queue (link was busy).
+    pub fn requeue_out(&mut self, msg: OutMsg) {
+        for slot in self.outbox.iter_mut() {
+            if slot.is_none() {
+                *slot = Some(msg);
                 return;
             }
-            if cid != BROADCAST_CID && !self.channels.contains(&cid) {
-                self.queue_error(cid, hid_err::INVALID_CHANNEL);
-                return;
-            }
-            let mut nonce = [0u8; 8];
-            nonce.copy_from_slice(&payload[..8]);
-            let assigned = if cid == BROADCAST_CID {
-                self.alloc_channel()
-            } else {
-                cid
-            };
-            let mut resp = [0u8; 17];
-            resp[..8].copy_from_slice(&nonce);
-            resp[8..12].copy_from_slice(&assigned.to_be_bytes());
-            resp[12] = CTAPHID_PROTOCOL_VERSION;
-            resp[13] = DEVICE_VERSION_MAJOR;
-            resp[14] = DEVICE_VERSION_MINOR;
-            resp[15] = DEVICE_VERSION_BUILD;
-            resp[16] = CAPABILITY_CBOR;
-            self.queue_tx(assigned, hid_cmd::INIT, &resp);
-            return;
-        }
-
-        // All other commands must use an allocated channel.
-        if !self.channels.contains(&cid) {
-            self.queue_error(cid, hid_err::INVALID_CHANNEL);
-            return;
-        }
-        if bcnt > MAX_MSG {
-            self.queue_error(cid, hid_err::INVALID_LEN);
-            return;
-        }
-        if bcnt <= 57 {
-            // Complete message in a single packet.
-            let mut msg = [0u8; MAX_MSG];
-            msg[..bcnt].copy_from_slice(&payload[..bcnt]);
-            self.submit_message(transport, cid, cmd, &msg[..bcnt], now_ms);
-        } else {
-            if payload.len() < 57 {
-                return;
-            }
-            self.rx_buf[..57].copy_from_slice(&payload[..57]);
-            self.rx = RxState {
-                active: true,
-                cid,
-                cmd,
-                total: bcnt,
-                got: 57,
-                seq: 0,
-            };
         }
     }
 
-    fn handle_cont_packet(
-        &mut self,
-        transport: TransportId,
-        cid: u32,
-        seq: u8,
-        payload: &[u8],
-        now_ms: u64,
-    ) {
-        if !self.rx.active || self.rx.cid != cid || seq != (self.rx.seq & 0x7f) {
-            self.rx.active = false;
-            if self.channels.contains(&cid) {
-                self.queue_error(cid, hid_err::INVALID_SEQ);
-            }
-            return;
-        }
-        let need = self.rx.total - self.rx.got;
-        let n = core::cmp::min(need, payload.len());
-        self.rx_buf[self.rx.got..self.rx.got + n].copy_from_slice(&payload[..n]);
-        self.rx.got += n;
-        self.rx.seq = (self.rx.seq + 1) & 0x7f;
-        if self.rx.got >= self.rx.total {
-            let cid = self.rx.cid;
-            let cmd = self.rx.cmd;
-            let len = self.rx.total;
-            self.rx.active = false;
-            let mut msg = [0u8; MAX_MSG];
-            msg[..len].copy_from_slice(&self.rx_buf[..len]);
-            self.submit_message(transport, cid, cmd, &msg[..len], now_ms);
-        }
-    }
-
-    fn submit_message(
+    /// Feed one completely reassembled CTAPHID message from a transport link.
+    pub fn handle_message(
         &mut self,
         transport: TransportId,
         cid: u32,
@@ -600,73 +447,61 @@ impl<S: Storage, P: Platform> Authenticator<S, P> {
         payload: &[u8],
         now_ms: u64,
     ) {
+        let origin = Origin { cid, transport };
         match cmd {
-            hid_cmd::PING => {
-                self.queue_tx(cid, hid_cmd::PING, payload);
-            }
             hid_cmd::CBOR => {
                 let mut out = [0u8; MAX_TX];
-                match self.dispatch_cbor_payload(transport, cid, payload, &mut out, now_ms) {
+                match self.dispatch_cbor_payload(origin, payload, &mut out, now_ms) {
                     Ok(Some(len)) => {
-                        self.queue_tx(cid, hid_cmd::CBOR, &out[..len]);
+                        self.queue_tx(origin, hid_cmd::CBOR, &out[..len]);
                     }
                     Ok(None) => {
                         // Deferred until user confirmation: the response is
                         // queued later from finish_pending().
                     }
                     Err(e) => {
-                        self.queue_error(cid, e.code());
+                        self.queue_error(origin, e.code());
                     }
                 }
             }
             hid_cmd::CANCEL => {
-                if let Some(p) = self.pending.take() {
-                    let origin = p.origin();
-                    self.clear_prompt();
-                    self.queue_error(origin.cid, CtapError::KeepaliveCancel.code());
+                // Only a CANCEL on the same transport + channel as the
+                // pending operation aborts it.
+                let matches = matches!(
+                    self.pending.as_ref(),
+                    Some(p) if { let o = p.origin(); o.cid == cid && o.transport == transport }
+                );
+                if matches {
+                    if let Some(p) = self.pending.take() {
+                        let origin = p.origin();
+                        self.clear_prompt();
+                        self.queue_error(origin, CtapError::KeepaliveCancel.code());
+                    }
                 }
-                // No pending operation: CANCEL is silently ignored.
             }
             hid_cmd::WINK => {
                 self.wink_until_ms = now_ms + 2_000;
-                self.queue_tx(cid, hid_cmd::WINK, &[]);
+                self.queue_tx(origin, hid_cmd::WINK, &[]);
             }
             hid_cmd::MSG => {
                 // CTAP1/U2F APDUs are not supported; passkeys use CTAPHID_CBOR.
-                self.queue_error(cid, hid_err::INVALID_CMD);
+                self.queue_error(origin, hid_err::INVALID_CMD);
             }
             _ => {
-                self.queue_error(cid, hid_err::INVALID_CMD);
+                self.queue_error(origin, hid_err::INVALID_CMD);
             }
         }
     }
 
-    /// Dispatch a CTAPHID_CBOR payload: first byte is the CTAP2 command,
-    /// remaining bytes are its CBOR parameters. `out` receives the response
-    /// payload (0x00 status byte + CBOR).
     fn dispatch_cbor_payload(
         &mut self,
-        transport: TransportId,
-        cid: u32,
+        origin: Origin,
         payload: &[u8],
         out: &mut [u8; MAX_TX],
         now_ms: u64,
     ) -> CtapResult<Option<usize>> {
         let (&cmd, params) = payload.split_first().ok_or(CtapError::InvalidLength)?;
-        self.dispatch_ctap2(Origin { cid, transport }, cmd, params, out, now_ms)
-    }
-
-    fn alloc_channel(&mut self) -> u32 {
-        let idx = self.channel_rr % MAX_CHANNELS;
-        self.channel_rr = self.channel_rr.wrapping_add(1);
-        loop {
-            self.channel_counter = self.channel_counter.wrapping_add(0x9E37_79B9);
-            let cid = self.channel_counter | 0x1000_0000;
-            if cid != BROADCAST_CID && !self.channels.contains(&cid) {
-                self.channels[idx] = cid;
-                return cid;
-            }
-        }
+        self.dispatch_ctap2(origin, cmd, params, out, now_ms)
     }
 
     // -- Time-driven work ---------------------------------------------------
@@ -692,7 +527,7 @@ impl<S: Storage, P: Platform> Authenticator<S, P> {
                 if let Some(p) = self.pending.take() {
                     let origin = p.origin();
                     self.clear_prompt();
-                    self.queue_error(origin.cid, CtapError::KeepaliveCancel.code());
+                    self.queue_error(origin, CtapError::KeepaliveCancel.code());
                 }
                 return;
             }
@@ -725,11 +560,9 @@ impl<S: Storage, P: Platform> Authenticator<S, P> {
         if let Some(origin) = expired {
             self.pending = None;
             self.clear_prompt();
-            self.queue_error(origin.cid, CtapError::UserActionTimeout.code());
+            self.queue_error(origin, CtapError::UserActionTimeout.code());
         } else if let Some(origin) = keepalive {
-            if !self.tx.active {
-                self.queue_tx(origin.cid, hid_cmd::KEEPALIVE, &[keepalive_status::UPNEEDED]);
-            }
+            self.queue_tx(origin, hid_cmd::KEEPALIVE, &[keepalive_status::UPNEEDED]);
         }
     }
 
@@ -762,7 +595,7 @@ impl<S: Storage, P: Platform> Authenticator<S, P> {
         if matches!(p, Pending::Uv { .. }) {
             // Denying during PIN entry aborts the command.
             if origin.cid != 0 {
-                self.queue_error(origin.cid, CtapError::KeepaliveCancel.code());
+                self.queue_error(origin, CtapError::KeepaliveCancel.code());
             } else {
                 self.local_change_result = Some(Err(CtapError::KeepaliveCancel));
             }
@@ -774,7 +607,7 @@ impl<S: Storage, P: Platform> Authenticator<S, P> {
             self.deny_streak[idx] = 0;
             self.cooldown_until_ms[idx] = now_ms + 1_000;
         }
-        self.queue_error(origin.cid, CtapError::OperationDenied.code());
+        self.queue_error(origin, CtapError::OperationDenied.code());
     }
 
     fn handle_pin_event(&mut self, input: PinInput, now_ms: u64) {
@@ -790,7 +623,7 @@ impl<S: Storage, P: Platform> Authenticator<S, P> {
             PinInput::Cancel => {
                 self.clear_prompt();
                 if origin.cid != 0 {
-                    self.queue_error(origin.cid, CtapError::KeepaliveCancel.code());
+                    self.queue_error(origin, CtapError::KeepaliveCancel.code());
                 } else {
                     self.local_change_result = Some(Err(CtapError::KeepaliveCancel));
                 }
@@ -802,7 +635,7 @@ impl<S: Storage, P: Platform> Authenticator<S, P> {
         let len = pin.len();
         if len < MIN_PIN_LEN as usize || len > MAX_PIN_LEN as usize {
             self.clear_prompt();
-            self.queue_error(origin.cid, CtapError::PinPolicyViolation.code());
+            self.queue_error(origin, CtapError::PinPolicyViolation.code());
             return;
         }
 
@@ -811,14 +644,14 @@ impl<S: Storage, P: Platform> Authenticator<S, P> {
                 if self.pin_matches(&pin) {
                     if let Err(e) = self.pin_success_persist() {
                         self.clear_prompt();
-                        self.queue_error(origin.cid, e.code());
+                        self.queue_error(origin, e.code());
                         return;
                     }
                     self.resume_after_uv(origin, resume, now_ms);
                 } else {
                     let err = self.pin_fail_persist();
                     self.clear_prompt();
-                    self.queue_error(origin.cid, err.code());
+                    self.queue_error(origin, err.code());
                 }
             }
             PinStage::SetFirst => {
@@ -836,7 +669,7 @@ impl<S: Storage, P: Platform> Authenticator<S, P> {
                 if first.as_bytes() == pin.as_bytes() {
                     if let Err(e) = self.pin_store_new(&pin) {
                         self.clear_prompt();
-                        self.queue_error(origin.cid, e.code());
+                        self.queue_error(origin, e.code());
                         return;
                     }
                     self.resume_after_uv(origin, resume, now_ms);
@@ -872,7 +705,7 @@ impl<S: Storage, P: Platform> Authenticator<S, P> {
                     self.clear_prompt();
                     self.local_change_result = Some(Err(err));
                     if origin.cid != 0 {
-                        self.queue_error(origin.cid, err.code());
+                        self.queue_error(origin, err.code());
                     }
                 }
             }
@@ -1002,7 +835,7 @@ impl<S: Storage, P: Platform> Authenticator<S, P> {
                         &mut out[1..],
                     );
                     self.clear_prompt();
-                    self.complete_cbor(origin.cid, &mut out, r);
+                    self.complete_cbor(origin, &mut out, r);
                 }
             }
         }
@@ -1013,12 +846,12 @@ impl<S: Storage, P: Platform> Authenticator<S, P> {
             Pending::MakeCredential { origin, inner, .. } => {
                 let mut out = [0u8; MAX_TX];
                 let r = ctap2::make_credential::finish(self, inner, &mut out[1..]);
-                self.complete_cbor(origin.cid, &mut out, r);
+                self.complete_cbor(origin, &mut out, r);
             }
             Pending::GetAssertion { origin, inner, .. } => {
                 let mut out = [0u8; MAX_TX];
                 let r = ctap2::get_assertion::finish_first(self, inner, &mut out[1..]);
-                self.complete_cbor(origin.cid, &mut out, r);
+                self.complete_cbor(origin, &mut out, r);
             }
             Pending::Reset { origin, .. } => {
                 let r = self.do_reset();
@@ -1026,22 +859,22 @@ impl<S: Storage, P: Platform> Authenticator<S, P> {
                 match r {
                     Ok(()) => {
                         out[1] = 0xA0; // empty map
-                        self.complete_cbor(origin.cid, &mut out, Ok(1));
+                        self.complete_cbor(origin, &mut out, Ok(1));
                     }
-                    Err(e) => self.queue_error(origin.cid, e.code()),
+                    Err(e) => self.queue_error(origin, e.code()),
                 }
             }
             Pending::Uv { .. } => {}
         }
     }
 
-    fn complete_cbor(&mut self, cid: u32, out: &mut [u8; MAX_TX], r: CtapResult<usize>) {
+    fn complete_cbor(&mut self, origin: Origin, out: &mut [u8; MAX_TX], r: CtapResult<usize>) {
         match r {
             Ok(n) => {
                 out[0] = 0x00;
-                self.queue_tx(cid, hid_cmd::CBOR, &out[..1 + n]);
+                self.queue_tx(origin, hid_cmd::CBOR, &out[..1 + n]);
             }
-            Err(e) => self.queue_error(cid, e.code()),
+            Err(e) => self.queue_error(origin, e.code()),
         }
     }
 

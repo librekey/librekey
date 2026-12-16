@@ -4,7 +4,7 @@
 use librekey_core::cbor::{Error as CborError, Writer};
 use librekey_core::crypto;
 use librekey_core::error::CtapError;
-use librekey_core::platform::{Operation, PinPurpose, TransportId};
+use librekey_core::platform::TransportId;
 use librekey_host::value::Value;
 use librekey_host::{encode, HostError, HostPlatform, VirtualAuthenticator};
 
@@ -998,11 +998,11 @@ fn ctaphid_framing_errors() {
     pkt[5..7].copy_from_slice(&100u16.to_be_bytes());
     pkt[7..11].copy_from_slice(&[0x04, 0xa0, 0xaa, 0xbb]);
     let now = va.now_ms;
-    va.inner_mut().handle_packet(&pkt, now);
+    va.router_mut().on_report(TransportId::Usb, &pkt, now);
     let mut cont = [0u8; 64];
     cont[..4].copy_from_slice(&cid.to_be_bytes());
     cont[4] = 0x80 | 5; // wrong seq, expected 0
-    va.inner_mut().handle_packet(&cont, now);
+    va.router_mut().on_report(TransportId::Usb, &cont, now);
     match va.pump(cid, 5) {
         Err(HostError::Device(c)) => assert_eq!(c, 0x04),
         other => panic!("unexpected {other:?}"),
