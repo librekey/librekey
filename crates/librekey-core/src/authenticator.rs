@@ -1,20 +1,23 @@
-//! The chip-independent CTAP2 authenticator: CTAPHID transport state machine,
-//! command dispatch, user-presence pending operations and CTAP2 keepalives.
+//! The chip-independent CTAP2 engine: command dispatch, deferred user
+//! confirmation / onboard PIN pending operations and CTAP2 keepalives.
 //!
-//! # Driving the authenticator
-//!
-//! The firmware feeds every 64-byte HID report from the host into
-//! [`Authenticator::handle_packet`], calls [`Authenticator::tick`] regularly
-//! (every ~10 ms) so user-presence timeouts and keepalives work, and drains
-//! outgoing reports with [`Authenticator::next_packet`] into the HID IN
-//! endpoint. All methods are non-blocking and single-threaded.
+//! User interaction happens through [`Platform::set_prompt`] +
+//! [`Platform::poll_user`]: whenever the engine starts waiting for the user it
+//! records a [`Pending`] operation, sends a [`Prompt`], and `tick()` polls
+//! semantic [`UserEvent`]s until the user confirms, denies, cancels, enters a
+//! PIN, or the 30 s timeout fires.
 
 use crate::ctap2;
 use crate::ctap2::get_assertion::PendingGetAssertion;
 use crate::ctap2::make_credential::PendingMakeCredential;
 use crate::error::{CtapError, CtapResult};
-use crate::platform::{Platform, Presence};
-use crate::state::{MAX_CREDENTIALS, State};
+use crate::platform::{
+    PinBuffer, PinInput, PinPurpose, Platform, Prompt, TransportId, UserEvent,
+};
+pub use crate::platform::Operation;
+use crate::state::{
+    MAX_CREDENTIALS, MAX_PIN_RETRIES, State, UV_MODE_CLIENT_PIN, UV_MODE_INTERNAL_PIN,
+};
 use crate::storage::Storage;
 
 /// CTAPHID report size exchanged over USB HID interrupt endpoints.
@@ -26,10 +29,15 @@ pub const MAX_MSG: usize = 1024;
 pub const MAX_TX: usize = 768;
 /// Number of simultaneously allocated CTAPHID channels.
 pub const MAX_CHANNELS: usize = 4;
-/// How long the authenticator waits for a touch before timing out.
+/// How long the authenticator waits for a touch or PIN entry before timing out.
 pub const UP_TIMEOUT_MS: u64 = 30_000;
-/// CTAPHID keepalive (UPNEEDED) cadence while waiting for a touch.
+/// CTAPHID keepalive (UPNEEDED) cadence while waiting for the user.
 pub const KEEPALIVE_INTERVAL_MS: u64 = 100;
+
+/// Minimum onboard PIN length.
+pub const MIN_PIN_LEN: u8 = 4;
+/// Maximum onboard PIN length (CTAP2 limit).
+pub const MAX_PIN_LEN: u8 = 63;
 
 /// CTAPHID broadcast channel ID.
 pub const BROADCAST_CID: u32 = 0xFFFF_FFFF;
@@ -81,7 +89,7 @@ pub enum Activity {
 }
 
 /// Result of one CTAP2 command: either a response was written or the
-/// operation is waiting for user presence.
+/// operation is waiting for the user.
 pub(crate) enum Outcome {
     Done(usize),
     Pending,
@@ -91,6 +99,8 @@ pub(crate) enum Outcome {
 #[derive(Clone)]
 pub(crate) struct AssertionSet {
     pub rp_id_hash: [u8; 32],
+    pub rp_id_len: u8,
+    pub rp_id: [u8; 64],
     pub client_data_hash: [u8; 32],
     pub uv: bool,
     pub up: bool,
@@ -99,32 +109,67 @@ pub(crate) struct AssertionSet {
     pub next: u8,
 }
 
+/// Where a pending operation came from so the response goes back to the same
+/// transport / CTAPHID channel.
+#[derive(Clone, Copy)]
+pub(crate) struct Origin {
+    pub cid: u32,
+    pub transport: TransportId,
+}
+
 pub(crate) enum Pending {
     MakeCredential {
-        cid: u32,
+        origin: Origin,
         deadline_ms: u64,
         last_keepalive_ms: u64,
         inner: PendingMakeCredential,
     },
     GetAssertion {
-        cid: u32,
+        origin: Origin,
         deadline_ms: u64,
         last_keepalive_ms: u64,
         inner: PendingGetAssertion,
     },
     Reset {
-        cid: u32,
+        origin: Origin,
         deadline_ms: u64,
         last_keepalive_ms: u64,
     },
+    /// Waiting for onboard PIN entry (internal UV mode or local menu).
+    Uv {
+        origin: Origin,
+        deadline_ms: u64,
+        last_keepalive_ms: u64,
+        stage: PinStage,
+        resume: UvResume,
+    },
+}
+
+/// State of the onboard PIN interaction.
+pub(crate) enum PinStage {
+    Verify,
+    SetFirst,
+    SetFirstConfirm(PinBuffer),
+    ChangeOld,
+    ChangeNew,
+    ChangeNewConfirm(PinBuffer),
+}
+
+/// What to do after the onboard PIN succeeded.
+pub(crate) enum UvResume {
+    /// Local menu workflow: nothing protocol-level to resume.
+    None,
+    MakeCredential(PendingMakeCredential),
+    GetAssertion { set: AssertionSet, up_req: bool },
 }
 
 impl Pending {
-    pub(crate) fn cid(&self) -> u32 {
+    pub(crate) fn origin(&self) -> Origin {
         match self {
-            Pending::MakeCredential { cid, .. }
-            | Pending::GetAssertion { cid, .. }
-            | Pending::Reset { cid, .. } => *cid,
+            Pending::MakeCredential { origin, .. }
+            | Pending::GetAssertion { origin, .. }
+            | Pending::Reset { origin, .. }
+            | Pending::Uv { origin, .. } => *origin,
         }
     }
 }
@@ -166,6 +211,7 @@ pub struct Authenticator<S: Storage, P: Platform> {
     // CTAPHID transmit (one message being streamed out)
     tx: TxState,
     tx_buf: [u8; MAX_TX],
+    tx_transport: TransportId,
 
     // CTAP2 runtime state (cleared on power cycle / reset)
     pub(crate) key_agreement: Option<[u8; 32]>,
@@ -173,7 +219,21 @@ pub struct Authenticator<S: Storage, P: Platform> {
     pub(crate) pending: Option<Pending>,
     pub(crate) last_assertion: Option<AssertionSet>,
 
+    /// Result of a local-menu PIN change once it finishes.
+    local_change_result: Option<CtapResult<()>>,
+    /// Consecutive explicit denials per transport (anti-hammering cooldown).
+    deny_streak: [u8; 3],
+    cooldown_until_ms: [u64; 3],
+
     wink_until_ms: u64,
+}
+
+fn transport_index(t: TransportId) -> usize {
+    match t {
+        TransportId::Usb => 0,
+        TransportId::Ble => 1,
+        TransportId::Other(_) => 2,
+    }
 }
 
 impl<S: Storage, P: Platform> Authenticator<S, P> {
@@ -194,10 +254,14 @@ impl<S: Storage, P: Platform> Authenticator<S, P> {
             rx_buf: [0; MAX_MSG],
             tx: TxState { active: false, cid: 0, cmd: 0, len: 0, offset: 0, seq: 0 },
             tx_buf: [0; MAX_TX],
+            tx_transport: TransportId::Usb,
             key_agreement: None,
             pin_token: None,
             pending: None,
             last_assertion: None,
+            local_change_result: None,
+            deny_streak: [0; 3],
+            cooldown_until_ms: [0; 3],
             wink_until_ms: 0,
         }
     }
@@ -206,20 +270,82 @@ impl<S: Storage, P: Platform> Authenticator<S, P> {
         &self.state
     }
 
+    pub fn state_mut(&mut self) -> &mut State {
+        &mut self.state
+    }
+
     pub fn storage_mut(&mut self) -> &mut S {
         &mut self.storage
+    }
+
+    pub fn platform_ref(&self) -> &P {
+        &self.platform
     }
 
     pub fn platform_mut(&mut self) -> &mut P {
         &mut self.platform
     }
 
-    /// True while an operation is waiting for the user to touch the device.
+    /// Persist the current state snapshot.
+    pub fn commit_state(&mut self) -> CtapResult<()> {
+        self.state.commit(&mut self.storage).map_err(|e| e.as_ctap())
+    }
+
+    /// Select the UV entry mode and persist it.
+    ///
+    /// * `false` — clientPIN only (host collects the PIN; default).
+    /// * `true` — onboard PIN (`getInfo` advertises `uv=true`,
+    ///   `clientPin=false`; `authenticatorClientPIN` is rejected).
+    pub fn set_uv_mode(&mut self, internal_pin: bool) -> CtapResult<()> {
+        let mode = if internal_pin { UV_MODE_INTERNAL_PIN } else { UV_MODE_CLIENT_PIN };
+        if self.state.uv_mode == mode {
+            return Ok(());
+        }
+        let old = self.state.uv_mode;
+        self.state.uv_mode = mode;
+        if let Err(e) = self.state.commit(&mut self.storage) {
+            self.state.uv_mode = old;
+            return Err(e.as_ctap());
+        }
+        // Switching modes invalidates protocol-issued PIN tokens.
+        self.pin_token = None;
+        Ok(())
+    }
+
+    /// Start the local-menu "change PIN" workflow. Progress is reported via
+    /// [`Prompt::Pin`]; the final outcome is read with
+    /// [`Self::take_change_pin_result`].
+    pub fn start_change_pin(&mut self, now_ms: u64) -> CtapResult<()> {
+        if self.pending.is_some() {
+            return Err(CtapError::OperationPending);
+        }
+        if !self.state.uv_internal() {
+            return Err(CtapError::UnsupportedOption);
+        }
+        if !self.state.pin_set {
+            return Err(CtapError::PinNotSet);
+        }
+        if self.state.pin_retries == 0 {
+            return Err(CtapError::PinBlocked);
+        }
+        self.local_change_result = None;
+        let origin = Origin { cid: 0, transport: TransportId::Usb };
+        self.enter_uv(origin, now_ms, PinStage::ChangeOld, UvResume::None);
+        Ok(())
+    }
+
+    /// Outcome of the most recent local PIN change, once finished.
+    pub fn take_change_pin_result(&mut self) -> Option<CtapResult<()>> {
+        self.local_change_result.take()
+    }
+
+    /// True while an operation is waiting for the user.
     pub fn is_waiting_for_user(&self) -> bool {
         self.pending.is_some()
     }
 
-    /// Activity hint for status LED.
+    /// Engine-side pending operation activity (prefer [`crate::ui::render`]
+    /// for LED patterns; this is a coarse hint).
     pub fn activity(&self, now_ms: u64) -> Activity {
         if self.pending.is_some() {
             Activity::WaitingForUser
@@ -228,6 +354,60 @@ impl<S: Storage, P: Platform> Authenticator<S, P> {
         } else {
             Activity::Idle
         }
+    }
+
+    // -- Prompt helpers -----------------------------------------------------
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn enter_touch(
+        &mut self,
+        pending: Pending,
+        operation: Operation,
+        rp_id: Option<&str>,
+        user_name: Option<&str>,
+        transport: TransportId,
+    ) {
+        self.pending = Some(pending);
+        self.platform.set_prompt(Prompt::Touch { operation, rp_id, user_name, transport });
+    }
+
+    pub(crate) fn enter_uv(
+        &mut self,
+        origin: Origin,
+        now_ms: u64,
+        stage: PinStage,
+        resume: UvResume,
+    ) {
+        let purpose = match stage {
+            PinStage::Verify => PinPurpose::Verify,
+            PinStage::SetFirst => PinPurpose::SetFirst,
+            PinStage::SetFirstConfirm(_) => PinPurpose::ConfirmNew,
+            PinStage::ChangeOld => PinPurpose::ChangeOld,
+            PinStage::ChangeNew => PinPurpose::ChangeNew,
+            PinStage::ChangeNewConfirm(_) => PinPurpose::ChangeNewConfirm,
+        };
+        self.set_pin_prompt(purpose, origin.transport);
+        self.pending = Some(Pending::Uv {
+            origin,
+            deadline_ms: now_ms + UP_TIMEOUT_MS,
+            last_keepalive_ms: now_ms,
+            stage,
+            resume,
+        });
+    }
+
+    fn set_pin_prompt(&mut self, purpose: PinPurpose, transport: TransportId) {
+        self.platform.set_prompt(Prompt::Pin {
+            purpose,
+            retries_left: self.state.pin_retries,
+            min_len: MIN_PIN_LEN,
+            max_len: MAX_PIN_LEN,
+            transport,
+        });
+    }
+
+    fn clear_prompt(&mut self) {
+        self.platform.set_prompt(Prompt::None);
     }
 
     // -- CTAPHID transmit ---------------------------------------------------
@@ -285,11 +465,17 @@ impl<S: Storage, P: Platform> Authenticator<S, P> {
 
     // -- CTAPHID receive ----------------------------------------------------
 
-    /// Feed one 64-byte HID report received from the host.
+    /// Feed one 64-byte HID report received from the USB transport.
     pub fn handle_packet(&mut self, report: &[u8], now_ms: u64) {
+        self.handle_packet_from(TransportId::Usb, report, now_ms);
+    }
+
+    /// Feed one 64-byte report from the given transport.
+    pub fn handle_packet_from(&mut self, transport: TransportId, report: &[u8], now_ms: u64) {
         if report.len() < HID_PACKET_SIZE {
             return;
         }
+        self.tx_transport = transport;
         let report = &report[..HID_PACKET_SIZE];
         let cid = u32::from_be_bytes([report[0], report[1], report[2], report[3]]);
         if report[4] & 0x80 == 0 {
@@ -299,17 +485,18 @@ impl<S: Storage, P: Platform> Authenticator<S, P> {
             let payload = &report[7..];
             // A new initialization packet always aborts a partial message.
             self.rx.active = false;
-            self.handle_init_packet(cid, cmd, bcnt, payload, now_ms);
+            self.handle_init_packet(transport, cid, cmd, bcnt, payload, now_ms);
         } else {
             // Continuation packet: CID | SEQ(0x80|n) | payload(59)
             let seq = report[4] & 0x7f;
             let payload = &report[5..];
-            self.handle_cont_packet(cid, seq, payload, now_ms);
+            self.handle_cont_packet(transport, cid, seq, payload, now_ms);
         }
     }
 
     fn handle_init_packet(
         &mut self,
+        transport: TransportId,
         cid: u32,
         cmd: u8,
         bcnt: usize,
@@ -357,7 +544,7 @@ impl<S: Storage, P: Platform> Authenticator<S, P> {
             // Complete message in a single packet.
             let mut msg = [0u8; MAX_MSG];
             msg[..bcnt].copy_from_slice(&payload[..bcnt]);
-            self.submit_message(cid, cmd, &msg[..bcnt], now_ms);
+            self.submit_message(transport, cid, cmd, &msg[..bcnt], now_ms);
         } else {
             if payload.len() < 57 {
                 return;
@@ -374,7 +561,14 @@ impl<S: Storage, P: Platform> Authenticator<S, P> {
         }
     }
 
-    fn handle_cont_packet(&mut self, cid: u32, seq: u8, payload: &[u8], now_ms: u64) {
+    fn handle_cont_packet(
+        &mut self,
+        transport: TransportId,
+        cid: u32,
+        seq: u8,
+        payload: &[u8],
+        now_ms: u64,
+    ) {
         if !self.rx.active || self.rx.cid != cid || seq != (self.rx.seq & 0x7f) {
             self.rx.active = false;
             if self.channels.contains(&cid) {
@@ -394,24 +588,31 @@ impl<S: Storage, P: Platform> Authenticator<S, P> {
             self.rx.active = false;
             let mut msg = [0u8; MAX_MSG];
             msg[..len].copy_from_slice(&self.rx_buf[..len]);
-            self.submit_message(cid, cmd, &msg[..len], now_ms);
+            self.submit_message(transport, cid, cmd, &msg[..len], now_ms);
         }
     }
 
-    fn submit_message(&mut self, cid: u32, cmd: u8, payload: &[u8], now_ms: u64) {
+    fn submit_message(
+        &mut self,
+        transport: TransportId,
+        cid: u32,
+        cmd: u8,
+        payload: &[u8],
+        now_ms: u64,
+    ) {
         match cmd {
             hid_cmd::PING => {
                 self.queue_tx(cid, hid_cmd::PING, payload);
             }
             hid_cmd::CBOR => {
                 let mut out = [0u8; MAX_TX];
-                match self.dispatch_cbor_payload(cid, payload, &mut out, now_ms) {
+                match self.dispatch_cbor_payload(transport, cid, payload, &mut out, now_ms) {
                     Ok(Some(len)) => {
                         self.queue_tx(cid, hid_cmd::CBOR, &out[..len]);
                     }
                     Ok(None) => {
-                        // Deferred until user presence: the response is queued
-                        // later from finish_pending().
+                        // Deferred until user confirmation: the response is
+                        // queued later from finish_pending().
                     }
                     Err(e) => {
                         self.queue_error(cid, e.code());
@@ -420,8 +621,9 @@ impl<S: Storage, P: Platform> Authenticator<S, P> {
             }
             hid_cmd::CANCEL => {
                 if let Some(p) = self.pending.take() {
-                    let pcid = p.cid();
-                    self.queue_error(pcid, CtapError::KeepaliveCancel.code());
+                    let origin = p.origin();
+                    self.clear_prompt();
+                    self.queue_error(origin.cid, CtapError::KeepaliveCancel.code());
                 }
                 // No pending operation: CANCEL is silently ignored.
             }
@@ -444,13 +646,14 @@ impl<S: Storage, P: Platform> Authenticator<S, P> {
     /// payload (0x00 status byte + CBOR).
     fn dispatch_cbor_payload(
         &mut self,
+        transport: TransportId,
         cid: u32,
         payload: &[u8],
         out: &mut [u8; MAX_TX],
         now_ms: u64,
     ) -> CtapResult<Option<usize>> {
         let (&cmd, params) = payload.split_first().ok_or(CtapError::InvalidLength)?;
-        self.dispatch_ctap2(cid, cmd, params, out, now_ms)
+        self.dispatch_ctap2(Origin { cid, transport }, cmd, params, out, now_ms)
     }
 
     fn alloc_channel(&mut self) -> u32 {
@@ -468,81 +671,367 @@ impl<S: Storage, P: Platform> Authenticator<S, P> {
 
     // -- Time-driven work ---------------------------------------------------
 
-    /// Advance user-presence polling, timeouts and keepalives. Call from the
-    /// main loop every few milliseconds.
+    /// Advance user polling, timeouts and keepalives. Call from the main loop
+    /// every few milliseconds.
     pub fn tick(&mut self, now_ms: u64) {
         if self.pending.is_none() {
             return;
         }
-        match self.platform.user_presence() {
-            Presence::Present => {
+        let event = self.platform.poll_user();
+        match event {
+            UserEvent::None => {}
+            UserEvent::Confirm => {
+                self.handle_confirm(now_ms);
+                return;
+            }
+            UserEvent::Deny => {
+                self.handle_deny(now_ms);
+                return;
+            }
+            UserEvent::Cancel => {
                 if let Some(p) = self.pending.take() {
-                    self.finish_pending(p);
+                    let origin = p.origin();
+                    self.clear_prompt();
+                    self.queue_error(origin.cid, CtapError::KeepaliveCancel.code());
                 }
                 return;
             }
-            Presence::Canceled => {
-                if let Some(p) = self.pending.take() {
-                    let cid = p.cid();
-                    self.queue_error(cid, CtapError::KeepaliveCancel.code());
-                }
+            UserEvent::Pin(input) => {
+                self.handle_pin_event(input, now_ms);
                 return;
             }
-            Presence::Idle => {}
         }
-
-        let mut expired_cid: Option<u32> = None;
-        let mut keepalive_cid: Option<u32> = None;
+        // Deadlines, keepalives.
+        let mut expired: Option<Origin> = None;
+        let mut keepalive: Option<Origin> = None;
         {
             let p = self.pending.as_mut().expect("checked above");
-            let cid = p.cid();
+            let origin = p.origin();
             let (deadline, last_keepalive) = match p {
                 Pending::MakeCredential { deadline_ms, last_keepalive_ms, .. }
                 | Pending::GetAssertion { deadline_ms, last_keepalive_ms, .. }
-                | Pending::Reset { deadline_ms, last_keepalive_ms, .. } => {
+                | Pending::Reset { deadline_ms, last_keepalive_ms, .. }
+                | Pending::Uv { deadline_ms, last_keepalive_ms, .. } => {
                     (*deadline_ms, last_keepalive_ms)
                 }
             };
             if now_ms >= deadline {
-                expired_cid = Some(cid);
+                expired = Some(origin);
             } else if now_ms >= *last_keepalive + KEEPALIVE_INTERVAL_MS {
                 *last_keepalive = now_ms;
-                keepalive_cid = Some(cid);
+                keepalive = Some(origin);
             }
         }
-        if let Some(cid) = expired_cid {
+        if let Some(origin) = expired {
             self.pending = None;
-            self.queue_error(cid, CtapError::UserActionTimeout.code());
-        } else if let Some(cid) = keepalive_cid {
+            self.clear_prompt();
+            self.queue_error(origin.cid, CtapError::UserActionTimeout.code());
+        } else if let Some(origin) = keepalive {
             if !self.tx.active {
-                self.queue_tx(cid, hid_cmd::KEEPALIVE, &[keepalive_status::UPNEEDED]);
+                self.queue_tx(origin.cid, hid_cmd::KEEPALIVE, &[keepalive_status::UPNEEDED]);
+            }
+        }
+    }
+
+    fn handle_confirm(&mut self, now_ms: u64) {
+        match self.pending.as_ref() {
+            Some(Pending::Uv { .. }) => {
+                // A confirm key press does not answer a PIN prompt.
+                return;
+            }
+            Some(_) => {}
+            None => return,
+        }
+        // Anti-hammering cooldown after repeated explicit denials.
+        let idx = transport_index(self.pending.as_ref().unwrap().origin().transport);
+        if now_ms < self.cooldown_until_ms[idx] {
+            return;
+        }
+        self.deny_streak[idx] = 0;
+        let p = self.pending.take().unwrap();
+        self.clear_prompt();
+        self.finish_pending(p);
+    }
+
+    fn handle_deny(&mut self, now_ms: u64) {
+        let Some(p) = self.pending.take() else {
+            return;
+        };
+        let origin = p.origin();
+        self.clear_prompt();
+        if matches!(p, Pending::Uv { .. }) {
+            // Denying during PIN entry aborts the command.
+            if origin.cid != 0 {
+                self.queue_error(origin.cid, CtapError::KeepaliveCancel.code());
+            } else {
+                self.local_change_result = Some(Err(CtapError::KeepaliveCancel));
+            }
+            return;
+        }
+        let idx = transport_index(origin.transport);
+        self.deny_streak[idx] = self.deny_streak[idx].saturating_add(1);
+        if self.deny_streak[idx] >= 3 {
+            self.deny_streak[idx] = 0;
+            self.cooldown_until_ms[idx] = now_ms + 1_000;
+        }
+        self.queue_error(origin.cid, CtapError::OperationDenied.code());
+    }
+
+    fn handle_pin_event(&mut self, input: PinInput, now_ms: u64) {
+        let is_pin_pending = matches!(self.pending, Some(Pending::Uv { .. }));
+        if !is_pin_pending {
+            return;
+        }
+        let Some(Pending::Uv { origin, stage, resume, .. }) = self.pending.take() else {
+            return;
+        };
+
+        let pin = match input {
+            PinInput::Cancel => {
+                self.clear_prompt();
+                if origin.cid != 0 {
+                    self.queue_error(origin.cid, CtapError::KeepaliveCancel.code());
+                } else {
+                    self.local_change_result = Some(Err(CtapError::KeepaliveCancel));
+                }
+                return;
+            }
+            PinInput::Entered(pin) => pin,
+        };
+
+        let len = pin.len();
+        if len < MIN_PIN_LEN as usize || len > MAX_PIN_LEN as usize {
+            self.clear_prompt();
+            self.queue_error(origin.cid, CtapError::PinPolicyViolation.code());
+            return;
+        }
+
+        match stage {
+            PinStage::Verify => {
+                if self.pin_matches(&pin) {
+                    if let Err(e) = self.pin_success_persist() {
+                        self.clear_prompt();
+                        self.queue_error(origin.cid, e.code());
+                        return;
+                    }
+                    self.resume_after_uv(origin, resume, now_ms);
+                } else {
+                    let err = self.pin_fail_persist();
+                    self.clear_prompt();
+                    self.queue_error(origin.cid, err.code());
+                }
+            }
+            PinStage::SetFirst => {
+                let first = PinBuffer::new(pin.as_bytes()).unwrap();
+                self.set_pin_prompt(PinPurpose::ConfirmNew, origin.transport);
+                self.pending = Some(Pending::Uv {
+                    origin,
+                    deadline_ms: now_ms + UP_TIMEOUT_MS,
+                    last_keepalive_ms: now_ms,
+                    stage: PinStage::SetFirstConfirm(first),
+                    resume,
+                });
+            }
+            PinStage::SetFirstConfirm(first) => {
+                if first.as_bytes() == pin.as_bytes() {
+                    if let Err(e) = self.pin_store_new(&pin) {
+                        self.clear_prompt();
+                        self.queue_error(origin.cid, e.code());
+                        return;
+                    }
+                    self.resume_after_uv(origin, resume, now_ms);
+                } else {
+                    // Mismatch: start over without consuming retries.
+                    self.set_pin_prompt(PinPurpose::SetFirst, origin.transport);
+                    self.pending = Some(Pending::Uv {
+                        origin,
+                        deadline_ms: now_ms + UP_TIMEOUT_MS,
+                        last_keepalive_ms: now_ms,
+                        stage: PinStage::SetFirst,
+                        resume,
+                    });
+                }
+            }
+            PinStage::ChangeOld => {
+                if self.pin_matches(&pin) {
+                    if let Err(e) = self.pin_success_persist() {
+                        self.clear_prompt();
+                        self.local_change_result = Some(Err(e));
+                        return;
+                    }
+                    self.set_pin_prompt(PinPurpose::ChangeNew, origin.transport);
+                    self.pending = Some(Pending::Uv {
+                        origin,
+                        deadline_ms: now_ms + UP_TIMEOUT_MS,
+                        last_keepalive_ms: now_ms,
+                        stage: PinStage::ChangeNew,
+                        resume,
+                    });
+                } else {
+                    let err = self.pin_fail_persist();
+                    self.clear_prompt();
+                    self.local_change_result = Some(Err(err));
+                    if origin.cid != 0 {
+                        self.queue_error(origin.cid, err.code());
+                    }
+                }
+            }
+            PinStage::ChangeNew => {
+                let first = PinBuffer::new(pin.as_bytes()).unwrap();
+                self.set_pin_prompt(PinPurpose::ChangeNewConfirm, origin.transport);
+                self.pending = Some(Pending::Uv {
+                    origin,
+                    deadline_ms: now_ms + UP_TIMEOUT_MS,
+                    last_keepalive_ms: now_ms,
+                    stage: PinStage::ChangeNewConfirm(first),
+                    resume,
+                });
+            }
+            PinStage::ChangeNewConfirm(first) => {
+                if first.as_bytes() == pin.as_bytes() {
+                    let r = self.pin_store_new(&pin);
+                    self.clear_prompt();
+                    self.local_change_result = Some(r);
+                } else {
+                    self.set_pin_prompt(PinPurpose::ChangeNew, origin.transport);
+                    self.pending = Some(Pending::Uv {
+                        origin,
+                        deadline_ms: now_ms + UP_TIMEOUT_MS,
+                        last_keepalive_ms: now_ms,
+                        stage: PinStage::ChangeNew,
+                        resume,
+                    });
+                }
+            }
+        }
+    }
+
+    fn pin_matches(&self, pin: &PinBuffer) -> bool {
+        let h = crate::ctap2::client_pin::pin_hash(pin.as_bytes());
+        crate::crypto::ct_eq(&h, &self.state.pin_hash)
+    }
+
+    /// Reset the retry counter after a successful verification (persisted).
+    fn pin_success_persist(&mut self) -> CtapResult<()> {
+        if self.state.pin_retries != MAX_PIN_RETRIES {
+            self.state.pin_retries = MAX_PIN_RETRIES;
+            self.state.commit(&mut self.storage).map_err(|e| e.as_ctap())?;
+        }
+        Ok(())
+    }
+
+    /// Decrement retries, persist, and return the CTAP error to report.
+    fn pin_fail_persist(&mut self) -> CtapError {
+        self.state.pin_retries = self.state.pin_retries.saturating_sub(1);
+        let _ = self.state.commit(&mut self.storage);
+        if self.state.pin_retries == 0 {
+            CtapError::PinBlocked
+        } else {
+            CtapError::PinInvalid
+        }
+    }
+
+    fn pin_store_new(&mut self, pin: &PinBuffer) -> CtapResult<()> {
+        let old_hash = self.state.pin_hash;
+        let old_set = self.state.pin_set;
+        let old_retries = self.state.pin_retries;
+        self.state.pin_hash = crate::ctap2::client_pin::pin_hash(pin.as_bytes());
+        self.state.pin_set = true;
+        self.state.pin_retries = MAX_PIN_RETRIES;
+        if let Err(e) = self.state.commit(&mut self.storage) {
+            self.state.pin_hash = old_hash;
+            self.state.pin_set = old_set;
+            self.state.pin_retries = old_retries;
+            return Err(e.as_ctap());
+        }
+        self.pin_token = None;
+        Ok(())
+    }
+
+    fn resume_after_uv(&mut self, origin: Origin, resume: UvResume, now_ms: u64) {
+        match resume {
+            UvResume::None => {
+                self.clear_prompt();
+                self.local_change_result = Some(Ok(()));
+            }
+            UvResume::MakeCredential(inner) => {
+                let mut rp_buf = [0u8; 64];
+                let rp_len = inner.rp_id_len as usize;
+                rp_buf[..rp_len].copy_from_slice(&inner.rp_id[..rp_len]);
+                let mut user_buf = [0u8; 32];
+                let user_len = inner.user_name_len as usize;
+                user_buf[..user_len].copy_from_slice(inner.user_name());
+                let rp = core::str::from_utf8(&rp_buf[..rp_len]).ok();
+                let user = core::str::from_utf8(&user_buf[..user_len]).ok();
+                self.enter_touch(
+                    Pending::MakeCredential {
+                        origin,
+                        deadline_ms: now_ms + UP_TIMEOUT_MS,
+                        last_keepalive_ms: now_ms,
+                        inner,
+                    },
+                    Operation::MakeCredential,
+                    rp,
+                    user,
+                    origin.transport,
+                );
+            }
+            UvResume::GetAssertion { set, up_req } => {
+                if up_req {
+                    let mut rp_buf = [0u8; 64];
+                    let rp_len = set.rp_id_len as usize;
+                    rp_buf[..rp_len].copy_from_slice(&set.rp_id[..rp_len]);
+                    let rp = core::str::from_utf8(&rp_buf[..rp_len]).ok();
+                    self.enter_touch(
+                        Pending::GetAssertion {
+                            origin,
+                            deadline_ms: now_ms + UP_TIMEOUT_MS,
+                            last_keepalive_ms: now_ms,
+                            inner: PendingGetAssertion { set },
+                        },
+                        Operation::GetAssertion,
+                        rp,
+                        None,
+                        origin.transport,
+                    );
+                } else {
+                    let mut out = [0u8; MAX_TX];
+                    let r = ctap2::get_assertion::finish_first(
+                        self,
+                        PendingGetAssertion { set },
+                        &mut out[1..],
+                    );
+                    self.clear_prompt();
+                    self.complete_cbor(origin.cid, &mut out, r);
+                }
             }
         }
     }
 
     fn finish_pending(&mut self, p: Pending) {
         match p {
-            Pending::MakeCredential { cid, inner, .. } => {
+            Pending::MakeCredential { origin, inner, .. } => {
                 let mut out = [0u8; MAX_TX];
                 let r = ctap2::make_credential::finish(self, inner, &mut out[1..]);
-                self.complete_cbor(cid, &mut out, r);
+                self.complete_cbor(origin.cid, &mut out, r);
             }
-            Pending::GetAssertion { cid, inner, .. } => {
+            Pending::GetAssertion { origin, inner, .. } => {
                 let mut out = [0u8; MAX_TX];
                 let r = ctap2::get_assertion::finish_first(self, inner, &mut out[1..]);
-                self.complete_cbor(cid, &mut out, r);
+                self.complete_cbor(origin.cid, &mut out, r);
             }
-            Pending::Reset { cid, .. } => {
+            Pending::Reset { origin, .. } => {
                 let r = self.do_reset();
                 let mut out = [0u8; MAX_TX];
                 match r {
                     Ok(()) => {
                         out[1] = 0xA0; // empty map
-                        self.complete_cbor(cid, &mut out, Ok(1));
+                        self.complete_cbor(origin.cid, &mut out, Ok(1));
                     }
-                    Err(e) => self.queue_error(cid, e.code()),
+                    Err(e) => self.queue_error(origin.cid, e.code()),
                 }
             }
+            Pending::Uv { .. } => {}
         }
     }
 
@@ -558,10 +1047,15 @@ impl<S: Storage, P: Platform> Authenticator<S, P> {
 
     fn do_reset(&mut self) -> CtapResult<()> {
         self.storage.wipe().map_err(|e| e.as_ctap())?;
+        let mode = self.state.uv_mode;
         self.state.clear();
+        // reset clears credentials, PIN and pairing state but keeps the
+        // board-selected UV mode configuration.
+        self.state.uv_mode = mode;
         self.key_agreement = None;
         self.pin_token = None;
         self.last_assertion = None;
+        self.deny_streak = [0; 3];
         Ok(())
     }
 }

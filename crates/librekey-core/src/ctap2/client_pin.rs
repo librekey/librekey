@@ -33,6 +33,10 @@ pub(crate) fn handle<S: Storage, P: Platform>(
     data: &[u8],
     out: &mut [u8],
 ) -> CtapResult<usize> {
+    if auth.state.uv_internal() {
+        // Internal-PIN mode: the host cannot manage the PIN over clientPIN.
+        return Err(CtapError::UnsupportedOption);
+    }
     let mut it = MapIter::new(Reader::new(data))?;
     let mut protocol: Option<u64> = None;
     let mut sub: Option<u64> = None;
@@ -174,7 +178,7 @@ fn decrypt_new_pin(enc_key: &[u8; 32], new_pin_enc: &[u8]) -> CtapResult<([u8; P
     Ok((buf, pin_len))
 }
 
-fn pin_hash(pin: &[u8]) -> [u8; PIN_HASH_LEN] {
+pub(crate) fn pin_hash(pin: &[u8]) -> [u8; PIN_HASH_LEN] {
     let full = crypto::sha256(pin);
     let mut h = [0u8; PIN_HASH_LEN];
     h.copy_from_slice(&full[..PIN_HASH_LEN]);

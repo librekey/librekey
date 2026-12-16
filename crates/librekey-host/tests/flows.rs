@@ -4,7 +4,7 @@
 use librekey_core::cbor::{Error as CborError, Writer};
 use librekey_core::crypto;
 use librekey_core::error::CtapError;
-use librekey_core::platform::Presence;
+use librekey_core::platform::{Operation, PinPurpose, TransportId};
 use librekey_host::value::Value;
 use librekey_host::{encode, HostError, HostPlatform, VirtualAuthenticator};
 
@@ -790,8 +790,7 @@ fn cred_protect_levels_flow() {
 fn user_presence_keepalive_cancel_and_timeout() {
     let mut va = VirtualAuthenticator::new(b"up-seed", 4096);
     let cid = va.init().unwrap();
-    va.inner_mut().platform_mut().auto_present = false;
-    va.inner_mut().platform_mut().presence = Presence::Idle;
+    va.platform_mut().auto_present = false;
 
     // Send makeCredential without touching: expect UPNEEDED keepalives.
     let mc = McReq::new(RP, b"up-user");
@@ -808,13 +807,12 @@ fn user_presence_keepalive_cancel_and_timeout() {
     assert!(va.keepalives.iter().all(|&k| k == 2), "keepalive must be UPNEEDED");
 
     // Touch the button: the deferred response arrives.
-    va.inner_mut().platform_mut().presence = Presence::Present;
+    va.platform_mut().push_confirm();
     let resp = va.pump(cid, 10).unwrap();
     assert_eq!(resp[0], 0x00);
     assert!(!va.inner().is_waiting_for_user());
 
     // Cancel while waiting.
-    va.inner_mut().platform_mut().presence = Presence::Idle;
     let cid = va.init().unwrap();
     let mut payload = vec![0x01];
     payload.extend_from_slice(&mc.to_cbor());
@@ -840,7 +838,7 @@ fn user_presence_keepalive_cancel_and_timeout() {
     assert!(matches!(va.pump(cid, 15), Err(HostError::HostTimeout)));
     assert!(va.inner().is_waiting_for_user());
     let resp = {
-        va.inner_mut().platform_mut().presence = Presence::Present;
+        va.platform_mut().push_confirm();
         va.pump(cid, 10).unwrap()
     };
     assert_eq!(resp, vec![0x00, 0xa0]);
@@ -921,7 +919,7 @@ fn state_persists_across_reboot() {
 #[test]
 fn silent_assertion_without_up() {
     let mut va = VirtualAuthenticator::new(b"silent-seed", 4096);
-    va.inner_mut().platform_mut().auto_present = false;
+    va.platform_mut().auto_present = false;
 
     let mut mc = McReq::new(RP, b"silent-user");
     mc.rk = true;
@@ -930,14 +928,13 @@ fn silent_assertion_without_up() {
     let mut payload = vec![0x01];
     payload.extend_from_slice(&mc.to_cbor());
     va.send_message(cid, 0x10, &payload);
-    va.inner_mut().platform_mut().presence = Presence::Present;
+    va.platform_mut().push_confirm();
     let r = va.pump(cid, 10).unwrap();
     assert_eq!(r[0], 0);
     let resp = Value::parse(&r[1..]);
     let cred = parse_auth_data(resp.at(2).as_bytes().unwrap()).cred.unwrap();
 
     // up=false: answered without a touch, UP flag cleared.
-    va.inner_mut().platform_mut().presence = Presence::Idle;
     let mut ga = GaReq::new(RP, cdh(0x80));
     ga.allow = Some(vec![cred.cred_id.clone()]);
     ga.up = false;

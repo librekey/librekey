@@ -1,7 +1,9 @@
 //! authenticatorMakeCredential (0x01).
 
 use super::*;
-use crate::authenticator::{Authenticator, Outcome, Pending, UP_TIMEOUT_MS};
+use crate::authenticator::{
+    Authenticator, Operation, Origin, Outcome, Pending, PinStage, UP_TIMEOUT_MS, UvResume,
+};
 use crate::crypto;
 use crate::error::{CtapError, CtapResult};
 use crate::platform::Platform;
@@ -17,6 +19,8 @@ const MAX_EXCLUDE_ENTRIES: usize = 16;
 #[derive(Clone)]
 pub(crate) struct PendingMakeCredential {
     pub rp_id_hash: [u8; 32],
+    pub rp_id_len: u8,
+    pub rp_id: [u8; 64],
     pub cred_id: [u8; 32],
     pub private_key: [u8; 32],
     pub rk: bool,
@@ -30,6 +34,12 @@ pub(crate) struct PendingMakeCredential {
     pub user_display: [u8; MAX_USER_DISPLAY_NAME_LEN],
 }
 
+impl PendingMakeCredential {
+    pub(crate) fn user_name(&self) -> &[u8] {
+        &self.user_name[..self.user_name_len as usize]
+    }
+}
+
 #[derive(Clone, Copy)]
 struct ExcludeId {
     len: u8,
@@ -38,7 +48,7 @@ struct ExcludeId {
 
 pub(crate) fn start<S: Storage, P: Platform>(
     auth: &mut Authenticator<S, P>,
-    cid: u32,
+    origin: Origin,
     data: &[u8],
     _out: &mut [u8],
     now_ms: u64,
@@ -47,6 +57,8 @@ pub(crate) fn start<S: Storage, P: Platform>(
 
     let mut client_data_hash: Option<[u8; 32]> = None;
     let mut rp_id_hash: Option<[u8; 32]> = None;
+    let mut rp_id_len = 0u8;
+    let mut rp_id_display = [0u8; 64];
     let mut user_id_len = 0u8;
     let mut user_id = [0u8; MAX_USER_ID_LEN];
     let mut user_name_len = 0u8;
@@ -87,6 +99,7 @@ pub(crate) fn start<S: Storage, P: Platform>(
                             if s.len() > 256 {
                                 return Err(CtapError::InvalidParameter);
                             }
+                            rp_id_len = copy_text_truncated(s, &mut rp_id_display) as u8;
                             id = Some(s.as_bytes());
                         }
                         Key::Text("name") | Key::Text("icon") => sub.skip_value()?,
@@ -266,7 +279,9 @@ pub(crate) fn start<S: Storage, P: Platform>(
         }
     }
 
-    // User verification: a valid pinUvAuthParam authenticates the request.
+    // User verification: a valid pinUvAuthParam authenticates the request;
+    // in internal-PIN mode a `uv: true` request is verified on the device.
+    let mut local_uv = false;
     let uv = match pin_param {
         Some(param) => {
             let proto = pin_protocol.ok_or(CtapError::MissingParameter)?;
@@ -283,10 +298,21 @@ pub(crate) fn start<S: Storage, P: Platform>(
             true
         }
         None if uv_req => {
-            if !auth.state.pin_set {
-                return Err(CtapError::PinNotSet);
+            if auth.state.uv_internal() {
+                if auth.state.pin_retries == 0 {
+                    return Err(CtapError::PinBlocked);
+                }
+                if pin_param.is_some() {
+                    return Err(CtapError::PinAuthInvalid);
+                }
+                local_uv = true;
+                true
+            } else {
+                if !auth.state.pin_set {
+                    return Err(CtapError::PinNotSet);
+                }
+                return Err(CtapError::PinRequired);
             }
-            return Err(CtapError::PinRequired);
         }
         None => false,
     };
@@ -300,25 +326,48 @@ pub(crate) fn start<S: Storage, P: Platform>(
     let private_key =
         crypto::generate_keypair(&mut |out| auth.platform.fill_random(out)).map_err(|_| CtapError::Processing)?;
 
-    auth.pending = Some(Pending::MakeCredential {
-        cid,
-        deadline_ms: now_ms + UP_TIMEOUT_MS,
-        last_keepalive_ms: now_ms,
-        inner: PendingMakeCredential {
-            rp_id_hash,
-            cred_id,
-            private_key,
-            rk,
-            cred_protect,
-            uv,
-            user_id_len,
-            user_id,
-            user_name_len,
-            user_name,
-            user_display_len,
-            user_display,
-        },
-    });
+    let inner = PendingMakeCredential {
+        rp_id_hash,
+        rp_id_len,
+        rp_id: rp_id_display,
+        cred_id,
+        private_key,
+        rk,
+        cred_protect,
+        uv,
+        user_id_len,
+        user_id,
+        user_name_len,
+        user_name,
+        user_display_len,
+        user_display,
+    };
+
+    if local_uv {
+        let stage = if auth.state.pin_set { PinStage::Verify } else { PinStage::SetFirst };
+        auth.enter_uv(origin, now_ms, stage, UvResume::MakeCredential(inner));
+    } else {
+        let mut rp_buf = [0u8; 64];
+        let rp_len = rp_id_len as usize;
+        rp_buf[..rp_len].copy_from_slice(&rp_id_display[..rp_len]);
+        let mut user_buf = [0u8; MAX_USER_NAME_LEN];
+        let user_len = user_name_len as usize;
+        user_buf[..user_len].copy_from_slice(&inner.user_name()[..user_len]);
+        let rp = core::str::from_utf8(&rp_buf[..rp_len]).ok();
+        let user = core::str::from_utf8(&user_buf[..user_len]).ok();
+        auth.enter_touch(
+            Pending::MakeCredential {
+                origin,
+                deadline_ms: now_ms + UP_TIMEOUT_MS,
+                last_keepalive_ms: now_ms,
+                inner,
+            },
+            Operation::MakeCredential,
+            rp,
+            user,
+            origin.transport,
+        );
+    }
     Ok(Outcome::Pending)
 }
 

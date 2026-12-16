@@ -1,16 +1,20 @@
 //! Host-side simulator and test harness for `librekey-core`.
 //!
-//! Provides a deterministic [`HostPlatform`] (seeded DRBG + scriptable user
-//! presence) and a [`VirtualAuthenticator`] that speaks CTAPHID over an
-//! in-memory 64-byte-report "USB cable", exactly like the firmware's host
-//! would. Used by integration tests, the `librekey-sim` CLI and as a
-//! reference implementation for writing a chip port.
+//! Provides a deterministic [`HostPlatform`] (seeded DRBG + scripted user
+//! events + recorded prompts) and a [`VirtualAuthenticator`] that speaks
+//! CTAPHID over an in-memory 64-byte-report "USB cable", exactly like the
+//! firmware's host would. Used by integration tests, the `librekey-sim` CLI
+//! and as a reference implementation for writing a chip port.
+
+use std::collections::VecDeque;
 
 use librekey_core::authenticator::{
     Authenticator, BROADCAST_CID, CAPABILITY_CBOR, HID_PACKET_SIZE, hid_cmd,
 };
 use librekey_core::crypto::Drbg;
-use librekey_core::platform::{Platform, Presence};
+use librekey_core::platform::{
+    Operation, PinBuffer, PinInput, PinPurpose, Platform, Prompt, TransportId, UserEvent,
+};
 use librekey_core::storage::MemoryStorage;
 
 pub mod value;
@@ -27,21 +31,77 @@ pub enum HostError {
     Malformed,
 }
 
-/// Deterministic platform: SHA-256 DRBG seeded by the caller plus scriptable
-/// user presence.
+/// Owned copy of the last [`Prompt`] sent by the core (for test assertions).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RecordedPrompt {
+    None,
+    Touch {
+        operation: Operation,
+        rp_id: Option<String>,
+        user_name: Option<String>,
+        transport: TransportId,
+    },
+    Pin {
+        purpose: PinPurpose,
+        retries_left: u8,
+        min_len: u8,
+        max_len: u8,
+        transport: TransportId,
+    },
+}
+
+/// Deterministic platform: SHA-256 DRBG seeded by the caller, a queue of
+/// scripted [`UserEvent`]s, and a record of the prompts the core sent.
+///
+/// With `auto_present = true` (default), touch prompts are confirmed
+/// automatically; PIN prompts are never auto-answered.
 pub struct HostPlatform {
     drbg: Drbg,
-    pub presence: Presence,
     pub auto_present: bool,
+    pub prompt: RecordedPrompt,
+    pub prompt_history: Vec<RecordedPrompt>,
+    events: VecDeque<UserEvent>,
 }
 
 impl HostPlatform {
     pub fn new(seed: &[u8]) -> Self {
         Self {
             drbg: Drbg::from_seed(seed),
-            presence: Presence::Idle,
             auto_present: true,
+            prompt: RecordedPrompt::None,
+            prompt_history: Vec::new(),
+            events: VecDeque::new(),
         }
+    }
+
+    pub fn push_event(&mut self, event: UserEvent) {
+        self.events.push_back(event);
+    }
+
+    pub fn push_confirm(&mut self) {
+        self.push_event(UserEvent::Confirm);
+    }
+
+    pub fn push_deny(&mut self) {
+        self.push_event(UserEvent::Deny);
+    }
+
+    pub fn push_cancel(&mut self) {
+        self.push_event(UserEvent::Cancel);
+    }
+
+    /// Script an onboard PIN entry.
+    pub fn push_pin(&mut self, pin: &str) {
+        let buf = PinBuffer::new(pin.as_bytes()).expect("PIN fits in PinBuffer");
+        self.push_event(UserEvent::Pin(PinInput::Entered(buf)));
+    }
+
+    pub fn push_pin_cancel(&mut self) {
+        self.push_event(UserEvent::Pin(PinInput::Cancel));
+    }
+
+    pub fn pending_events(&self) -> usize {
+        self.events.len()
     }
 }
 
@@ -50,12 +110,31 @@ impl Platform for HostPlatform {
         self.drbg.fill(out);
     }
 
-    fn user_presence(&mut self) -> Presence {
-        if self.auto_present {
-            Presence::Present
-        } else {
-            self.presence
+    fn set_prompt(&mut self, prompt: Prompt<'_>) {
+        let recorded = match prompt {
+            Prompt::None => RecordedPrompt::None,
+            Prompt::Touch { operation, rp_id, user_name, transport } => RecordedPrompt::Touch {
+                operation,
+                rp_id: rp_id.map(str::to_string),
+                user_name: user_name.map(str::to_string),
+                transport,
+            },
+            Prompt::Pin { purpose, retries_left, min_len, max_len, transport } => {
+                RecordedPrompt::Pin { purpose, retries_left, min_len, max_len, transport }
+            }
+        };
+        self.prompt = recorded.clone();
+        self.prompt_history.push(recorded);
+    }
+
+    fn poll_user(&mut self) -> UserEvent {
+        if let Some(ev) = self.events.pop_front() {
+            return ev;
         }
+        if self.auto_present && matches!(self.prompt, RecordedPrompt::Touch { .. }) {
+            return UserEvent::Confirm;
+        }
+        UserEvent::None
     }
 }
 
@@ -101,6 +180,14 @@ impl VirtualAuthenticator {
 
     pub fn inner_mut(&mut self) -> &mut Authenticator<MemoryStorage, HostPlatform> {
         &mut self.auth
+    }
+
+    pub fn platform(&self) -> &HostPlatform {
+        self.auth.platform_ref()
+    }
+
+    pub fn platform_mut(&mut self) -> &mut HostPlatform {
+        self.auth.platform_mut()
     }
 
     /// Run CTAPHID_INIT on the broadcast channel and store the assigned CID.

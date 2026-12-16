@@ -7,7 +7,8 @@
 //!
 //! * [`storage::Storage`] — atomic snapshot storage (flash on MCUs, RAM/Vec on
 //!   host);
-//! * [`platform::Platform`] — random bytes and non-blocking user presence.
+//! * [`platform::Platform`] — random bytes and the prompt/user-event UI seam
+//!   (`set_prompt` / `poll_user`); [`ui`] maps prompts to display views.
 //!
 //! Everything above those traits is portable across chips (and runs on the
 //! host for simulation and tests).
@@ -25,6 +26,7 @@ pub mod error;
 pub mod platform;
 pub mod state;
 pub mod storage;
+pub mod ui;
 
 pub use authenticator::{
     Activity, Authenticator, BROADCAST_CID, CAPABILITY_CBOR, CTAPHID_PROTOCOL_VERSION,

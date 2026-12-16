@@ -1,20 +1,154 @@
 //! Platform seam: everything a chip port must provide to the protocol core.
+//!
+//! The core drives the user interface through a prompt/event model:
+//!
+//! * core calls [`Platform::set_prompt`] whenever it starts, changes or ends
+//!   waiting for the user (`Prompt::None` when nothing is expected);
+//! * core polls [`Platform::poll_user`] from `tick()`; the board translates
+//!   physical buttons / keypads / screens into semantic [`UserEvent`]s.
+//!
+//! The core never touches display or keypad drivers, and the board never
+//! needs to understand CTAP2 state. Storage is a separate trait
+//! ([`crate::storage::Storage`]) because flash is chip specific.
 
-/// Result of polling the user-presence sensor (button / touch pad).
+/// Which transport a pending operation arrived on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Presence {
-    /// Nothing happened yet.
-    Idle,
-    /// The user confirmed the operation (button pressed).
-    Present,
-    /// The user explicitly declined (long press / cancel button).
-    Canceled,
+pub enum TransportId {
+    Usb,
+    Ble,
+    Other(u8),
+}
+
+/// CTAP operation shown in a confirmation prompt.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Operation {
+    MakeCredential,
+    GetAssertion,
+    Reset,
+}
+
+/// Why the device is asking for a PIN entry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PinPurpose {
+    /// First PIN ever (no PIN set yet): enter it twice.
+    SetFirst,
+    /// Second entry of the first-set flow; must match the first one.
+    ConfirmNew,
+    /// Verify the onboard PIN for a `uv: true` request.
+    Verify,
+    /// Local menu: verify the current PIN before changing it.
+    ChangeOld,
+    /// Local menu: enter the new PIN (first time).
+    ChangeNew,
+    /// Local menu: repeat the new PIN.
+    ChangeNewConfirm,
+}
+
+impl PinPurpose {
+    pub fn is_confirmation(self) -> bool {
+        matches!(self, PinPurpose::ConfirmNew | PinPurpose::ChangeNewConfirm)
+    }
+}
+
+/// Everything the platform needs to render the current user interaction.
+#[derive(Debug, Clone, Copy)]
+pub enum Prompt<'a> {
+    /// Nothing is expected from the user.
+    None,
+    /// Physical confirmation (touch / confirm button). `rp_id` and `user_name`
+    /// are for display / anti-phishing only and must never be persisted.
+    Touch {
+        operation: Operation,
+        rp_id: Option<&'a str>,
+        user_name: Option<&'a str>,
+        transport: TransportId,
+    },
+    /// Onboard PIN entry (internal UV mode) or a PIN-pairing code.
+    Pin {
+        purpose: PinPurpose,
+        retries_left: u8,
+        min_len: u8,
+        max_len: u8,
+        transport: TransportId,
+    },
+}
+
+/// Fixed-capacity PIN buffer. Zeroed on drop; never printed.
+pub struct PinBuffer {
+    buf: [u8; 63],
+    len: u8,
+}
+
+impl PinBuffer {
+    /// Copy `bytes` into a PIN buffer. Fails if longer than 63 bytes.
+    pub fn new(bytes: &[u8]) -> Option<Self> {
+        if bytes.len() > 63 {
+            return None;
+        }
+        let mut buf = [0u8; 63];
+        buf[..bytes.len()].copy_from_slice(bytes);
+        Some(Self { buf, len: bytes.len() as u8 })
+    }
+
+    pub fn as_bytes(&self) -> &[u8] {
+        &self.buf[..self.len as usize]
+    }
+
+    pub fn len(&self) -> usize {
+        self.len as usize
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+}
+
+impl Drop for PinBuffer {
+    fn drop(&mut self) {
+        for b in self.buf.iter_mut() {
+            // SAFETY: plain byte write kept from being optimized away.
+            unsafe { core::ptr::write_volatile(b, 0) };
+        }
+        unsafe { core::ptr::write_volatile(&mut self.len, 0) };
+    }
+}
+
+impl core::fmt::Debug for PinBuffer {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(f, "PinBuffer(<redacted>)")
+    }
+}
+
+/// Result of an onboard PIN entry.
+pub enum PinInput {
+    Cancel,
+    Entered(PinBuffer),
+}
+
+impl core::fmt::Debug for PinInput {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            PinInput::Cancel => write!(f, "Cancel"),
+            PinInput::Entered(p) => write!(f, "Entered({p:?})"),
+        }
+    }
+}
+
+/// Semantic user events returned by [`Platform::poll_user`].
+#[derive(Debug)]
+pub enum UserEvent {
+    None,
+    /// Confirm the current touch prompt (edge triggered).
+    Confirm,
+    /// Explicitly refuse the current operation.
+    Deny,
+    /// Abort (cancel key).
+    Cancel,
+    /// Completed onboard PIN entry.
+    Pin(PinInput),
 }
 
 /// Hardware services required by [`crate::Authenticator`].
-///
-/// Deliberately tiny: a random source and user presence. Storage is a separate
-/// trait ([`crate::storage::Storage`]) because flash is chip specific.
 pub trait Platform {
     /// Fill `out` with cryptographically strong random bytes.
     ///
@@ -22,7 +156,12 @@ pub trait Platform {
     /// clientPIN key agreement key.
     fn fill_random(&mut self, out: &mut [u8]);
 
-    /// Poll user presence. Must not block: the authenticator calls this from
-    /// its `tick()` while it is also emitting CTAPHID keepalives.
-    fn user_presence(&mut self) -> Presence;
+    /// Core tells the platform what is being waited for. Called whenever the
+    /// wait state starts, changes or ends. The platform must copy anything it
+    /// needs to display; the `Prompt` borrows are only valid for the call.
+    fn set_prompt(&mut self, prompt: Prompt<'_>);
+
+    /// Non-blocking poll of semantic user input. Called from
+    /// [`crate::Authenticator::tick`].
+    fn poll_user(&mut self) -> UserEvent;
 }

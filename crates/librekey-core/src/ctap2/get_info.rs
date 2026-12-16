@@ -39,9 +39,11 @@ pub(crate) fn handle<S: Storage, P: Platform>(
     w.uint(3).cbor()?;
     w.bytes(&AAGUID).cbor()?;
 
-    // 4: options
+    // 4: options. Internal-PIN mode advertises uv=true and clientPin=false;
+    // clientPIN mode advertises clientPin reflecting whether a PIN is set.
+    let internal = auth.state.uv_internal();
     w.uint(4).cbor()?;
-    w.map(4).cbor()?;
+    w.map(if internal { 5 } else { 4 }).cbor()?;
     w.text("rk").cbor()?;
     w.bool(true).cbor()?;
     w.text("up").cbor()?;
@@ -49,7 +51,11 @@ pub(crate) fn handle<S: Storage, P: Platform>(
     w.text("plat").cbor()?;
     w.bool(false).cbor()?;
     w.text("clientPin").cbor()?;
-    w.bool(auth.state.pin_set).cbor()?;
+    w.bool(if internal { false } else { auth.state.pin_set }).cbor()?;
+    if internal {
+        w.text("uv").cbor()?;
+        w.bool(true).cbor()?;
+    }
 
     // 5: maxMsgSize
     w.uint(5).cbor()?;

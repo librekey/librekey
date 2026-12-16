@@ -40,18 +40,26 @@ use hal::{bind_interrupts, peripherals};
 use librekey_ch32v203::hw::usb as usb_ident;
 use librekey_ch32v203::{Entropy, FlashStore, HwFlash};
 use librekey_core::authenticator::{Activity, Authenticator, HID_PACKET_SIZE};
-use librekey_core::platform::{Platform, Presence};
+use librekey_core::platform::{Platform, Prompt, TransportId, UserEvent};
 use panic_halt as _;
 
 bind_interrupts!(struct Irqs {
     USB_LP_CAN1_RX0 => hal::usbd::InterruptHandler<hal::peripherals::USBD>;
 });
 
-/// Board platform: entropy source + user-presence button.
+/// Board platform: entropy source + single user-presence button.
+///
+/// Single-button mapping (screenless board):
+/// * short press -> Confirm (edge triggered, must release between presses)
+/// * press held >= 1.5 s -> Deny
+/// * PIN prompts are ignored until a keypad is wired (host clientPIN mode)
 struct BoardPlatform<'d> {
     entropy: Entropy,
     button: Input<'d>,
     last_pressed: bool,
+    deny_sent: bool,
+    press_start_ms: u64,
+    prompt_is_touch: bool,
 }
 
 impl Platform for BoardPlatform<'_> {
@@ -59,17 +67,35 @@ impl Platform for BoardPlatform<'_> {
         self.entropy.fill(out);
     }
 
-    fn user_presence(&mut self) -> Presence {
-        // Edge triggered: one press confirms exactly one operation and the
-        // button has to be released before it can confirm another.
+    fn set_prompt(&mut self, prompt: Prompt<'_>) {
+        self.prompt_is_touch = matches!(prompt, Prompt::Touch { .. });
+        let _ = TransportId::Usb;
+    }
+
+    fn poll_user(&mut self) -> UserEvent {
         let pressed = self.button.is_high();
+        let now = now_ms();
         let pressed_edge = pressed && !self.last_pressed;
-        self.last_pressed = pressed;
         if pressed_edge {
-            Presence::Present
-        } else {
-            Presence::Idle
+            self.press_start_ms = now;
+            self.deny_sent = false;
         }
+        if !pressed {
+            let was_short = self.last_pressed && !self.deny_sent;
+            self.last_pressed = false;
+            // Edge triggered: one press confirms exactly one operation and
+            // the button has to be released before it can confirm another.
+            if was_short && self.prompt_is_touch {
+                return UserEvent::Confirm;
+            }
+            return UserEvent::None;
+        }
+        self.last_pressed = true;
+        if self.prompt_is_touch && !self.deny_sent && now.saturating_sub(self.press_start_ms) >= 1_500 {
+            self.deny_sent = true;
+            return UserEvent::Deny;
+        }
+        UserEvent::None
     }
 }
 
@@ -123,6 +149,9 @@ async fn main(_spawner: Spawner) {
         entropy: Entropy::new(&jitter),
         button: Input::new(p.PA0, Pull::Down),
         last_pressed: false,
+        deny_sent: false,
+        press_start_ms: 0,
+        prompt_is_touch: false,
     };
 
     // --- credential store (top 16 KiB of flash) ----------------------------

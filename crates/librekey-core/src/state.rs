@@ -3,7 +3,7 @@
 //! Serialized as a versioned snapshot with a small explicit layout (no serde):
 //!
 //! ```text
-//! magic "LKS1" | pin_set u8 | pin_retries u8 | next_seq u32 | cred_count u8
+//! magic "LKS2" | pin_set u8 | pin_retries u8 | uv_mode u8 | next_seq u32 | cred_count u8
 //! [pin_hash 16 bytes if pin_set]
 //! cred_count x {
 //!     cred_id 32 | rp_id_hash 32 | private_key 32 | sign_count u32 | seq u32 | flags u8
@@ -27,7 +27,11 @@ pub const MAX_PIN_RETRIES: u8 = 8;
 /// Largest snapshot the core will ever produce with [`MAX_CREDENTIALS`].
 pub const MAX_STATE_LEN: usize = 4096;
 
-pub const STATE_MAGIC: [u8; 4] = *b"LKS1";
+pub const STATE_MAGIC: [u8; 4] = *b"LKS2";
+
+/// UV entry mode (persisted configuration).
+pub const UV_MODE_CLIENT_PIN: u8 = 0;
+pub const UV_MODE_INTERNAL_PIN: u8 = 1;
 
 pub const CRED_FLAG_RK: u8 = 0x01;
 /// credProtect level is stored in bits 1..=2: 0 = not set (level 1 default),
@@ -109,6 +113,9 @@ pub struct State {
     pub pin_hash: [u8; PIN_HASH_LEN],
     /// Remaining PIN attempts before the authenticator blocks PIN until reset.
     pub pin_retries: u8,
+    /// [`UV_MODE_CLIENT_PIN`] (host clientPIN) or [`UV_MODE_INTERNAL_PIN`]
+    /// (onboard keypad/display, `uv=true` and `clientPin=false`).
+    pub uv_mode: u8,
     /// Next credential creation sequence number.
     pub next_seq: u32,
     pub creds: [StoredCredential; MAX_CREDENTIALS],
@@ -121,14 +128,19 @@ impl State {
             pin_set: false,
             pin_hash: [0; PIN_HASH_LEN],
             pin_retries: MAX_PIN_RETRIES,
+            uv_mode: UV_MODE_CLIENT_PIN,
             next_seq: 1,
             creds: [StoredCredential::default_const(); MAX_CREDENTIALS],
             cred_count: 0,
         }
     }
 
+    pub fn uv_internal(&self) -> bool {
+        self.uv_mode == UV_MODE_INTERNAL_PIN
+    }
+
     pub fn serialized_len(&self) -> usize {
-        4 + 1 + 1 + 4 + 1
+        4 + 1 + 1 + 1 + 4 + 1
             + if self.pin_set { PIN_HASH_LEN } else { 0 }
             + self.creds[..self.cred_count]
                 .iter()
@@ -176,7 +188,7 @@ impl State {
         let mut sink = PageSink::new(storage);
         let r = (|| -> Result<(), StorageError> {
             sink.push(&STATE_MAGIC)?;
-            sink.push(&[u8::from(self.pin_set), self.pin_retries])?;
+            sink.push(&[u8::from(self.pin_set), self.pin_retries, self.uv_mode])?;
             sink.push(&self.next_seq.to_be_bytes())?;
             sink.push(&[self.cred_count as u8])?;
             if self.pin_set {
@@ -234,6 +246,12 @@ impl State {
         if pin_retries > MAX_PIN_RETRIES {
             return Err(StorageError::Corrupt);
         }
+        let mut tmp3 = [0u8; 1];
+        rd.read_exact(&mut tmp3)?;
+        let uv_mode = tmp3[0];
+        if uv_mode > UV_MODE_INTERNAL_PIN {
+            return Err(StorageError::Corrupt);
+        }
         let mut tmp4 = [0u8; 4];
         rd.read_exact(&mut tmp4)?;
         let next_seq = u32::from_be_bytes(tmp4);
@@ -246,6 +264,7 @@ impl State {
         let mut state = Self::fresh();
         state.pin_set = pin_set;
         state.pin_retries = pin_retries;
+        state.uv_mode = uv_mode;
         state.next_seq = next_seq.max(1);
         if pin_set {
             rd.read_exact(&mut state.pin_hash)?;

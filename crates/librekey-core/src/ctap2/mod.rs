@@ -11,7 +11,7 @@ pub(crate) mod get_assertion;
 pub(crate) mod get_info;
 pub(crate) mod make_credential;
 
-use crate::authenticator::{Authenticator, Outcome};
+use crate::authenticator::{Authenticator, Operation, Origin, Outcome, Pending};
 use crate::cbor::{self, Len, Reader};
 use crate::error::{CtapError, CtapResult};
 use crate::platform::Platform;
@@ -212,7 +212,7 @@ impl<S: Storage, P: Platform> Authenticator<S, P> {
     /// deferred until user presence is confirmed.
     pub(crate) fn dispatch_ctap2(
         &mut self,
-        cid: u32,
+        origin: Origin,
         cmd: u8,
         data: &[u8],
         out: &mut [u8],
@@ -234,11 +234,11 @@ impl<S: Storage, P: Platform> Authenticator<S, P> {
             }
             CMD_MAKE_CREDENTIAL => {
                 self.last_assertion = None;
-                make_credential::start(self, cid, data, body, now_ms)?
+                make_credential::start(self, origin, data, body, now_ms)?
             }
             CMD_GET_ASSERTION => {
                 self.last_assertion = None;
-                get_assertion::start(self, cid, data, body, now_ms)?
+                get_assertion::start(self, origin, data, body, now_ms)?
             }
             CMD_GET_NEXT_ASSERTION => Outcome::Done(get_assertion::next_assertion(self, data, body)?),
             CMD_CLIENT_PIN => {
@@ -247,7 +247,7 @@ impl<S: Storage, P: Platform> Authenticator<S, P> {
             }
             CMD_RESET => {
                 self.last_assertion = None;
-                self.start_reset(cid, now_ms);
+                self.start_reset(origin, now_ms);
                 Outcome::Pending
             }
             _ => return Err(CtapError::InvalidCommand),
@@ -261,12 +261,13 @@ impl<S: Storage, P: Platform> Authenticator<S, P> {
         }
     }
 
-    fn start_reset(&mut self, cid: u32, now_ms: u64) {
-        self.pending = Some(crate::authenticator::Pending::Reset {
-            cid,
+    fn start_reset(&mut self, origin: Origin, now_ms: u64) {
+        let pending = Pending::Reset {
+            origin,
             deadline_ms: now_ms + crate::authenticator::UP_TIMEOUT_MS,
             last_keepalive_ms: now_ms,
-        });
+        };
+        self.enter_touch(pending, Operation::Reset, None, None, origin.transport);
     }
 }
 

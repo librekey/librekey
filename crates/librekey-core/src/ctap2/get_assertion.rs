@@ -2,7 +2,10 @@
 
 use super::make_credential::verify_pin_uv_auth;
 use super::*;
-use crate::authenticator::{AssertionSet, Authenticator, Outcome, Pending, UP_TIMEOUT_MS};
+use crate::authenticator::{
+    AssertionSet, Authenticator, Operation, Origin, Outcome, Pending, PinStage, UP_TIMEOUT_MS,
+    UvResume,
+};
 use crate::crypto;
 use crate::error::{CtapError, CtapResult};
 use crate::platform::Platform;
@@ -24,7 +27,7 @@ struct AllowId {
 
 pub(crate) fn start<S: Storage, P: Platform>(
     auth: &mut Authenticator<S, P>,
-    cid: u32,
+    origin: Origin,
     data: &[u8],
     out: &mut [u8],
     now_ms: u64,
@@ -32,6 +35,8 @@ pub(crate) fn start<S: Storage, P: Platform>(
     let mut it = MapIter::new(Reader::new(data))?;
 
     let mut rp_id_hash: Option<[u8; 32]> = None;
+    let mut rp_id_len = 0u8;
+    let mut rp_id_display = [0u8; 64];
     let mut client_data_hash: Option<[u8; 32]> = None;
     let mut allow: [AllowId; MAX_ALLOW_LIST] =
         [AllowId { len: 0, bytes: [0; 32] }; MAX_ALLOW_LIST];
@@ -50,6 +55,7 @@ pub(crate) fn start<S: Storage, P: Platform>(
                 if s.len() > 256 {
                     return Err(CtapError::InvalidParameter);
                 }
+                rp_id_len = copy_text_truncated(s, &mut rp_id_display) as u8;
                 rp_id_hash = Some(crypto::sha256(s.as_bytes()));
             }
             Key::Int(2) => {
@@ -129,6 +135,7 @@ pub(crate) fn start<S: Storage, P: Platform>(
         return Err(CtapError::LimitExceeded);
     }
 
+    let mut local_uv = false;
     let uv = match pin_param {
         Some(param) => {
             let proto = pin_protocol.ok_or(CtapError::MissingParameter)?;
@@ -145,10 +152,18 @@ pub(crate) fn start<S: Storage, P: Platform>(
             true
         }
         None if uv_req => {
-            if !auth.state.pin_set {
-                return Err(CtapError::PinNotSet);
+            if auth.state.uv_internal() {
+                if auth.state.pin_retries == 0 {
+                    return Err(CtapError::PinBlocked);
+                }
+                local_uv = true;
+                true
+            } else {
+                if !auth.state.pin_set {
+                    return Err(CtapError::PinNotSet);
+                }
+                return Err(CtapError::PinRequired);
             }
-            return Err(CtapError::PinRequired);
         }
         None => false,
     };
@@ -215,6 +230,8 @@ pub(crate) fn start<S: Storage, P: Platform>(
 
     let set = AssertionSet {
         rp_id_hash,
+        rp_id_len,
+        rp_id: rp_id_display,
         client_data_hash,
         uv,
         up: up_req,
@@ -223,13 +240,27 @@ pub(crate) fn start<S: Storage, P: Platform>(
         next: 0,
     };
 
-    if up_req {
-        auth.pending = Some(Pending::GetAssertion {
-            cid,
-            deadline_ms: now_ms + UP_TIMEOUT_MS,
-            last_keepalive_ms: now_ms,
-            inner: PendingGetAssertion { set },
-        });
+    if local_uv {
+        let stage = if auth.state.pin_set { PinStage::Verify } else { PinStage::SetFirst };
+        auth.enter_uv(origin, now_ms, stage, UvResume::GetAssertion { set, up_req });
+        Ok(Outcome::Pending)
+    } else if up_req {
+        let mut rp_buf = [0u8; 64];
+        let rp_len = rp_id_len as usize;
+        rp_buf[..rp_len].copy_from_slice(&rp_id_display[..rp_len]);
+        let rp = core::str::from_utf8(&rp_buf[..rp_len]).ok();
+        auth.enter_touch(
+            Pending::GetAssertion {
+                origin,
+                deadline_ms: now_ms + UP_TIMEOUT_MS,
+                last_keepalive_ms: now_ms,
+                inner: PendingGetAssertion { set },
+            },
+            Operation::GetAssertion,
+            rp,
+            None,
+            origin.transport,
+        );
         Ok(Outcome::Pending)
     } else {
         // Silent assertion (up=false): answer immediately without UP.
