@@ -1743,6 +1743,39 @@ name = "librekey-ble"
 version = "0.1.0"
 
 [[package]]
+name = "librekey-board"
+version = "0.1.0"
+dependencies = [
+ "librekey-core",
+ "librekey-ui",
+]
+
+[[package]]
+name = "librekey-board-ch32v203-ref"
+version = "0.1.0"
+dependencies = [
+ "ch32-hal",
+ "embassy-time",
+ "librekey-board",
+ "librekey-ch32v203",
+ "librekey-ui",
+]
+
+[[package]]
+name = "librekey-board-esp32c3-devkit"
+version = "0.1.0"
+dependencies = [
+ "embassy-futures 0.1.2 (registry+https://github.com/rust-lang/crates.io-index)",
+ "embassy-time",
+ "esp-bootloader-esp-idf",
+ "esp-hal",
+ "librekey-board",
+ "librekey-core",
+ "librekey-esp32c3",
+ "static_cell",
+]
+
+[[package]]
 name = "librekey-ch32v203"
 version = "0.1.0"
 dependencies = [
@@ -1787,6 +1820,8 @@ dependencies = [
  "embassy-time",
  "embassy-usb",
  "embassy-usb-driver",
+ "librekey-board",
+ "librekey-board-ch32v203-ref",
  "librekey-ch32v203",
  "librekey-core",
  "librekey-ui",
@@ -1811,6 +1846,8 @@ dependencies = [
  "esp-radio",
  "esp-rtos",
  "librekey-ble",
+ "librekey-board",
+ "librekey-board-esp32c3-devkit",
  "librekey-core",
  "librekey-esp32c3",
  "static_cell",

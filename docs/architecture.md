@@ -52,12 +52,61 @@ bytes and commits it on every change. `FlashStore` in
 `chips/esp32c3/src/store.rs` are thin geometry shims); see `docs/ch32v203.md`
 for the on-flash format.
 
+### Board layer (`librekey-board` + `boards/*`)
+
+Hardware-specific code is split into three layers so a new board is mostly
+wiring, not new logic:
+
+1. **chip** (`chips/<chip>`) — MCU services and metadata: flash driver,
+   entropy source, hardware transports, `CHIP_NAME`.
+2. **storage** — a `librekey_core::storage::Storage` (usually
+   `FlashStore<HwFlash<..>>` from `librekey-store`), described by
+   `StorageInfo { kind, capacity }`.
+3. **peripherals** (`crates/librekey-board/src/peripherals`) — human-interface
+   hardware behind small traits:
+   * input: `Buttons { confirm(), cancel() }`, `KeyMatrix { scan() -> u16 }`
+     (12-bit key mask, `bit = row * 3 + col`);
+   * display: `Display { flush(&DisplayBuffer) -> Result<(), ()> }` (+
+     `NullDisplay`), 128×64 monochrome LCD/OLED;
+   * `Led { set(bool) }` (+ `NoLed`), `Fingerprint { poll(now_ms) }` (+
+     `NoFingerprint`, events `None/Detected/Confirmed/Rejected`);
+   * `RandomSource { fill_random() }`.
+
+`crates/librekey-board` is hardware-independent and host-tested. It defines:
+
+* `BoardInfo { name, chip: ChipInfo, transports: Transports, peripherals:
+  PeripheralsInfo, storage: StorageInfo }` — static metadata (display kind,
+  keypad/buttons/led/fingerprint/console flags, `usb_hid`/`ble` transports,
+  hardware-RNG flag, flash size, storage kind/capacity);
+* reusable **board platforms** implementing `core::platform::Platform` on top
+  of those traits:
+  * `ButtonPlatform<R, B, F = NoFingerprint>` — headless boards: single
+    confirm button (short press = Confirm, optional fingerprint), idle press
+    sets a discovery request, PIN prompts are not answered;
+  * `KeypadOledPlatform<R, B, K, D, L, F = NoFingerprint>` — full boards:
+    4×3 keypad + buttons + 128×64 display + LED (+ optional fingerprint),
+    including owned prompt copy, PIN entry/cancel, settings menu (`Change PIN`,
+    `Unpair BLE`, `Back`), toasts, screen renderer and LED patterns
+    (`Off/Solid/SlowBlink 400 ms/FastBlink 120 ms`, WINK 80 ms). The loop calls
+    `set_time(now)` before `Router::tick`/`on_report` and `present(now, wink)`
+    once per iteration; `present` flushes the display only when the UI
+    generation changed (1 s retry after a failed flush).
+* `Board` trait: `type Storage`, `type Platform`, `info() -> &'static
+  BoardInfo`, `into_router() -> (Storage, Platform)`.
+
+Concrete boards (`boards/*`) only wire pins and drivers:
+
+| Board crate | Chip crate | Wires | Board platform | Firmware |
+| --- | --- | --- | --- | --- |
+| `librekey-board-ch32v203-ref` | `librekey-ch32v203` (`ch32-hal`) | 128 KiB internal flash store (top 16 KiB), ADC-noise-seeded `Entropy`, 4×3 keypad PC0..PC3 × PC4..PC6, buttons PA0/PA2, SSD1306 OLED I2C1 PB8/PB9, LED PC13 | `KeypadOledPlatform` | `firmware/ch32v203` adds USB HID |
+| `librekey-board-esp32c3-devkit` | `librekey-esp32c3` (`esp-hal` 1.3) | 16 KiB `storage` flash partition (`FlashRegion`), hardware RNG, BOOT button GPIO9, USB Serial/JTAG console GPIO19/18 (logs + Passkey Entry) | `ButtonPlatform` | `firmware/esp32c3` adds native BLE |
+
 ### Chip ports
 
 | Crate | Chip | Transport | Notes |
 | --- | --- | --- | --- |
-| `chips/ch32v203` + `firmware/ch32v203` | WCH CH32V203RBT6 (RV32IMAC, 128 KiB flash) | USB HID (`embassy-usb` + `ch32-hal`) | keypad/OLED board UI, onboard PIN (`librekey-ui`), 16 KiB credential store |
-| `chips/esp32c3` + `firmware/esp32c3` | Espressif ESP32-C3 (RV32IMC, 4 MiB flash, BLE 5.0 only, no USB-OTG) | BLE FIDO CTAP2 GATT service (`0xFFFD`) via `esp-radio` BLE controller + `trouble-host` 0.8; USB Serial/JTAG console | shared `librekey-store` in a 16 KiB `storage` partition, hardware RNG, `NativeBle: BleBackend`, `CtapBleBridge` → `Router(TransportId::Ble)`; see `docs/esp32c3.md` |
+| `chips/ch32v203` + `boards/ch32v203-ref` + `firmware/ch32v203` | WCH CH32V203RBT6 (RV32IMAC, 128 KiB flash) | USB HID (`embassy-usb` + `ch32-hal`) | board crate owns store + keypad/OLED/LED platform; firmware only adds USB HID; onboard PIN (`librekey-ui`), 16 KiB credential store |
+| `chips/esp32c3` + `boards/esp32c3-devkit` + `firmware/esp32c3` | Espressif ESP32-C3 (RV32IMC, 4 MiB flash, BLE 5.0 only, no USB-OTG) | BLE FIDO CTAP2 GATT service (`0xFFFD`) via `esp-radio` BLE controller + `trouble-host` 0.8; USB Serial/JTAG console | board crate owns partition lookup + store + BOOT button platform + console; firmware adds `NativeBle: BleBackend` + `BleSecurityPolicy`; shared `librekey-store`, hardware RNG; see `docs/esp32c3.md` |
 
 `librekey-ble` holds the backend-agnostic BLE pieces: `BleBackend` seam,
 `BleReportSplitter`/`Assembler`, `BleSecurityPolicy`, companion frame

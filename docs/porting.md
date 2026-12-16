@@ -54,22 +54,38 @@ logic is host-testable with a fake flash; port its unit tests too.
 For very small flashes, reduce `BANK_PAGES` to 18 (4320 B capacity, 9 KiB
 region). Note that two banks are required for atomic bank switching.
 
-## 2. Platform
+## 2. Board crate and Platform
 
-```rust
-trait Platform {
-    fn fill_random(&mut self, out: &mut [u8]);
-    fn user_presence(&mut self) -> Presence; // Idle | Present | Canceled, non-blocking
-}
-```
+`librekey-core` now talks to hardware through `Platform`
+(`fill_random`, `set_prompt`, `poll_user`). Do **not** implement the prompt
+state machine from scratch: `crates/librekey-board` provides two generic
+platforms on top of small peripheral traits, and a new port is expected to be a
+thin `boards/<name>` crate that wires pins and drivers:
 
+* `ButtonPlatform<R, B, F = NoFingerprint>` — single confirm button (optional
+  fingerprint), no display/keypad; idle press sets `take_discovery_request()`.
+* `KeypadOledPlatform<R, B, K, D, L, F = NoFingerprint>` — 4×3 keypad +
+  confirm/cancel buttons + 128×64 display + LED (+ optional fingerprint);
+  includes PIN entry, settings menu, toasts and rendering.
+* Peripheral traits (`librekey_board::peripherals`): `Buttons { confirm,
+  cancel }`, `KeyMatrix { scan() -> u16 }` (bit = row*3+col), `Display
+  { flush(&DisplayBuffer) -> Result<(), ()> }`, `Led { set(bool) }`,
+  `Fingerprint { poll(now_ms) -> FingerprintEvent }`; plus `RandomSource
+  { fill_random(&mut [u8]) }` (wrap your chip `Entropy` in a newtype; orphan
+  rules forbid implementing it for the chip struct in the board crate).
+* `Board` trait: `type Storage`, `type Platform`, `info() -> &'static
+  BoardInfo`, `into_router() -> (Storage, Platform)`. `BOARD_INFO` advertises
+  `ChipInfo { name, hardware_rng, flash_bytes }`, `Transports { usb_hid, ble }`,
+  `PeripheralsInfo { display: DisplayKind, keypad, buttons, led, fingerprint,
+  console }` and `StorageInfo { kind, capacity }`.
 * `fill_random`: seed a `librekey_core::crypto::Drbg` from every entropy
   source you have (hardware TRNG if present; otherwise UID, ADC noise,
   jitter — see `chips/ch32v203/src/hw.rs::Entropy`). Reseed periodically if
   you can.
-* `user_presence`: called from `tick()` while an operation is pending. Return
-  `Present` once per physical confirmation (edge-triggered on press, require
-  release before the next). `Canceled` maps to `CTAP2_ERR_KEEPALIVE_CANCEL`.
+* Main loop contract: call `platform.set_time(now_ms)` before `Router::tick`
+  / `Router::on_report` (keypad debounce, 1.5 s confirm long-press and toast
+  expiry use the platform clock), and `platform.present(now_ms, wink)` once
+  per iteration to drive the LED pattern and flush changed display pages.
 
 ## 3. USB HID transport
 
@@ -121,6 +137,9 @@ For a new chip:
 
 - [ ] `cargo test -p librekey-core --features memory-storage` passes (host).
 - [ ] Store logic unit tests pass against your fake flash.
+- [ ] A `boards/<name>` crate implements `Board` + peripheral drivers and its
+      `BOARD_INFO` test passes (`cargo test --workspace --offline --exclude
+      librekey-fw-esp32c3`).
 - [ ] Firmware builds for the new target and fits the linker region.
 - [ ] getInfo / makeCredential / getAssertion work over real USB.
 - [ ] State survives power cycles; reset wipes it.

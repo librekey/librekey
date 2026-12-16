@@ -2,6 +2,16 @@
 
 ## Done
 
+* Board abstraction layer (`librekey-board` + `boards/*`, this milestone):
+  hardware-independent `BoardInfo` metadata, `RandomSource`, peripheral traits
+  (`Buttons`, `KeyMatrix`, `Display`, `Led`, `Fingerprint`), generic
+  `ButtonPlatform` and `KeypadOledPlatform` (prompt state machine, PIN entry,
+  settings menu, toasts, rendering, LED patterns, display flush retry) and the
+  `Board` trait; concrete `boards/ch32v203-ref` and `boards/esp32c3-devkit`
+  crates own pins, drivers, flash store and console; both firmwares' `board.rs`
+  were removed and their mains now only add USB HID or native BLE. Host tests
+  112 total; CH32 firmware 111776 B code, ESP32-C3 935059 B total (both build
+  and link; not yet verified on hardware).
 * P4b native BLE backend on **ESP32-C3** (`chips/esp32c3` + `firmware/esp32c3`,
   this milestone): `esp-hal` 1.3 + `esp-radio` BLE controller + `trouble-host`
   0.8 stack; FIDO service `0xFFFD` (control point 512 B, status notify,

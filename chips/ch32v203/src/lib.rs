@@ -11,6 +11,9 @@
 
 #![no_std]
 
+/// Human-readable chip family name.
+pub const CHIP_NAME: &str = "CH32V203";
+
 pub mod store;
 
 #[cfg(target_arch = "riscv32")]

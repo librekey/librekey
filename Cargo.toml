@@ -6,8 +6,11 @@ members = [
     "crates/librekey-ble",
     "crates/librekey-ui",
     "crates/librekey-store",
+    "crates/librekey-board",
     "chips/ch32v203",
     "chips/esp32c3",
+    "boards/ch32v203-ref",
+    "boards/esp32c3-devkit",
     "firmware/ch32v203",
     "firmware/esp32c3",
 ]
@@ -21,6 +24,9 @@ license = "MIT OR Apache-2.0"
 librekey-core = { path = "crates/librekey-core" }
 librekey-store = { path = "crates/librekey-store" }
 librekey-ble = { path = "crates/librekey-ble" }
+librekey-board = { path = "crates/librekey-board" }
+librekey-board-ch32v203-ref = { path = "boards/ch32v203-ref" }
+librekey-board-esp32c3-devkit = { path = "boards/esp32c3-devkit" }
 librekey-esp32c3 = { path = "chips/esp32c3" }
 librekey-ui = { path = "crates/librekey-ui" }
 librekey-ch32v203 = { path = "chips/ch32v203" }

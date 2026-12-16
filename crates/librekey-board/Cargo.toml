@@ -1,0 +1,10 @@
+[package]
+name = "librekey-board"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "LibreKey board abstraction: chip/storage/peripheral traits and hardware-agnostic UI platforms"
+
+[dependencies]
+librekey-core = { workspace = true }
+librekey-ui = { workspace = true }

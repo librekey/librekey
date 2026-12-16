@@ -68,11 +68,16 @@ chips/
                                 -> PageFlash, 4 KiB sector erase)
                      ble.rs     FidoService/FidoServer GATT + NativeBle
                                 (BleBackend) + trouble-host runner task
+boards/
+  esp32c3-devkit/    librekey-board-esp32c3-devkit (see Repository layout
+                     in README): Esp32c3DevkitBoard, BootButton (GPIO9),
+                     Console (USB Serial/JTAG + prompt_passkey),
+                     BoardEntropy, BoardParts; BoardInfo metadata
 firmware/
   esp32c3/           librekey-esp32c3 binary:
                      partitions.csv  nvs / phy_init / factory 2 MiB / storage
-                     board.rs        GPIO9 BOOT button platform
-                     main.rs         console, FlashStore, Router, policy loop
+                     main.rs         board bring-up, BLE controller setup,
+                                     Router + NativeBle + policy loop
 ```
 
 ## Architecture
@@ -342,7 +347,7 @@ hard-coded to C3:
   firmware deps and on `librekey-esp32c3`.
 * Pick the target triple: `riscv32imc-unknown-none-elf` for C2/C3,
   `riscv32imac-unknown-none-elf` for C6/C5/C61.
-* Adjust `board.rs` / `main.rs` for the board's BOOT pin and USB Serial/JTAG
+* Adjust `boards/esp32c3-devkit` (BOOT pin, console) and `firmware/esp32c3/src/main.rs` for the USB Serial/JTAG
   pins (C3: GPIO9 / GPIO19,GPIO18; C6 has USB Serial/JTAG on GPIO12/13 and
   BOOT on GPIO9; C2 has UART0 console instead of USB Serial/JTAG).
 * Flash/partition sizes differ (C2 has 4 MiB max, C6 4–8 MiB); keep the

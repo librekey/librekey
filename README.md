@@ -35,6 +35,10 @@ crates/
   librekey-ui/       Pure-logic board UI: 4x3 keypad scanner (debounce/long
                      press), PIN entry, settings menu, SSD1306 128x64
                      framebuffer, 5x7 font and screen renderers
+  librekey-board/    Board abstraction (no_std, host-tested): BoardInfo
+                     metadata, RandomSource, peripheral traits (Buttons,
+                     KeyMatrix, Display, Led, Fingerprint), reusable platforms
+                     ButtonPlatform and KeypadOledPlatform, Board trait
   librekey-host/     Host-side test harness: VirtualAuthenticator, HostPlatform,
                      CBOR value tree, integration tests
 chips/
@@ -45,15 +49,20 @@ chips/
                      (4 KiB sectors), hardware RNG + FlashRegion PageFlash,
                      native BLE backend (esp-radio + trouble-host GATT 0xFFFD,
                      NativeBle: BleBackend, SMP pairing)
+boards/
+  ch32v203-ref/      CH32V203 reference board: Ch32v203RefPins/Board wiring
+                     flash store, ADC-jitter entropy, 4x3 keypad PC0..PC6,
+                     buttons PA0/PA2, SSD1306 OLED I2C1 PB8/PB9, LED PC13 and
+                     a KeypadOledPlatform (onboard PIN, settings menu)
+  esp32c3-devkit/    ESP32-C3 devkit board: partition lookup + 16 KiB
+                     `storage` FlashStore, BOOT button GPIO9 ButtonPlatform,
+                     USB Serial/JTAG console GPIO19/18 (logs + Passkey Entry)
 firmware/
   ch32v203/          Bare-metal firmware: embassy-executor + embassy-usb HID,
-                     ticker, board platform (4x3 keypad PC0-PC6, SSD1306 OLED
-                     on I2C1 PB8/PB9, buttons PA0/PA2, LED PC13), onboard PIN
-                     mode enabled by default, long-# settings menu
+                     5 ms/event loop; all pins/UI live in the board crate
   esp32c3/           ESP32-C3 firmware: esp-hal 1.3 + esp-radio BLE +
-                     trouble-host, USB Serial/JTAG console (GPIO19/18) and
-                     BOOT button (GPIO9), BLE-only CTAP2 transport, 16 KiB
-                     `storage` partition (partitions.csv)
+                     trouble-host, NativeBle + BleSecurityPolicy loop; board
+                     crate provides store, BOOT button platform and console
 docs/                Architecture, porting guide, CH32V203 notes, design,
                      development progress, roadmap
 ```

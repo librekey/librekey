@@ -16,8 +16,9 @@
 | P4b：BLE 内置后端（ESP32-C3 先行） | ✅ 已完成（编译链接通过，未上真实硬件） | 本轮提交 | `chips/esp32c3` + `firmware/esp32c3`：esp-radio BLE + trouble-host GATT（0xFFFD）/SMP 配对、`NativeBle: BleBackend`、`CtapBleBridge` 复用 Router；ESP32-C 家族共用代码；详见 [`esp32c3.md`](esp32c3.md) |
 | 板级 UI：3×4 键盘 + SSD1306 OLED + 设置菜单 | ✅ 已完成（未上真实硬件） | `089a1fa` | `librekey-ui` 纯逻辑（17 项测试）+ 固件 `board.rs`；改 PIN 可用，解绑 BLE 为占位提示 |
 | P5：高级 UI（WYSIWYS、解绑 BLE 实操、更多设置项） | 🟡 部分完成 | `089a1fa` | 设置菜单骨架/改 PIN 已落地；WYSIWYS 展示与解绑 BLE 动作待 BLE 后端 |
+| 板抽象重构：`librekey-board` + `boards/*` | ✅ 已完成（编译链接通过，未上真实硬件） | 本轮提交 | 芯片/存储/外设（输入、LCD/OLED、LED、指纹、控制台）分层；`ButtonPlatform`/`KeypadOledPlatform` 泛型化；CH32V203 与 ESP32-C3 固件 `board.rs` 移除，逻辑迁入板级 crate；host 新增 19 项测试 |
 
-最新测试计数：core 14、host 32（flows 11 + ui_pin 10 + router 5 + ble_frames 6）、ch32v203 10、librekey-store 10、librekey-ble 20（packet/policy/frame 11 + fido 9）、librekey-ui 17，共 **93** 项，全部通过（`cargo test --workspace --offline --exclude librekey-fw-esp32c3`；ESP32-C3 固件为 RISC-V `no_main` 且 `esp-hal` 与 `ch32-hal` 的 `critical-section` restore-state feature 冲突，host 测试需排除）。
+最新测试计数：core 14、host 32（flows 11 + ui_pin 10 + router 5 + ble_frames 6）、ch32v203 10、librekey-store 10、librekey-ble 20（packet/policy/frame 11 + fido 9）、librekey-ui 17、librekey-board 17（button_platform 6 + keypad_oled_platform 11）、board-ch32v203-ref 1、board-esp32c3-devkit 1，共 **112** 项，全部通过（`cargo test --workspace --offline --exclude librekey-fw-esp32c3`；ESP32-C3 固件为 RISC-V `no_main` 且 `esp-hal` 与 `ch32-hal` 的 `critical-section` restore-state feature 冲突，host 测试需排除）。
 
 ## 各阶段完成内容
 
@@ -87,6 +88,20 @@
 * **文档**：新增 [`esp32c3.md`](esp32c3.md)；更新 [`design-input-pin-ble.md`](design-input-pin-ble.md) §5.1/§5.3/§5.4/§8/§9；`architecture.md`、`roadmap.md`、`README.md`、`ch32v203.md` 同步。
 * **已知限制**：绑定只存 trouble-host 内存表（重启需重配对；`unbind_all` 清 RAM 表）；BLE 地址是每启动一次的静态随机地址而非 RPA；无屏/无键盘/无 LED（配对码走串口控制台，UV 走 clientPIN）；`librekey-core` CTAPHID 位约定与规范相反（既有问题，未改 core，BLE 不受影响）；尚未在真实 ESP32-C3 开发板上验证。
 
+### 板抽象重构：chip / storage / peripherals（2026-12-17，未上真实硬件）
+* 新 crate `crates/librekey-board`（`no_std`、无 alloc、host 可测）：
+  * `info.rs`：`BoardInfo` / `ChipInfo{name, hardware_rng, flash_bytes}` / `Transports{usb_hid, ble}` / `PeripheralsInfo{display, keypad, buttons, led, fingerprint, console}` / `StorageInfo{kind, capacity}`，`DisplayKind::{None, Mono128x64}`、`StorageKind::{None, InternalFlash, ExternalFlash}`。
+  * `random.rs`：`RandomSource::fill_random(&mut [u8])`。
+  * `peripherals/`：`Buttons`、`KeyMatrix`、`Display`（`flush -> Result<(), ()>`，`NullDisplay`，复用 `librekey_ui::DisplayBuffer`）、`Led`（`NoLed`）、`Fingerprint`（`poll -> FingerprintEvent{None,Detected,Confirmed,Rejected}`，`NoFingerprint`）。
+  * `platform/button_platform.rs`：`ButtonPlatform<R, B, F = NoFingerprint>`（6 项测试）——触摸提示下确认按钮上升沿或指纹 `Confirmed` → `Confirm`，取消按钮或指纹 `Rejected` → `Deny`；空闲态按键边沿置 `take_discovery_request()`；`Pin` 提示不回应（无键盘板走 clientPIN）。
+  * `platform/keypad_oled_platform.rs`：`KeypadOledPlatform<R, B, K, D, L, F = NoFingerprint>`（11 项测试）——原 CH32V203 `board.rs` 状态机整体泛型化：`OwnedPrompt`、`MsgTag` toast（2 s 过期、任意键清除）、PIN 输入提交/取消/TooShort、触摸 `#`/`*`/确认键长按 1.5 s 拒绝、长按 `#` 打开菜单（Change PIN / Unpair BLE / Back，`take_menu_action()`）、指纹确认/拒绝、`ui_view()`/`render()`、`present(now, wink)`（LED 模式 + 仅在 UI generation 变化或 1 s 重试到期时 `display.flush`）。主循环每轮先 `set_time(now)` 再驱动 `Router`。
+  * `lib.rs`：`Board` trait（`type Storage`、`type Platform`、`info() -> &'static BoardInfo`、`into_router()`）与统一重导出。
+* 新板级 crate `boards/ch32v203-ref`（`librekey-board-ch32v203-ref`）：`Ch32v203RefPins`（FLASH/ADC1/PA1/键盘/按键/I2C1/OLED/LED）→ `Ch32v203RefBoard::new(pins)` 完成 ADC 抖动采样、`FlashStore<HwFlash>`、`KeypadHw`/`ButtonsHw`/`StatusLed`/`Ssd1306` 驱动接线；`BOARD_INFO` 描述 CH32V203（无硬件 RNG、128 KiB flash、USB HID、Mono128x64、16 KiB InternalFlash）；1 项 host 测试。`now_ms()` 由 board crate 提供。
+* 新板级 crate `boards/esp32c3-devkit`（`librekey-board-esp32c3-devkit`）：`Esp32c3DevkitBoard::new(flash, USB_DEVICE, GPIO19, GPIO18, GPIO9) -> Result<_, BoardInitError>` 读取分区表并定位 `storage` 分区（校验 ≥16 KiB）、构造 `FlashStore<HwFlash>`、`BootButton`（GPIO9 低有效，映射为 confirm，cancel 恒 false）与 `ButtonPlatform<BoardEntropy, BootButton, NoFingerprint>`；`Console` 封装 USB Serial/JTAG 的日志输出与 6 位 Passkey Entry 输入（30 s 超时）；`into_parts()` 交出 `BoardParts{storage, platform, console}`；`BOARD_INFO` 描述 ESP32-C3（硬件 RNG、BLE、Console、16 KiB InternalFlash）；1 项 host 测试。
+* 固件重构：
+  * `firmware/ch32v203`：删除 `src/board.rs`，main 只通过 `Ch32v203RefPins` 组装 board、保留 USBD/PA11/PA12 给 USB HID；设备循环每轮 `platform.set_time(now)` → `on_report`/`tick` → 处理 `take_change_pin_result()` / `take_menu_action()` → `platform.present(now, activity == Wink)`；代码区 111776 B（上限 114688），`.bss` 20984 B。
+  * `firmware/esp32c3`：删除 `src/board.rs`、分区表/Flash 静态存储/串口提示代码迁入 board crate；`device_loop(BoardParts)` 每轮先 `platform.set_time(now)`；`NativeBle`/`BleSecurityPolicy` 逻辑不变；`esp-bootloader-esp-idf` 仍由固件依赖以使用 `esp_app_desc!`。产物 Total 935059 B（较重构前 -1304 B）。
+
 ### 模拟器定位调整
 * 桌面模拟器（GUI/CLI、加密 vault、WebAuthn 流程、TCP/虚拟 HID 传输）由兄弟项目 `librepass`（`../librepass`，直接复用 `librekey-core`）承担。
 * 本仓库已移除 `librekey-sim` CLI；`librekey-host` 仅保留为测试夹具（`VirtualAuthenticator`、`HostPlatform`、`value` CBOR 树与集成测试），并作为移植参考实现。
@@ -98,13 +113,13 @@
 | 区段 | 大小 (B) |
 | --- | --- |
 | `.vector_table` | 1356 |
-| `.text` | 106924 |
+| `.text` | 107484 |
 | `.rodata` | 2904 |
 | `.data` | 32 |
-| 代码区合计 | **111216**（上限 114688，余量 ~3.4 KiB） |
-| `.bss` | 16008 |
+| 代码区合计 | **111776**（上限 114688，余量 ~2.8 KiB） |
+| `.bss` | 20984 |
 
-相比板级 UI 前（98342 B / .bss 13400 B）：代码 +12.9 KiB（键盘/PIN/菜单状态机、字体与渲染器、SSD1306 驱动、I/O 映射），RAM +2.6 KiB（128×64 帧缓冲 1 KiB + 影子 1 KiB + 路由器增长 176 B + 发送缓冲）。字体/渲染器若需进一步压缩，可把 `glyph` 改为更小的分段查表或去掉部分符号。C8T6（64 KiB flash）仍放不下。
+板抽象重构后代码 +560 B（板级 crate 拆层与泛型平台 bring-up），`.bss` +4976 B（板对象/平台帧缓冲随 `Board` 移入主 future 布局变化）。相比板级 UI 前（98342 B / .bss 13400 B）：代码 +13.4 KiB（键盘/PIN/菜单状态机、字体与渲染器、SSD1306 驱动、I/O 映射），RAM +7.4 KiB。字体/渲染器若需进一步压缩，可把 `glyph` 改为更小的分段查表或去掉部分符号。C8T6（64 KiB flash）仍放不下。
 
 ## 资源占用（ESP32-C3，release）
 
@@ -112,12 +127,12 @@
 
 | 区段 | 大小 (B) |
 | --- | --- |
-| `.text` | 407682 |
-| `.rodata` | 58616 |
+| `.text` | 406962 |
+| `.rodata` | 58176 |
 | `.rwtext` | 5772 |
-| `.data` | 8096 |
-| `.bss` | 101732 |
-| Total（llvm-size -A） | **936363**（factory 分区 2 MiB，含 Wi-Fi/BLE ROM blob） |
+| `.data` (+`.data.wifi`) | 7744 (+300) |
+| `.bss` | 102140 |
+| Total（llvm-size -A） | **935059**（factory 分区 2 MiB，含 Wi-Fi/BLE ROM blob；较重构前 -1304 B） |
 
 `.bss` 含 64 KiB `esp_alloc` 堆与 trouble-host `HostResources`；ESP32-C3 有 400 KiB SRAM。
 
