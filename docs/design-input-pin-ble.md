@@ -27,17 +27,20 @@
 当前 `Authenticator<S, P>` 把 CTAPHID 分帧（通道表、rx/tx 缓冲、pending）和 CTAP2 引擎揉在一个结构里。多传输 + 富 UI 需要把它拆成三层：
 
 ```
-+--------------------+   +--------------------+   +--------------------+
-|  USB HID (64B)     |   |  BLE GATT (分片)   |   |  NFC / 预留        |
-+---------+----------+   +---------+----------+   +---------+----------+
-          |                        |                        |
-+---------v----------+   +---------v----------+   +---------v----------+
-| CtapHidLink (Usb)  |   | CtapHidLink (Ble)  |   | CtapHidLink (...)  |
-|  通道表 4 / rx 1KB |   |  通道表 4 / rx 1KB |   |  (按需)            |
-|  tx 768B / keepalive|  |  tx 768B           |   |                    |
-+---------+----------+   +---------+----------+   +---------+----------+
-          |  (TransportId, CID, cmd, payload)       |
-          +--------------------+--------------------+
++--------------------+   +---------------------------+   +--------------------+
+|  USB HID (64B)     |   |  BleBackend (二选一)      |   |  NFC / 预留        |
+|                    |   |  - companion: UART/SPI <->|   |                    |
+|                    |   |    BLE 伴生 MCU (GATT)    |   |                    |
+|                    |   |  - native: 片上 BLE 协议栈|   |                    |
++---------+----------+   +-------------+-------------+   +---------+----------+
+          |                            | 64B CTAPHID 包              |
++---------v----------+   +-------------v-------------+   +---------v----------+
+| CtapHidLink (Usb)  |   | CtapHidLink (Ble)         |   | CtapHidLink (...)  |
+|  通道表 4 / rx 1KB |   |  通道表 4 / rx 1KB        |   |  (按需)            |
+|  tx 768B / keepalive|  |  tx 768B                  |   |                    |
++---------+----------+   +-------------+-------------+   +---------+----------+
+          |  (TransportId, CID, cmd, payload)                   |
+          +--------------------------+--------------------------+
                                v
 +--------------------------------------------------------------+
 | Router / Session                                             |
@@ -229,56 +232,109 @@ Prompt 为 Pin 时把 Key 路由到 PinPad 收集器；为 Touch 时 Key(Confirm
 
 ## 5. BLE 架构设计
 
-### 5.1 硬件路线对比
+### 5.1 设计原则：一套 BLE 传输，两种可插拔后端
 
-CH32V203 没有 BLE 射频，BLE 需要外挂或换主控：
+BLE 设计为**后端可替换**：CTAPHID 分帧、Router 接入、访问控制与配对交互策略全部共用，只有"谁提供 GATT 字节流与链路事件"不同。接缝是一个 trait：
 
-| 路线 | 结构 | 优点 | 缺点 | 结论 |
-| --- | --- | --- | --- | --- |
-| A. 透明串口 BLE 模块 | CH32V203 --UART--> BLE 模块（AT/透传，如 WCH CH9141 类） | 硬件最简单、开发快 | 透传模块不提供 FIDO BLE GATT 服务，需自己定义 GATT 特征；配对/绑定/MTU/加密行为受模块固件限制；难做 LE Secure Connections + MITM 与多绑定管理 | 仅用于早期原型验证 CTAPHID 过 BLE 帧 |
-| B. 伴生 BLE MCU | CH32V203 --UART/SPI--> BLE MCU（如 CH582/CH592）运行 FIDO BLE GATT 服务、配对、绑定、广播；CH32V203 跑 CTAP2 引擎 | 主控代码不变；BLE 协议栈与密钥在专门 MCU；可换 BLE 芯片 | 双芯片 BOM 与板面；需要定义两芯片间的帧协议与流控 | **推荐先做（与现有 CH32V203 硬件兼容）** |
-| C. BLE + USB 单芯片主控 | 换 CH32V208（RISC-V + BLE + USB，128 KiB Flash 级）直接运行 `librekey-core` + BLE 栈 | 单芯片、BOM 低、内存更大 | 需要新的 chip crate；BLE 协议栈（WCH BLE SDK/Rust 绑定）成熟度待验证 | 中期演进目标（复用第 2 层架构，只换传输实现） |
+```rust
+// librekey-ble（无硬件依赖，host 可测公共层）
 
-路线 B 中伴生 MCU 承担：FIDO BLE GATT 服务、ATT MTU 协商与分片、LE Secure Connections 配对/绑定/加密、广播窗口与私有地址、连接参数；CH32V203 只看到"一条会丢包可重连的 CTAPHID 包管道"。
+pub trait BleBackend {
+    /// 把 64 字节 CTAPHID 包发给主机（内部按 ATT MTU 做 GATT 通知分片）。
+    fn send_report(&mut self, report: &[u8; 64]) -> Result<(), BleError>;
+    /// 非阻塞取出一个已重组好的 64 字节 CTAPHID 包。
+    fn poll_report(&mut self, now_ms: u64, out: &mut [u8; 64]) -> bool;
+    /// 配对 / 广播 / 连接控制事件。
+    fn poll_control(&mut self) -> BleControl;
+    fn set_discoverable(&mut self, on: bool);
+    fn pairing_io(&mut self, io: PairingIo); // DisplayYesNo / KeyboardOnly / Reject
+}
 
-### 5.2 协议栈与分帧
+pub enum BleControl {
+    None,
+    Advertising(bool),                   // 发现窗口开关
+    Connected { bonded: bool, encrypted: bool },
+    Disconnected,
+    PairingPasskeyInput { retries: u8 }, // 无屏幕：主机显示 6 位，本地键盘输入
+    PairingNumericCompare { code: u32 }, // 有屏幕：显示 + 确认/拒绝
+    PairingFailed(u8),
+    PairingComplete { slot: u8 },
+}
+```
 
-BLE 传输在 CTAPHID 之下加一层适配，不改 CTAPHID 状态机：
+后端按芯片能力二选一（由 chip crate / Cargo feature 决定，Router 以上代码不变）：
+
+| 后端 | 适用 | 谁做什么 |
+| --- | --- | --- |
+| **伴生后端** `ble-companion` | MCU 没有 BLE 射频（CH32V203 等） | 主控跑 CTAP2 + UI；BLE 伴生 MCU（CH582/CH592 等）跑 BLE 协议栈、FIDO BLE GATT 服务、配对/绑定/广播，通过 UART/SPI 与主控交互（§5.2） |
+| **内置后端** `ble-native` | MCU 自带 BLE 射频（CH32V208 等） | 同一颗 MCU 上同时跑 `librekey-core`、UI 与 BLE 协议栈；chip crate 的 `NativeBle` 直接实现 `BleBackend`（§5.3） |
+
+两种后端共用 `librekey-ble` 公共层（纯逻辑、host 可单测）：
+
+* `BleReportAssembler` / `BleReportSplitter`：64 字节 CTAPHID 包 ↔ 任意长度 GATT 写/通知字节块（按 ATT MTU 23/67/247 重组与分片），带长度、序号与超时校验。
+* `BleSecurityPolicy`：发现窗口（按键开启 60 s，超时自动关闭）、只接受已绑定且已加密的连接、按设备能力选择配对方式（有屏幕 → Numeric Comparison；无屏幕/键盘 → Passkey Entry）、配对 6 位码复用 §4 键盘子系统（不经过 CTAP PIN 状态、不占 PIN 重试次数）、连续配对失败限速、`reset` 时清空绑定。
+* 控制事件到 `Prompt` / LED 的映射（发现窗口指示灯、配对确认提示）。
+
+### 5.2 伴生后端（主控无 BLE）
+
+硬件：`CH32V203 --UART(USART)/SPI--> BLE 伴生 MCU`（伴生固件 = BLE 协议栈 + FIDO BLE GATT 服务 + 绑定存储 + 本帧协议）。
+
+主控 ↔ 伴生 MCU 帧协议（定义在 `librekey-ble`，host 用模拟两端测试）：
 
 ```
-Host (browser/OS) ── GATT Write/Notify ──> BLE 协议栈 (伴生 MCU 或 CH32V208)
-      │  分片/重组（按 ATT MTU，最小 23 → 20B 有效负载；协商到 >= 67 可一包一写）
+[SOF 0xA5 0x5A][type u8][len u16][seq u16][payload ≤ 64][crc16]
+type: DATA(主→伴 CTAPHID 64B) / DATA(伴→主 CTAPHID 64B)
+      ACK / NAK / HEARTBEAT / DISCOVERABLE(on/off) / PAIRING_IO / PAIRING_EVENT / SECURITY_STATE
+      UNBIND_ALL / UNBIND(slot)
+```
+
+* 帧载荷是完整 64 字节 CTAPHID 包（伴生 MCU 已完成 ATT 分片重组），主控不解析 GATT。
+* ACK + seq + 重传 3 次 + 1 s 心跳；UART 断链视为 BLE 断开（`BleControl::Disconnected`），重连后 CTAPHID 需重新 INIT。
+* 伴生 MCU 在未完成配对 / 未加密 / 未绑定时不向主控转发任何 DATA 帧（安全策略下沉一层，主控 `BleSecurityPolicy` 再校验一次）。
+* 配对交互：伴生 MCU 上报 `PAIRING_EVENT`（Passkey Entry 需输入码 / Numeric Comparison 显示码）→ 主控 UI 提示 → 用户输入/确认 → `PAIRING_IO` 回应。
+* 绑定信息（LTK/IRK/对端地址，最多 8 个）存伴生 MCU 自身 Flash；主控 `reset` 时发 `UNBIND_ALL` 连带清除（FIDO reset 同时清除用户凭据与配对关系）。
+* 透明串口模块（AT/透传）不提供标准 FIDO BLE GATT 服务与可控配对，只可作早期 CTAPHID 帧通路原型，不作为正式后端。
+
+### 5.3 内置后端（MCU 自带 BLE）
+
+适用于 CH32V208 等带 BLE 的 MCU（后续也可扩展其他带 BLE 的芯片）：
+
+* chip crate 实现 `NativeBle`：直接实现 `BleBackend`，对接片上 BLE 协议栈的 GATT 服务回调、ATT MTU 协商、连接/加密状态、SMP 配对事件（Passkey Entry / Numeric Comparison）与广播开关；复用 `librekey-ble` 的 `BleReportAssembler`/`Splitter` 与 `BleSecurityPolicy`，只写薄适配层（WCH BLE 栈是 C SDK，需要 FFI 绑定或移植 GATT 服务层，实现时评估）。
+* 绑定信息需要独立 Flash 区（与 `FlashStore` 的 16 KiB 凭据区分离，由 BLE 栈/适配层管理）；`reset` 时同步清除。
+* 芯片若同时带 USB（CH32V208），USB 与 BLE 两个 Link 天然满足 §6 多传输模型，无需伴生芯片。
+
+### 5.4 协议与分帧（两种后端一致）
+
+```
+Host (browser/OS) ── GATT Write/Notify ──> FIDO BLE GATT 服务（伴生 MCU 或片上 BLE 栈）
+      │  ATT 分片/重组（MTU 23 → 20B/写；MTU ≥ 67 → 一包一写）
       v
-64 字节 CTAPHID 包（与 USB HID 报告格式完全一致：CID|CMD|BCNT|...）
-      │  伴生方案：UART/SPI 帧 [SOF 0xA5 0x5A][type][len u16][seq u16][payload][crc16]
+64 字节 CTAPHID 包（与 USB HID 报告格式一致：CID|CMD|BCNT|...）
       v
 CtapHidLink(Ble) ──> Router ──> CTAP2 Engine
 ```
 
-* **FIDO BLE GATT 绑定**：按 FIDO 规范的 BLE 传输绑定实现（Service/Characteristic UUID 与写入/通知语义以实现时对照官方 CTAP2 BLE Transport 规范为准，常见为 `0xFFFD…` 服务下的 Control Point 与 Data/Notify 特征）。实现上把"主机的写入"重组为 64 字节 CTAPHID 包，把设备响应通过 Notify 发回。
-* **重组器 `BleReportAssembler`**：纯状态机，输入任意长度字节块，输出 64 字节 CTAPHID 包；支持 MTU=23（每包 4 次写入）到 MTU≥67（一次写入）；超时/长度非法丢弃并在链路层记错误。
-* **伴生链路帧**：`[SOF 2B][type 1B: DATA/ACK/HEARTBEAT/PAIRING_CTL][len u16][seq u16][payload ≤ 64+][crc16]`；DATA 载荷是完整 64 字节 CTAPHID 包；ACK + 重传（3 次）+ 心跳（1 s）保证 UART 噪声下的可靠；伴生 MCU 在未加密/未绑定时不向主控转发任何 CTAPHID 包。
-* **CTAPHID 语义一致**：BLE 上同样支持 INIT/PING/CBOR/CANCEL/ERROR/KEEPALIVE；`maxMsgSize` 仍为 1024；BLE 侧 ATT 吞吐较低，keepalive 100 ms 足够，若 Notify 阻塞由链路层缓冲 1–2 个包。
-* **ble 与 PIN 输入复用**：无屏幕设备做 BLE 配对时使用 LE Secure Connections 的 **Passkey Entry**：主机显示 6 位数字，用户在设备键盘输入（复用 §4 的键盘/输入子系统，但不经过 CTAP PIN 状态，不占 PIN 重试次数）；有屏幕时用 **Numeric Comparison**（屏幕显示数字 + 确认键）。**禁止 Just Works** 用于 CTAP 通道。
+* FIDO BLE GATT 绑定按 FIDO 官方 CTAP2 BLE Transport 规范实现（Service/Characteristic UUID 与写入/通知语义在实现时逐项对照规范，常见为 `0xFFFD…` 服务下的 Control Point / Data 特征）。
+* 两个后端都在 GATT 边界完成"字节块 ↔ 64 字节 CTAPHID 包"的转换，CTAPHID 状态机与 CTAP2 引擎不感知 BLE 细节。
+* `maxMsgSize` 仍为 1024；keepalive 100 ms 不变；BLE 延迟由 §5.6 连接参数控制。
 
-### 5.3 BLE 安全与隐私策略
+### 5.5 BLE 安全与隐私策略（公共策略层，两个后端都强制执行）
 
 | 项 | 设计 |
 | --- | --- |
-| 链路安全 | 必须 LE Secure Connections + 加密 + MITM；未加密连接上收到 GATT 写入直接丢弃/断开 |
-| 绑定 | 绑定信息（LTK/IRK/对端地址）保存在 BLE MCU 侧；支持最多 8 个绑定；解绑由设备本地菜单长按确认（同时擦除该绑定） |
-| 广播 | 默认不广播；用户长按按键（或菜单）开启 60 s 可发现窗口，窗口结束自动停止；空闲 30 s 无连接回到不可发现；使用可解析私有地址（RPA） |
-| 访问控制 | 已绑定的主机才允许 CTAPHID；新主机必须先完成配对（窗口期）；配对期间设备端显示/输入配对码并给出确认 |
-| 与 PIN 的关系 | BLE 通道上的 CTAP2 命令在 `uv` 语义上与 USB 完全一致（内置 PIN 或 clientPIN）；BLE 绑定 ≠ 用户验证，不能替代 `uv` |
-| 日志/调试 | 不把 CTAP 载荷、PIN、配对码写入日志；调试接口（SDI/UART）发布固件时关闭或加锁 |
+| 链路安全 | 必须 LE Secure Connections + 加密 + MITM；未加密连接上的 GATT 写入直接丢弃/断开 |
+| 配对方式 | 有屏幕：Numeric Comparison（屏幕显示数字 + 确认键）；无屏幕：Passkey Entry（主机显示 6 位数字，设备键盘输入）；**禁止 Just Works** 用于 CTAP 通道 |
+| 绑定 | 最多 8 个绑定；伴生后端存伴生 MCU，内置后端存主控独立 Flash 区；解绑由本地菜单长按确认；`reset` 一并清除 |
+| 广播 | 默认不广播；按键或菜单开启 60 s 发现窗口，窗口结束自动停止；空闲 30 s 无连接回到不可发现；使用可解析私有地址（RPA） |
+| 访问控制 | 仅已绑定且加密的主机允许 CTAPHID；新主机必须先在发现窗口完成配对 |
+| 与 PIN 的关系 | BLE 绑定 ≠ 用户验证：BLE 上的 CTAP2 `uv` 语义与 USB 完全一致（内置 PIN 或 clientPIN）；配对码输入不经过 CTAP PIN 状态 |
+| 日志/调试 | 不把 CTAP 载荷、PIN、配对码写入日志；发布固件关闭或加锁调试接口 |
 
-### 5.4 电源与性能
+### 5.6 电源与性能
 
-* CH32V203 跑 96 MHz；BLE 由伴生 MCU 承担射频，主控可在无 pending 时进入 WFI（`embassy-executor` 的 `platform-spin` 可替换为 WFI 平台，后续优化）。
-* 连接间隔建议 7.5–30 ms；BLE 分片导致的额外延迟在提示超时（30 s）内无影响；`KEEPALIVE` 仍按 100 ms 由 core 发出。
-* 广播窗口/空闲时伴生 MCU 进入低功耗，主控保持 USB 可用（双传输同时在线）。
-
----
+* 伴生后端：BLE 射频功耗在伴生 MCU 上，主控在无 pending 时可进入 WFI；伴生 MCU 在广播关闭/无连接时进入低功耗，主控仍保持 USB 可用（双传输同时在线）。
+* 内置后端：BLE 与 USB 同芯片，按芯片低功耗模式在无连接时降频/睡眠；注意 BLE 协议栈与 USB 中断共存时的时延。
+* 连接间隔建议 7.5–30 ms；ATT 分片引入的额外延迟远小于 30 s 提示超时；`KEEPALIVE` 仍按 100 ms 由 core 发出。
 
 ## 6. 多传输路由与并发
 
@@ -292,6 +348,7 @@ CtapHidLink(Ble) ──> Router ──> CTAP2 Engine
    * `INIT` / `PING` / `WINK` 仍可在任意链路上响应（不触碰 pending）。
 4. **提示显示来源**：`Prompt` 带 `transport` 字段；有屏幕时显示 `USB`/`BLE` 图标与"将确认来自 BLE 的请求"，防止在 USB 上发起操作、在 BLE 上被钓鱼确认。无屏幕时用不同 LED 节奏区分（USB 慢闪、BLE 快闪）。
 5. **优先级**：USB 与 BLE 对等，不做静态优先级；先到先得，pending 期间后到者 busy。若将来加 NFC，同样处理。
+6. **BLE Link 与后端解耦**：`CtapHidLink(Ble)` 的入站包来自 `BleBackend::poll_report()`，出站包走 `BleBackend::send_report()`；Router 与引擎不区分伴生后端和内置后端，切换后端不改上层代码。
 
 ### 6.2 Router 伪接口
 
@@ -323,7 +380,7 @@ impl Router<_, _> {
 | --- | --- |
 | 现有 bss（engine + USB embassy + stack 预留） | ~9 KiB |
 | 第二个 CtapHidLink（rx 1 KiB + tx 768 B + 通道/状态 ~100 B） | ~1.9 KiB |
-| `BleReportAssembler` + 链路帧缓冲（收发各 ~80 B） | < 0.3 KiB |
+| `librekey-ble` 公共层 + 伴生链路帧缓冲（收发各 ~80 B；内置后端无此项） | < 0.3 KiB |
 | UI：`UiModel` + `UiView`（2 行文本/字符缓冲）+ 屏幕帧缓冲（128×32 单色 = 512 B） | ~1 KiB |
 | PIN 输入缓冲与状态（63 B × 2 + 状态） | < 0.2 KiB |
 | **合计** | 约 12–13 KiB（余量充足；C8T6 仍是 Flash 受限而非 RAM 受限） |
@@ -350,6 +407,8 @@ impl Router<_, _> {
 | BLE 伴生 | CH582/CH592 或类似 BLE MCU，UART 与主控互联 | USART1 TX/RX + 1 根唤醒/流控 |
 | 调试 | SDI 打印或 SWD，量产关闭 | — |
 
+内置 BLE 方案：若主控换成 CH32V208 等自带 BLE 的芯片，去掉伴生 MCU 与 UART 互联，其余（芯片、按键、OLED、声光）不变，BLE 后端切换为 `ble-native`。
+
 无屏幕低配版：4–6 个按键 + 双色 LED + 蜂鸣器，通过"按键组合 + 声光序列"完成 PIN/Passkey 输入提示（错误码用闪烁次数表示），`UiModel` 同一套逻辑只换 `UiView` 渲染器。
 
 ---
@@ -362,7 +421,8 @@ impl Router<_, _> {
 | 内置 PIN | 脚本化 PIN 输入：首次设置两次一致/不一致、验证成功置 UV=1、错误扣减 retries 并返回 `PIN_INVALID`、第 8 次 `PIN_BLOCKED`、reset 后恢复、clientPIN 在内置模式返回 `UNSUPPORTED_OPTION`、`pinUvAuthParam` 仍被拒绝（uv 必须本地完成） |
 | PIN 缓冲安全 | 单测：Drop 清零（调试构建可检查）、超长/不足长度拒绝、取消不计重试 |
 | 分帧与多传输 | `BleReportAssembler` 单测：MTU 23/67/247 任意分片；乱序/截断/超长；`Router` 测试：USB 与 BLE 同时 CBOR、pending 归属、跨传输 CANCEL、busy、响应只回原传输 |
-| BLE 协议栈（伴生 MCU 或在 BLE 硬件上） | HIL：配对（Numeric Comparison/Passkey Entry）、未加密写入被拒、非绑定主机被拒、广播窗口超时、断连重连后 CTAPHID 恢复 |
+| BLE 公共层（`librekey-ble`） | host 测试：`BleReportAssembler`/`Splitter`（MTU 23/67/247 任意分片）、伴生帧协议（丢帧/重传/心跳/非法帧）、`BleSecurityPolicy`（发现窗口、未绑定/未加密拒绝、配对码超时、次数限速、reset 清绑定） |
+| BLE 后端 | 伴生后端：伴生 MCU 固件 + 模拟主机 HIL；内置后端：同一套用例跑在 `NativeBle` 上。覆盖配对（Numeric Comparison/Passkey Entry）、未加密写入被拒、非绑定主机被拒、广播窗口超时、断连重连后 CTAPHID 恢复、reset 后绑定失效 |
 | 屏幕/键盘驱动 | 板级单元测试仅覆盖按键去抖/矩阵扫描映射；外观与交互由用户手动验收 |
 | 尺寸预算 | CI 检查固件 ELF 大小（当前 93 KiB，112 KiB 上限，新增 UI+BLE link 预计 +4–8 KiB，仍有余量） |
 
@@ -375,13 +435,14 @@ impl Router<_, _> {
 | P1：UI 接口重构 | `Platform` 改为 `set_prompt` + `poll_user`；`Prompt`/`UserEvent` 模型；`UiModel` 纯逻辑；`Pending` 增加 transport/prompt 状态；host `FakePlatform` 重写现有 11 项测试 | host 测试全绿（现有协议行为不变）；固件使用单按键映射 Confirm、LED 映射 LED 模式 |
 | P2：内置 PIN | LKS2 状态快照（`uv_mode`）；内置 PIN 首次设置/验证/修改/阻塞；`getInfo` 选项矩阵；单次错误返回 `PIN_INVALID`；键盘/屏幕驱动（`librekey-ui` 或 `chips/ch32v203/ui`）；host 测试覆盖 | host 测试新增 PIN 流程全过；固件在带 OLED+键盘的参考板上可用；用户手动验收 UI |
 | P3：传输拆分与 Router | 把 CTAPHID 链接层从 `Authenticator` 拆出（`CtapHidLink` + `CtapEngine` + `Router`）；单 USB 链路回归通过 | 现有 host 测试 + 新增多传输仿真测试全绿；固件行为无回归 |
-| P4：BLE | 伴生 MCU 固件（FIDO BLE GATT 服务 + LE Secure Connections + 绑定/广播）+ 主控 UART 帧协议 + `BleReportAssembler` + Router 接入；或并行验证 CH32V208 路线 | BLE HIL 测试通过；浏览器/系统 WebAuthn 可经 BLE 完成注册与登录；`docs/ch32v203.md`/新 `docs/ble.md` 记录硬件与配对流程 |
+| P4a：BLE 公共层 + 伴生后端 | `librekey-ble`：`BleBackend` trait、`BleReportAssembler`/`Splitter`、`BleSecurityPolicy`、伴生帧协议（host 模拟两端测试）；伴生 MCU 固件（FIDO BLE GATT 服务 + LE Secure Connections + 绑定/广播）；CH32V203 通过 UART 接入伴生后端 + Router | 公共层 host 测试全绿；BLE HIL 通过；浏览器/系统 WebAuthn 可经 BLE 完成注册与登录；记录硬件与配对流程（`docs/ble.md`） |
+| P4b：BLE 内置后端 | 选定带 BLE 的主控（如 CH32V208）新增 chip crate，实现 `NativeBle`（`BleBackend` 对接片上 BLE 栈的 GATT/配对/广播 + 独立绑定 Flash 区），复用公共层与 Router，core 零改动 | 同一套 BLE host 测试与 HIL 用例在内置后端通过；验证 USB + BLE 双传输同时在线 |
 | P5：高级 UI | WYSIWYS（显示完整的 RP ID、用户名、操作），本地设置菜单（修改 PIN、解绑 BLE、恢复出厂），指纹接口预留 | 用户手动验收；威胁模型文档更新 |
 
 ### 待决问题
 
-1. BLE 协议实现路线先做**伴生 MCU**还是直接上 **CH32V208 单芯片**（伴生方案能立刻配合现有 CH32V203 板，但双芯片固件/帧协议工作量更大；CH32V208 需要新 chip crate 和 WCH BLE 协议栈的 Rust/FFI 方案）。
-2. FIDO BLE GATT 具体 UUID/特征语义在实现时需对照 FIDO 官方 CTAP2 BLE 传输绑定规范逐字段核对（本文只约定分层与分帧边界）。
-3. 参考板是否标配 OLED（决定 Numeric Comparison 与 WYSIWYS 能否启用，以及 Passkey Entry 的键盘形态）。
-4. 内置 PIN 首次设置的触发方式（首次 `uv` 请求时设置，还是要求先进入本地设置菜单）：当前设计为首次 `uv` 请求触发 `SetFirst` 提示，主机侧体验更顺，但需确认与目标浏览器行为兼容。
-5. BLE 的持久化绑定信息放伴生 MCU（推荐）还是主控 Flash（需要在 LKS2 中预留区段）。
+1. FIDO BLE GATT 的具体 UUID/特征语义在实现时需对照 FIDO 官方 CTAP2 BLE 传输绑定规范逐字段核对（本文只约定分层与分帧边界）。
+2. 伴生 MCU 选型（CH582/CH592 或其他）以及两芯片链路的物理层优先 UART 还是 SPI；伴生固件的维护形态（独立仓库/子目录）。
+3. 参考板是否标配 OLED（决定 Numeric Comparison、WYSIWYS 能否启用，以及 Passkey Entry 的键盘形态）。
+4. 内置 PIN 首次设置的触发方式（当前设计为首次 `uv` 请求触发 `SetFirst` 提示），需与目标浏览器行为确认兼容。
+5. 内置 BLE 主控选型（CH32V208 优先）及其 BLE 协议栈接入方式（C SDK FFI 还是移植 GATT 服务层）。
