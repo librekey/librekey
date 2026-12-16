@@ -1,0 +1,47 @@
+[package]
+name = "librekey-fw-rp2040"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "LibreKey FIDO2 passkey firmware for the RP2040 (ARM Cortex-M0+, Raspberry Pi Pico, USB device HID)"
+
+[[bin]]
+name = "librekey-rp2040"
+path = "src/main.rs"
+test = false
+
+[features]
+default = ["rp2040"]
+rp2040 = [
+  "librekey-rp/rp2040",
+  "librekey-board-rp2040-pico/rp2040",
+  "embassy-rp/rp2040",
+]
+
+[dependencies]
+librekey-core = { workspace = true }
+librekey-rp = { workspace = true, default-features = false }
+librekey-board = { workspace = true }
+librekey-board-rp2040-pico = { workspace = true, default-features = false }
+
+[target.'cfg(target_arch = "arm")'.dependencies]
+embassy-rp = { version = "0.10.0", default-features = false, features = [
+    "rt",
+    "time-driver",
+    "critical-section-impl",
+] }
+embassy-executor = { version = "0.10.0", features = [
+    "platform-cortex-m",
+    "executor-thread",
+] }
+embassy-time = "0.5.1"
+embassy-sync = "0.8.0"
+embassy-futures = "0.1.2"
+embassy-usb = { git = "https://github.com/embassy-rs/embassy", rev = "e867f1210417a95be666d965a3567b3b2bed3bb9", default-features = false, features = [
+    "device",
+    "class-hid",
+] }
+embassy-usb-driver = { git = "https://github.com/embassy-rs/embassy", rev = "e867f1210417a95be666d965a3567b3b2bed3bb9" }
+
+cortex-m-rt = "0.7"
+panic-halt = "1.0"

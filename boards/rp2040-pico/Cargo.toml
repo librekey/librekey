@@ -1,0 +1,21 @@
+[package]
+name = "librekey-board-rp2040-pico"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "LibreKey board: Raspberry Pi Pico (RP2040, credential store in last 2 sectors of QSPI flash, UID-seeded entropy, GPIO15 confirm button, GPIO25 LED, USB device)"
+
+[features]
+default = ["rp2040"]
+rp2040 = [
+  "librekey-rp/rp2040",
+  "embassy-rp/rp2040",
+]
+
+[dependencies]
+librekey-board = { workspace = true }
+librekey-rp = { workspace = true, default-features = false }
+
+[target.'cfg(target_arch = "arm")'.dependencies]
+embassy-rp = { version = "0.10.0", default-features = false, features = ["rt"] }
+embassy-time = "0.5.1"

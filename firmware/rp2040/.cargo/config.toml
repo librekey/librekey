@@ -1,0 +1,8 @@
+# Used when building from this directory; from the workspace root pass
+#   --target thumbv6m-none-eabi
+[build]
+target = "thumbv6m-none-eabi"
+
+[target.thumbv6m-none-eabi]
+# Flash / debug with probe-rs over SWD (Pico SWD pins 3, 4, 5 + GND).
+runner = "probe-rs run --chip RP2040"

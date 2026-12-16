@@ -81,6 +81,10 @@ impl PageFlash for HwFlash<'_, '_> {
             .erase(sector, sector + SECTOR_SIZE as u32)
             .map_err(|_| StorageError::Io)
     }
+
+    fn erase_size(&self) -> usize {
+        SECTOR_SIZE
+    }
 }
 
 const _: () = {

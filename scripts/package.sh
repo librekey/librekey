@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Build a distributable LibreKey firmware bundle from already-built ELFs.
 #
-# Usage: scripts/package.sh <dist-dir> <package-name> <ch32-elf> <esp32-elf> <partitions-csv>
+# Usage: scripts/package.sh <dist-dir> <package-name> <ch32-elf> <esp32-elf> <partitions-csv> [<stm32-elf> <rp-elf>]
 # Output: <dist-dir>/<package-name>/... and <dist-dir>/<package-name>.tar.gz
 set -euo pipefail
 
-if [[ $# -ne 5 ]]; then
-    echo "usage: $0 <dist-dir> <package-name> <ch32-elf> <esp32-elf> <partitions-csv>" >&2
+if [[ $# -lt 5 || $# -gt 7 ]]; then
+    echo "usage: $0 <dist-dir> <package-name> <ch32-elf> <esp32-elf> <partitions-csv> [<stm32-elf> <rp-elf>]" >&2
     exit 2
 fi
 
@@ -15,11 +15,16 @@ name="$2"
 ch32_elf="$3"
 esp32_elf="$4"
 partitions="$5"
+stm32_elf="${6:-}"
+rp_elf="${7:-}"
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$root"
 
-for f in "$ch32_elf" "$esp32_elf" "$partitions"; do
+inputs=("$ch32_elf" "$esp32_elf" "$partitions")
+[[ -n "$stm32_elf" ]] && inputs+=("$stm32_elf")
+[[ -n "$rp_elf" ]] && inputs+=("$rp_elf")
+for f in "${inputs[@]}"; do
     if [[ ! -f "$f" ]]; then
         echo "error: missing input file: $f (run 'just build' first)" >&2
         exit 1
@@ -33,8 +38,10 @@ mkdir -p "$stage/docs"
 cp "$ch32_elf" "$stage/librekey-ch32v203.elf"
 cp "$esp32_elf" "$stage/librekey-esp32c3.elf"
 cp "$partitions" "$stage/partitions.csv"
+[[ -n "$stm32_elf" ]] && cp "$stm32_elf" "$stage/librekey-stm32f411.elf"
+[[ -n "$rp_elf" ]] && cp "$rp_elf" "$stage/librekey-rp2040.elf"
 cp README.md "$stage/README.md"
-for doc in architecture.md ch32v203.md esp32c3.md; do
+for doc in architecture.md ch32v203.md esp32c3.md stm32f411.md rp2040.md; do
     [[ -f "docs/$doc" ]] && cp "docs/$doc" "$stage/docs/$doc"
 done
 
@@ -99,16 +106,21 @@ fi
     echo "dirty: $(if git diff --quiet --ignore-submodules HEAD 2>/dev/null; then echo no; else echo yes; fi)"
     echo "rustc: $(rustc --version)"
     echo "target: riscv32imc-unknown-none-elf"
+    [[ -n "$stm32_elf" ]] && echo "target: thumbv7em-none-eabihf (STM32F411)"
+    [[ -n "$rp_elf" ]] && echo "target: thumbv6m-none-eabi (RP2040)"
     echo
     echo "files:"
     for f in librekey-ch32v203.elf librekey-ch32v203.bin librekey-ch32v203.hex \
-             librekey-esp32c3.elf librekey-esp32c3-merged.bin; do
+             librekey-esp32c3.elf librekey-esp32c3-merged.bin \
+             librekey-stm32f411.elf librekey-rp2040.elf; do
         if [[ -f "$stage/$f" ]]; then
             printf "  %-32s %s bytes\n" "$f" "$(wc -c < "$stage/$f" | tr -d ' ')"
         fi
     done
     if [[ -n "$size_bin" ]]; then
-        for elf in "$stage/librekey-ch32v203.elf" "$stage/librekey-esp32c3.elf"; do
+        for elf in "$stage/librekey-ch32v203.elf" "$stage/librekey-esp32c3.elf" \
+                   "$stage/librekey-stm32f411.elf" "$stage/librekey-rp2040.elf"; do
+            [[ -f "$elf" ]] || continue
             echo
             echo "== $(basename "$elf") (llvm-size -A)"
             "$size_bin" -A "$elf"

@@ -1,0 +1,19 @@
+[package]
+name = "librekey-rp"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Raspberry Pi RP2040 (ARM Cortex-M0+) chip support for the LibreKey passkey authenticator (external QSPI flash store, UID-seeded entropy, USB identity)"
+
+[features]
+default = ["rp2040"]
+# RP2040: dual Cortex-M0+, 264 KiB SRAM, 2 MiB QSPI flash on the Pico,
+# USB Full-Speed device controller, no hardware TRNG.
+rp2040 = ["embassy-rp/rp2040"]
+
+[dependencies]
+librekey-core = { workspace = true }
+librekey-store = { workspace = true }
+
+[target.'cfg(target_arch = "arm")'.dependencies]
+embassy-rp = { version = "0.10.0", default-features = false, features = ["rt"] }

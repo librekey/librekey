@@ -1,0 +1,19 @@
+[package]
+name = "librekey-stm32f4"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "STM32F4 (Cortex-M4F) chip support for the LibreKey passkey authenticator (flash store, UID-seeded entropy, USB identity)"
+
+[features]
+default = ["stm32f411ce"]
+# STM32F411CE: 512 KiB flash, 128 KiB RAM, USB OTG FS (PA11/PA12). No
+# hardware TRNG on this part, so entropy is UID + timing jitter -> DRBG.
+stm32f411ce = ["embassy-stm32/stm32f411ce"]
+
+[dependencies]
+librekey-core = { workspace = true }
+librekey-store = { workspace = true }
+
+[target.'cfg(target_arch = "arm")'.dependencies]
+embassy-stm32 = { version = "0.6.0", default-features = false, features = ["rt"] }

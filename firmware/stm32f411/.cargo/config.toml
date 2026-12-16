@@ -1,0 +1,8 @@
+# Used when building from this directory; from the workspace root pass
+#   --target thumbv7em-none-eabihf
+[build]
+target = "thumbv7em-none-eabihf"
+
+[target.thumbv7em-none-eabihf]
+# Flash / debug with probe-rs over ST-Link/SWD (Black Pill SWD header).
+runner = "probe-rs run --chip STM32F411CEUx"

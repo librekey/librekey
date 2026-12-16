@@ -1,0 +1,21 @@
+[package]
+name = "librekey-board-stm32f411-blackpill"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "LibreKey board: STM32F411CEU6 Black Pill (flash store in sectors 6/7, TRNG, KEY button, PC13 LED, USB OTG FS)"
+
+[features]
+default = ["stm32f411ce"]
+stm32f411ce = [
+  "librekey-stm32f4/stm32f411ce",
+  "embassy-stm32/stm32f411ce",
+]
+
+[dependencies]
+librekey-board = { workspace = true }
+librekey-stm32f4 = { workspace = true, default-features = false }
+
+[target.'cfg(target_arch = "arm")'.dependencies]
+embassy-stm32 = { version = "0.6.0", default-features = false, features = ["rt"] }
+embassy-time = "0.5.1"

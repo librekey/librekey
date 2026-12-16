@@ -1,7 +1,8 @@
 # Porting LibreKey to another chip
 
 The protocol core (`librekey-core`) is `no_std`, allocation-free and has no
-chip dependencies. A new RISC-V (or any other) MCU port needs four things:
+chip dependencies. A new MCU port (RISC-V or ARM; see the STM32F411 and
+RP2040 ports for ARM examples) needs four things:
 
 1. a `Storage` implementation (power-loss safe snapshot storage),
 2. a `Platform` implementation (random bytes + non-blocking user presence),
@@ -34,27 +35,45 @@ Requirements:
   at most 4096 bytes.
 
 Reuse on NOR flashes: depend on `crates/librekey-store`
-(`FlashStore<F: PageFlash>`, already used by CH32V203 with 256-byte pages and
-ESP32-C3 with 4 KiB sector erase) and implement `PageFlash` for the new flash
-driver:
+(`FlashStore<F: PageFlash>`, already used by CH32V203 with 256-byte pages,
+ESP32-C3/RP2040 with 4 KiB sector erase and STM32F4 with 128 KiB sector
+erase) and implement `PageFlash` for the new flash driver:
 
 ```rust
 trait PageFlash {
     fn read(&mut self, offset: usize, out: &mut [u8]);
     fn program(&mut self, offset: usize, data: &[u8; 256]) -> Result<(), StorageError>;
     fn erase(&mut self, offset: usize) -> Result<(), StorageError>;
+    // Optional overrides for coarser or non-contiguous flash:
+    fn bank_offset(&self, bank: usize) -> usize { bank * BANK_PAGES * 256 }
+    fn erase_size(&self) -> usize { 256 }
 }
 ```
 
 Constants to adapt: `BANK_PAGES` (16), `STORE_BYTES` (8 KiB), `FLASH_BYTES`
 (chip flash size), `is_erased()` (erased word pattern: `0xFFFFFFFF`,
-`0xE339E339` for CH32V203), and the store offset inside flash. The store
-logic is host-testable with a fake flash; port its unit tests too.
+`0xE339E339` for CH32V203) and the store offset inside flash. The store logic
+is host-testable with a fake flash; port its unit tests too.
 
 `BANK_PAGES * 240` is the snapshot capacity and must be ≥ `MAX_STATE_LEN`
-(3328); one bank must be aligned to the flash erase unit (4 KiB on ESP32-C3,
-so keep `BANK_PAGES` a multiple of 16). Two banks are required for atomic bank
-switching.
+(3328); two banks are required for atomic bank switching. Erase granularity
+is handled by the two optional methods:
+
+* `erase(offset)` must erase the whole erase unit containing `offset`, and
+  `erase_size()` reports that unit (4 KiB sector on ESP32-C3/RP2040, 128 KiB
+  sector on STM32F4). `FlashStore` steps by `erase_size()` when clearing a
+  bank so each unit is erased exactly once; the default 256 B matches
+  page-erase parts like CH32V203.
+* Banks must never share an erase unit with each other or with firmware code.
+  If the MCU's erase unit is larger than one 4 KiB bank (STM32F4's 128 KiB
+  sectors), override `bank_offset(bank)` to place bank 0 and bank 1 at the
+  start of two separate sectors and reserve both sectors in the linker script
+  (`code region ≠ store region`). Contiguous banks are fine when one bank is
+  exactly one sector (RP2040) or smaller than a sector (ESP32-C3).
+
+Examples: `chips/stm32f4/src/hw.rs` (`bank_offset = bank * 128 KiB`,
+`erase_size = 128 KiB`) and `chips/rp/src/hw.rs` (contiguous, `erase_size =
+4 KiB`).
 
 ## 2. Board crate and Platform
 
@@ -125,15 +144,21 @@ loop {
 
 ## 5. Firmware size and linker layout
 
-Keep the credential store out of the linker's code region. The CH32V203
-firmware renders `memory.x` in `build.rs` with the code region shortened by
-8 KiB; `chips/ch32v203` computes `STORE_OFFSET = FLASH_BYTES - STORE_BYTES`.
-For a new chip:
+Keep the credential store out of the linker's code region. The CH32V203 and
+RP2040 `build.rs` files render `memory.x` with the code region shortened by
+8 KiB (`RP2040` also reserves the 256-byte `BOOT2` region and links
+`link-rp.x`); STM32F411 reserves flash sectors 6/7 (256 KiB) and links a
+256 KiB `FLASH` region. For a new chip:
 
 1. Set `FLASH_BYTES` for the variant (feature-gated).
-2. Reserve the last `STORE_BYTES` of flash in the linker script.
-3. Verify the image fits: the current feature set is ~93 KiB of code with
-   `opt-level = "z"`, LTO, `panic = "abort"`.
+2. Reserve the store sectors in the linker script (and remember any boot
+   header / second-stage loader regions).
+3. Verify the image fits: the current feature set is ~87–93 KiB of code with
+   `opt-level = "z"`, LTO, `panic = "abort"` on both RISC-V and ARM.
+4. Add the Rust target (`rustup target add thumbv7em-none-eabihf` for
+   Cortex-M4F, `thumbv6m-none-eabi` for Cortex-M0+) and respect the crate's
+   `#[cfg(target_arch = "arm")]` / `target_os = "none"` gating so host tests
+   still build the board crates as metadata stubs.
 
 ## 6. Checklist for a new chip
 

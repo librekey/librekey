@@ -183,6 +183,19 @@
 * CLI：`--style NAME` 覆盖单文件样式；`--themes LIST|all` 批量输出 `<stem>-<style>`；`styles` 列出主题；`just schematics-styles` 生成 `docs/schematics/styles/architecture-overview-{paper,blueprint,dark,mono,pinout,sketch,pixel}.{svg,png}` 与 `styles/ch32v203-ref-schematic-{pinout,sketch,pixel}.{svg,png}`。
 * 测试：`librekey-schematic` 单测 15 项（KDL 3 + theme 2 + render 10）+ 集成测试 1 项（所有 docs KDL 在 7 种样式下渲染）。
 
+## ARM 架构扩展（STM32F411 + RP2040，本轮）
+
+在保持协议层与板级接口不变的前提下，把硬件支持从 RISC-V 扩展到 ARM Cortex-M，并抽象出跨芯片的 flash 差异：
+
+* **通用 store 抽象（`crates/librekey-store`）**：`PageFlash` 新增两个带默认实现的方法——`erase_size() -> usize`（擦除粒度，默认 256 B）与 `bank_offset(bank) -> usize`（bank 在 store 地址空间中的偏移，默认连续 `bank * 4 KiB`）。`FlashStore` 的 rescan/read_state/flush_page 改用 `bank_offset`；`erase_bank` 按 `erase_size` 步进擦除，保证每个擦除单元只擦一次；`wipe` 先擦活动 bank 再擦两个 bank。新增 host 测试 `separated_sector_banks_erase_once_per_bank` 覆盖"两个 bank 分处不同 4 KiB 扇区、中间留空隙"的 STM32 式布局；ESP32-C3 的 `HwFlash` 补上 `erase_size() = 4096` 后回归通过。
+* **STM32F411CE / Black Pill**（`chips/stm32f4` + `boards/stm32f411-blackpill` + `firmware/stm32f411`，target `thumbv7em-none-eabihf`）：Cortex-M4F、512 KiB flash、128 KiB SRAM、USB OTG FS。store 使用 sector 6（`0x0804_0000`）与 sector 7（`0x0806_0000`）两个独立 128 KiB 扇区作为 bank 0/1（`BANK_STRIDE=128 KiB`、`erase_size=128 KiB`，因 F4 大扇区不能两 bank 共用，且写入会擦整个 128 KiB 扇区）；代码链接区限制在前 256 KiB。时钟由 HSI 16 MHz 经 PLL（/8、×192、/8）得到 48 MHz SYSCLK / 48 MHz USB；`embassy-stm32` USB OTG FS 在 PA11/PA12 上跑 64 字节 HID（VID:PID `1209:0002`，产品名 "LibreKey Passkey (STM32F411)"）；KEY=PA0（高有效、下拉）、LED=PC13（低有效）；`ButtonPlatform` + `clientPIN`，无键盘/OLED。**F411 无硬件 TRNG**：`Entropy` 用 96-bit 唯一 ID + flash 大小 + 启动抖动经 SHA-256 折叠成 DRBG（`hardware_rng=false`），生产环境需外接噪声源或选用带 RNG 的 F4 型号；`hardware_rng` 字段在 `BOARD_INFO` 中如实标注。
+* **RP2040 / Raspberry Pi Pico**（`chips/rp` + `boards/rp2040-pico` + `firmware/rp2040`，target `thumbv6m-none-eabi`）：Cortex-M0+、264 KiB SRAM、2 MiB 外置 QSPI flash。store 放在 flash 末尾 8 KiB（bank 0 `0x1FE000`、bank 1 `0x1FF000`，各占 4 KiB 扇区、`erase_size=4096`），代码区扣掉 256 B boot2 与末尾 8 KiB；`embassy-rp` 初始化（默认 12 MHz 晶振 → 125 MHz），自带 USB 控制器驱动 64 字节 HID（VID:PID `1209:0003`，产品名 "LibreKey Passkey (RP2040)"）；确认键 GPIO15（内部上拉、低有效）、LED GPIO25（高有效）；**RP2040 无硬件 TRNG**：`Entropy` 用外置 flash 的 64-bit unique ID、JEDEC ID 与 32 字节启动抖动作 SHA-256 DRBG 种子（`hardware_rng=false`）。
+* **embassy USB driver 版本适配（`vendor/`）**：仓库 USB 栈固定在 embassy git rev `e867f121`（驱动 trait 使用 `EndpointConfig`/`max_burst`/`set_stall`），crates.io 的 `embassy-stm32` 0.6.0 与 `embassy-rp` 0.10.0 仍对旧 driver 0.2 API 实现。为避免拉取 embassy git 的 `embassy-stm32` 及其巨大的 `stm32-data-generated` git 数据仓库，将这三个 crate 从 registry 拷贝到 `vendor/` 做最小 USB glue 适配，并在根 `Cargo.toml` 用 `[patch.crates-io]` 指向本地路径（详见 `vendor/README.md`，不可删）。
+* **Host 测试与工具链**：板级 crate 在 host（`cfg(not(target_arch = "arm"))`）构建保留 `BOARD_INFO` 及 `board_info_describes_stm32f411_blackpill` / `board_info_describes_rp2040_pico` 单测；HAL 依赖放在 `[target.'cfg(target_arch = "arm")'.dependencies]`。`just test` 仍为 `cargo test --workspace --exclude librekey-fw-esp32c3 --offline`（ESP32-C3 与 QingKe 的 critical-section restore-state 冲突为既有问题），本轮全部通过。
+* **资源占用（release，`opt-level="z"` + LTO）**：STM32F411 ELF 86 604 B（`.vector_table` 408 B + `.text` 83 284 B + `.rodata` 1 620 B ≈ 85.3 KiB，占 256 KiB 代码区的 33%；`.bss` 16 160 B / 128 KiB）；RP2040 ELF 91 252 B（`.boot2` 256 B + `.vector_table` 192 B + `.text` 88 028 B + `.rodata` 1 436 B ≈ 87.6 KiB，远小于约 2 MiB 代码区；`.bss` 16 224 B / 264 KiB）。CH32V203 固件回归构建不受影响。
+* **文档与工具**：新增 `docs/stm32f411.md`、`docs/rp2040.md`、`vendor/README.md`；更新 `README.md`、`docs/architecture.md`、`docs/porting.md`；`justfile` 新增 `build-stm32`/`build-rp`/`build-all`/`flash-stm32`/`flash-rp`，将 `ci`/`size`/`package` 扩展到四个固件，`doctor` 检查三个 Rust target；`scripts/package.sh` 可选接收 STM32/RP ELF 并纳入发布包与文档。
+* **未做/限制**：RP2350（Cortex-M33，带 TRNG）尚未添加 chip feature/board/firmware；ARM 固件尚未在真实板卡上验收（本机无 probe-rs/硬件），需按两份新文档的 bring-up 清单实测 USB 枚举、clientPIN、持久化与熵源；`vendor/` 三份 crate 在 embassy 官方发布新 driver 对齐版本后可考虑移除。
+
 ## 复现命令
 
 ```sh
@@ -192,11 +205,14 @@ just schematics-styles
 cargo build -p librekey-fw-ch32v203 --release --target riscv32imc-unknown-none-elf --offline
 cargo check -p librekey-esp32c3 --target riscv32imc-unknown-none-elf
 cargo build -p librekey-fw-esp32c3 --release --target riscv32imc-unknown-none-elf
+cargo build -p librekey-fw-stm32f411 --release --target thumbv7em-none-eabihf
+cargo build -p librekey-fw-rp2040 --release --target thumbv6m-none-eabi
+just build-all          # 四个固件一次构建
 ```
 
 ## 开发工具（justfile）
 
-* 仓库根目录 [`justfile`](../justfile) + [`scripts/package.sh`](../scripts/package.sh)：`just doctor`（检查 Rust target / probe-rs / wlink / espflash）、`just test`、`just build`（`build-ch32`/`build-esp32`）、`just size`、`just package`（生成 `dist/librekey-<version>-<rev>.tar.gz`，含 CH32 ELF/BIN/HEX、ESP32-C3 ELF 及有 espflash 时的 merged bin、partitions.csv、文档、BUILD-INFO.txt、SHA256SUMS）、`just flash-ch32`（probe-rs download + reset）、`just flash-ch32-wlink`、`just flash-esp32 [port]`（espflash flash --monitor --partition-table）、`just monitor-esp32 [port]`、`just schematics`、`just schematics-styles`、`just clean`/`clean-dist`。支持 `CARGO_FLAGS="--offline"` 与 `BAUD` 环境变量。`/dist` 已加入 `.gitignore`。
+* 仓库根目录 [`justfile`](../justfile) + [`scripts/package.sh`](../scripts/package.sh)：`just doctor`（检查 Rust target / probe-rs / wlink / espflash）、`just test`、`just build`（`build-ch32`/`build-esp32`）、`just build-all`（再加 `build-stm32`/`build-rp`）、`just size`、`just package`（生成 `dist/librekey-<version>-<rev>.tar.gz`，含四款 ELF、CH32 BIN/HEX、ESP32-C3 有 espflash 时的 merged bin、partitions.csv、文档、BUILD-INFO.txt、SHA256SUMS）、`just flash-ch32`（probe-rs download + reset）、`just flash-ch32-wlink`、`just flash-esp32 [port]`（espflash flash --monitor --partition-table）、`just flash-stm32`（probe-rs `--chip STM32F411CEUx`）、`just flash-rp`（probe-rs `--chip RP2040`）、`just monitor-esp32 [port]`、`just schematics`、`just schematics-styles`、`just clean`/`clean-dist`。支持 `CARGO_FLAGS="--offline"` 与 `BAUD` 环境变量。`/dist` 已加入 `.gitignore`。
 * `just schematics`：重新渲染 `docs/schematics/*.kdl` 为 SVG + PNG（本机未装 rsvg/inkscape 时依赖 Chrome headless）；`just schematics-styles` 重新生成全部样式的架构图与 CH32 pinout 预览到 `docs/schematics/styles/`。
 * 已验证：`just doctor`、`just package`（离线构建两个固件；rust-objcopy 生成 CH32 `.bin` 111776 B / `.hex`，SHA256SUMS 校验通过）、`just size`；本机未安装 probe-rs/wlink/espflash，烧录配方只验证了缺工具提示（未上真实硬件）。
 
@@ -207,4 +223,5 @@ cargo build -p librekey-fw-esp32c3 --release --target riscv32imc-unknown-none-el
 3. **真实硬件验证 + 用户验收**（CH32V203 板级 UI）：按 `docs/ch32v203.md` 的接线与上板清单，确认 PC0–PC6 矩阵键位/极性、PB8/PB9 I2C1 重映射 OLED 地址（0x3C/0x3D 可选）、PA0/PA2 极性；走通 `getInfo`（`uv=true, clientPin=false`）→ 首次设 PIN → 触摸确认 → PIN 验证 → 菜单改 PIN。
 4. **P4a 伴生后端落地（硬件）**：在 CH582/CH592 上实现伴生固件（FIDO BLE GATT 服务 + LE Secure Connections + 绑定 Flash + `frame.rs` 协议与 `AckTracker`），主控侧在 `chips/ch32v203` 实现 `CompanionBle`（USART1 + `FrameDecoder` + `BleReportAssembler` + `BleBackend`），固件接入第二链路并把菜单 `Unpair BLE` 占位替换为真实 `unbind_all`。
 5. **WebAuthn 真实浏览器联调**：CTAPHID 位约定与 `INIT` 8 字节 nonce 已按规范修正；上真机后用 Chrome/Windows（USB HID）走一遍 WebAuthn 注册/登录（`none`/`packed` 自证明、clientPIN 设 PIN 与 0x09 权限令牌、常驻凭据），确认 `getInfo`/`makeCredential`/`getAssertion` 端到端可用。
-6. **P5 高级 UI**：触摸确认界面展示更多 WYSIWYS 信息（用户名、create/get 区分），菜单项可扩展（解绑 BLE 后端、重置提示），英文/中文切换或图标。
+6. **ARM 上板验收**：按 `docs/stm32f411.md`（Black Pill，ST-Link + probe-rs）与 `docs/rp2040.md`（Pico，SWD 3/4/5 脚 + probe-rs）的 bring-up 清单验证 USB HID 枚举（`1209:0002` / `1209:0003`）、`getInfo`、clientPIN、键确认与 LED、重启后凭据/PIN 持久化、`authenticatorReset`；确认 128 KiB 扇区擦除耗时与阻断时间可接受。之后补齐硬件随机源（F411 换带 RNG 型号或外接噪声源，RP2040 亦同）并把 `hardware_rng` 恢复为 `true`，再评估 RP2350（Cortex-M33 + TRNG）支持。
+7. **P5 高级 UI**：触摸确认界面展示更多 WYSIWYS 信息（用户名、create/get 区分），菜单项可扩展（解绑 BLE 后端、重置提示），英文/中文切换或图标。

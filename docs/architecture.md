@@ -1,7 +1,10 @@
 # LibreKey architecture
 
 LibreKey is split into three layers so the protocol code is written once and
-each chip port only supplies the hardware seams.
+each chip port only supplies the hardware seams. The core and the board layer
+are ISA-agnostic (`no_std`, bare-metal `target_os = "none"`); currently four
+ports exist across two architectures: RISC-V (CH32V203, ESP32-C3) and ARM
+Cortex-M (STM32F411, RP2040).
 
 ```
 +--------------------------------------------------------------+
@@ -48,9 +51,22 @@ The core serializes the whole state (PIN hash/retries, up to 16 credentials,
 sequence counter) into a single snapshot of at most `MAX_STATE_LEN = 4096`
 bytes and commits it on every change. `FlashStore` in
 `crates/librekey-store` implements these semantics on a two-bank append log
-(shared by all flash-backed chips; `chips/ch32v203/src/store.rs` and
-`chips/esp32c3/src/store.rs` are thin geometry shims); see `docs/ch32v203.md`
-for the on-flash format.
+(shared by all flash-backed chips; `chips/ch32v203/src/store.rs`,
+`chips/esp32c3/src/store.rs`, `chips/stm32f4/src/store.rs` and
+`chips/rp/src/store.rs` are thin geometry shims); see `docs/ch32v203.md` for
+the on-flash format.
+
+`PageFlash` (the hardware seam under `FlashStore`) is ISA-agnostic and models
+two flash-family differences explicitly:
+
+* `erase_size() -> usize` — erase granularity (256 B on CH32V203, 4 KiB on
+  ESP32-C3/RP2040, 128 KiB on STM32F4). `FlashStore` steps by this size when
+  clearing a bank, so every erase unit is erased exactly once.
+* `bank_offset(bank) -> usize` — where each bank lives in the store address
+  space. Default is contiguous (`bank * 4 KiB`); STM32F4 overrides it to put
+  bank 0 and bank 1 at the start of two separate 128 KiB sectors, because two
+  banks may never share an erase unit (erasing the inactive bank must not
+  touch the active snapshot).
 
 ### Board layer (`librekey-board` + `boards/*`)
 
@@ -100,6 +116,8 @@ Concrete boards (`boards/*`) only wire pins and drivers:
 | --- | --- | --- | --- | --- |
 | `librekey-board-ch32v203-ref` | `librekey-ch32v203` (`ch32-hal`) | 128 KiB internal flash (8 KiB credential store at the top), ADC-noise-seeded `Entropy`, 4×3 keypad PC0..PC3 × PC4..PC6, buttons PA0/PA2, SSD1306 OLED I2C1 PB8/PB9, LED PC13 | `KeypadOledPlatform` | `firmware/ch32v203` adds USB HID |
 | `librekey-board-esp32c3-devkit` | `librekey-esp32c3` (`esp-hal` 1.3) | 8 KiB store in the 16 KiB `storage` flash partition (`FlashRegion`), hardware RNG, BOOT button GPIO9, USB Serial/JTAG console GPIO19/18 (logs + Passkey Entry) | `ButtonPlatform` | `firmware/esp32c3` adds native BLE |
+| `librekey-board-stm32f411-blackpill` | `librekey-stm32f4` (`embassy-stm32` 0.6) | 8 KiB logical store at the start of flash sectors 6/7 (one 128 KiB sector per bank), UID+jitter DRBG (`Entropy`), KEY button PA0, LED PC13 | `ButtonPlatform` | `firmware/stm32f411` adds USB OTG FS HID (PA11/PA12) |
+| `librekey-board-rp2040-pico` | `librekey-rp` (`embassy-rp` 0.10) | 8 KiB store in the top of the 2 MiB QSPI flash (one 4 KiB sector per bank), flash-UID+JEDEC+jitter DRBG (`Entropy`), confirm button GPIO15, LED GPIO25 | `ButtonPlatform` | `firmware/rp2040` adds USB device HID |
 
 ### Chip ports
 
@@ -107,6 +125,13 @@ Concrete boards (`boards/*`) only wire pins and drivers:
 | --- | --- | --- | --- |
 | `chips/ch32v203` + `boards/ch32v203-ref` + `firmware/ch32v203` | WCH CH32V203RBT6 (RV32IMAC, 128 KiB flash) | USB HID (`embassy-usb` + `ch32-hal`) | board crate owns store + keypad/OLED/LED platform; firmware only adds USB HID; onboard PIN (`librekey-ui`), 8 KiB credential store (2 banks × 16 pages, LKS3 state) |
 | `chips/esp32c3` + `boards/esp32c3-devkit` + `firmware/esp32c3` | Espressif ESP32-C3 (RV32IMC, 4 MiB flash, BLE 5.0 only, no USB-OTG) | BLE FIDO CTAP2 GATT service (`0xFFFD`) via `esp-radio` BLE controller + `trouble-host` 0.8; USB Serial/JTAG console | board crate owns partition lookup + store + BOOT button platform + console; firmware adds `NativeBle: BleBackend` + `BleSecurityPolicy`; shared `librekey-store`, hardware RNG; see `docs/esp32c3.md` |
+| `chips/stm32f4` + `boards/stm32f411-blackpill` + `firmware/stm32f411` | ST STM32F411CE (ARM Cortex-M4F, 512 KiB flash, 128 KiB SRAM, USB OTG FS) | USB HID (`embassy-usb` + `embassy-stm32` OTG FS driver, PA11/PA12) | first ARM port; store banks in separate 128 KiB sectors 6/7 (`bank_offset` + `erase_size`), UID+jitter DRBG (no hardware TRNG on F411), `ButtonPlatform`; see `docs/stm32f411.md` |
+| `chips/rp` + `boards/rp2040-pico` + `firmware/rp2040` | Raspberry Pi RP2040 (ARM Cortex-M0+, 264 KiB SRAM, 2 MiB QSPI flash, USB device) | USB HID (`embassy-usb` + `embassy-rp` USB driver) | store in top 8 KiB of QSPI flash (4 KiB sector per bank), flash-UID+JEDEC+jitter DRBG (no hardware TRNG on RP2040), `ButtonPlatform`; see `docs/rp2040.md` |
+
+ARM ports share the same `embassy-usb` git revision as CH32V203. The
+crates.io `embassy-stm32` 0.6.0 / `embassy-rp` 0.10.0 releases predate the
+driver-trait changes in that revision, so `vendor/` holds those crates with a
+minimal USB-driver shim (see `vendor/README.md`).
 
 `librekey-ble` holds the backend-agnostic BLE pieces: `BleBackend` seam,
 `BleReportSplitter`/`Assembler`, `BleSecurityPolicy`, companion frame

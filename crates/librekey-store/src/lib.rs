@@ -77,14 +77,40 @@ fn crc32(a: &[u8], b: &[u8]) -> u32 {
 }
 
 /// Minimal flash interface implemented by hardware and by the host fake.
-/// All offsets are relative to the start of the store region.
+/// All offsets are relative to the start of the store address space (see
+/// [`PageFlash::bank_offset`]).
+///
+/// The defaults describe a fully contiguous store made of 256-byte erase
+/// units (CH32V203). Flash families with coarser erase granularity or with
+/// separate sectors per bank override [`PageFlash::bank_offset`] and
+/// [`PageFlash::erase_size`]:
+///
+/// * sector-erase NOR (ESP32-C3, RP2040): banks stay contiguous, but
+///   `erase_size` is 4 KiB so a bank is erased with one sector-erase call;
+/// * large-sector MCU flash (STM32F4, 128 KiB sectors): each bank lives at
+///   the start of its own sector ([`PageFlash::bank_offset`] returns
+///   `bank * SECTOR_SIZE`), so erasing the inactive bank never touches the
+///   active snapshot.
 pub trait PageFlash {
     /// Copy flash contents at `offset` into `out`.
     fn read(&mut self, offset: usize, out: &mut [u8]);
     /// Program one 256-byte page. The page must be in the erased state.
     fn program(&mut self, offset: usize, data: &[u8; FLASH_PAGE_SIZE]) -> Result<(), StorageError>;
-    /// Erase one 256-byte page back to the erased state.
+    /// Erase the flash erase unit (at least one 256-byte page) containing
+    /// `offset` back to the erased state.
     fn erase(&mut self, offset: usize) -> Result<(), StorageError>;
+    /// Offset of `bank` in the store address space. Banks must never share an
+    /// erase unit with each other or with firmware code. Default: contiguous
+    /// [`BANK_PAGES`] × 256-byte banks.
+    fn bank_offset(&self, bank: usize) -> usize {
+        bank * BANK_PAGES * FLASH_PAGE_SIZE
+    }
+    /// Erase granularity in bytes. [`PageFlash::erase`] erases the whole unit
+    /// containing the offset; the store steps by this size when clearing a
+    /// bank so every unit is erased exactly once. Default: 256 bytes.
+    fn erase_size(&self) -> usize {
+        FLASH_PAGE_SIZE
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -154,7 +180,6 @@ fn is_erased(page: &[u8; FLASH_PAGE_SIZE]) -> bool {
 struct Active {
     bank: usize,
     start_page: usize,
-    pages: usize,
     len: usize,
     seq: u32,
 }
@@ -194,8 +219,9 @@ impl Pending {
         };
         let mut raw = [0u8; FLASH_PAGE_SIZE];
         encode_page(&header, &payload, &mut raw);
-        let page_in_store = self.bank * BANK_PAGES + self.start_page + self.next_flash_page;
-        flash.program(page_in_store * FLASH_PAGE_SIZE, &raw)?;
+        let offset = flash.bank_offset(self.bank)
+            + (self.start_page + self.next_flash_page) * FLASH_PAGE_SIZE;
+        flash.program(offset, &raw)?;
         self.next_flash_page += 1;
         *cursor_page = self.start_page + self.next_flash_page;
         self.buf_len = 0;
@@ -260,9 +286,10 @@ impl<F: PageFlash> FlashStore<F> {
         let mut best: Option<Active> = None;
         let mut raw = [0u8; FLASH_PAGE_SIZE];
         for bank in 0..BANKS {
+            let bank_base = self.flash.bank_offset(bank);
             for start in 0..BANK_PAGES {
                 self.flash
-                    .read((bank * BANK_PAGES + start) * FLASH_PAGE_SIZE, &mut raw);
+                    .read(bank_base + start * FLASH_PAGE_SIZE, &mut raw);
                 let Some(first) = decode_page(&raw) else {
                     continue;
                 };
@@ -276,7 +303,7 @@ impl<F: PageFlash> FlashStore<F> {
                 let mut complete = true;
                 for j in 1..pages {
                     self.flash
-                        .read((bank * BANK_PAGES + start + j) * FLASH_PAGE_SIZE, &mut raw);
+                        .read(bank_base + (start + j) * FLASH_PAGE_SIZE, &mut raw);
                     match decode_page(&raw) {
                         Some(h)
                             if h.page_index as usize == j
@@ -295,7 +322,6 @@ impl<F: PageFlash> FlashStore<F> {
                 let cand = Active {
                     bank,
                     start_page: start,
-                    pages,
                     len: first.total_len as usize,
                     seq: first.seq,
                 };
@@ -314,10 +340,11 @@ impl<F: PageFlash> FlashStore<F> {
         // nothing is stored), right after the last non-erased page so that
         // partial writes from an interrupted commit are never reprogrammed.
         let bank = best.map(|b| b.bank).unwrap_or(0);
+        let bank_base = self.flash.bank_offset(bank);
         let mut last_used: Option<usize> = None;
         for page in 0..BANK_PAGES {
             self.flash
-                .read((bank * BANK_PAGES + page) * FLASH_PAGE_SIZE, &mut raw);
+                .read(bank_base + page * FLASH_PAGE_SIZE, &mut raw);
             if !is_erased(&raw) {
                 last_used = Some(page);
             }
@@ -326,10 +353,17 @@ impl<F: PageFlash> FlashStore<F> {
         self.cursor_page = last_used.map(|p| p + 1).unwrap_or(0);
     }
 
+    /// Erase every erase unit that overlaps `bank`. Banks are the unit of
+    /// atomic switching, so hardware must never map two banks to one erase
+    /// unit (see [`PageFlash::bank_offset`]).
     fn erase_bank(&mut self, bank: usize) -> Result<(), StorageError> {
-        for page in 0..BANK_PAGES {
-            self.flash
-                .erase((bank * BANK_PAGES + page) * FLASH_PAGE_SIZE)?;
+        let base = self.flash.bank_offset(bank);
+        let span = BANK_PAGES * FLASH_PAGE_SIZE;
+        let unit = core::cmp::max(self.flash.erase_size(), FLASH_PAGE_SIZE);
+        let mut off = base;
+        while off < base + span {
+            self.flash.erase(off)?;
+            off += unit;
         }
         Ok(())
     }
@@ -422,7 +456,6 @@ impl<F: PageFlash> Storage for FlashStore<F> {
         self.active = Some(Active {
             bank: p.bank,
             start_page: p.start_page,
-            pages: p.total_pages,
             len: p.total_len,
             seq: p.seq,
         });
@@ -441,14 +474,14 @@ impl<F: PageFlash> Storage for FlashStore<F> {
             return Ok(0);
         }
         let n = core::cmp::min(out.len(), a.len - offset);
+        let bank_base = self.flash.bank_offset(a.bank);
         let mut done = 0;
         while done < n {
             let pos = offset + done;
             let page = a.start_page + pos / PAGE_PAYLOAD;
             let within = pos % PAGE_PAYLOAD;
             let take = core::cmp::min(n - done, PAGE_PAYLOAD - within);
-            let flash_off =
-                (a.bank * BANK_PAGES + page) * FLASH_PAGE_SIZE + FLASH_HEADER_SIZE + within;
+            let flash_off = bank_base + page * FLASH_PAGE_SIZE + FLASH_HEADER_SIZE + within;
             self.flash.read(flash_off, &mut out[done..done + take]);
             done += take;
         }
@@ -457,21 +490,16 @@ impl<F: PageFlash> Storage for FlashStore<F> {
 
     fn wipe(&mut self) -> Result<(), StorageError> {
         self.pending = None;
-        // Erase the active snapshot first so an interrupted wipe cannot leave
-        // the old snapshot looking valid; then clear the rest of the region.
+        // Erase the active snapshot's bank first so an interrupted wipe cannot
+        // leave the old snapshot looking valid; then clear both banks.
         let mut first_err: Option<StorageError> = None;
         if let Some(a) = self.active.take() {
-            for page in a.start_page..a.start_page + a.pages {
-                if let Err(e) = self
-                    .flash
-                    .erase((a.bank * BANK_PAGES + page) * FLASH_PAGE_SIZE)
-                {
-                    first_err.get_or_insert(e);
-                }
+            if let Err(e) = self.erase_bank(a.bank) {
+                first_err.get_or_insert(e);
             }
         }
-        for page in 0..STORE_PAGES {
-            if let Err(e) = self.flash.erase(page * FLASH_PAGE_SIZE) {
+        for bank in 0..BANKS {
+            if let Err(e) = self.erase_bank(bank) {
                 first_err.get_or_insert(e);
             }
         }
@@ -558,7 +586,7 @@ mod tests {
         }
     }
 
-    fn commit(store: &mut FlashStore<FakeFlash>, data: &[u8]) {
+    fn commit<F: PageFlash>(store: &mut FlashStore<F>, data: &[u8]) {
         store.begin_commit(data.len()).unwrap();
         let mut page = [0u8; PAGE_SIZE];
         for (i, chunk) in data.chunks(PAGE_SIZE).enumerate() {
@@ -569,7 +597,7 @@ mod tests {
         store.finish_commit().unwrap();
     }
 
-    fn read_all(store: &mut FlashStore<FakeFlash>) -> Vec<u8> {
+    fn read_all<F: PageFlash>(store: &mut FlashStore<F>) -> Vec<u8> {
         let len = store.state_len();
         let mut out = vec![0u8; len];
         // Read in awkward chunk sizes to cross page boundaries.
@@ -586,7 +614,7 @@ mod tests {
 
     /// Drop the store and create a fresh one from the same flash: simulates a
     /// reboot / power cycle.
-    fn reboot(flash: FakeFlash) -> FlashStore<FakeFlash> {
+    fn reboot<F: PageFlash>(flash: F) -> FlashStore<F> {
         FlashStore::new(flash)
     }
 
@@ -768,5 +796,96 @@ mod tests {
         flash.pages[4][200] ^= 0xFF;
         let mut s = reboot(flash);
         assert_eq!(read_all(&mut s), old);
+    }
+
+    /// Fake for flashes with 4 KiB erase sectors where bank 0 and bank 1 live
+    /// in separate sectors (bank_stride = 2 sectors, leaving a gap between
+    /// them like STM32F4's 128 KiB sectors reserved for the store).
+    struct SectorFlash {
+        units: Vec<[u8; SECTOR]>, // 4 KiB erase units, 32 pages each
+        erases: usize,
+    }
+
+    const SECTOR: usize = 4096;
+    const SECTOR_PAGES: usize = SECTOR / FLASH_PAGE_SIZE;
+    const BANK_STRIDE: usize = SECTOR * 2;
+
+    impl SectorFlash {
+        fn new() -> Self {
+            Self { units: vec![[0xFFu8; SECTOR]; 4], erases: 0 }
+        }
+        fn unit_of(&self, offset: usize) -> usize {
+            offset / SECTOR
+        }
+        fn span(&self) -> usize {
+            self.units.len() * SECTOR
+        }
+    }
+
+    impl PageFlash for SectorFlash {
+        fn read(&mut self, offset: usize, out: &mut [u8]) {
+            assert!(offset + out.len() <= self.span());
+            let mut done = 0;
+            while done < out.len() {
+                let pos = offset + done;
+                let unit = self.unit_of(pos);
+                let within = pos % SECTOR;
+                let n = core::cmp::min(SECTOR - within, out.len() - done);
+                out[done..done + n].copy_from_slice(&self.units[unit][within..within + n]);
+                done += n;
+            }
+        }
+
+        fn program(&mut self, offset: usize, data: &[u8; FLASH_PAGE_SIZE]) -> Result<(), StorageError> {
+            assert_eq!(offset % FLASH_PAGE_SIZE, 0);
+            let unit = self.unit_of(offset);
+            let within = offset % SECTOR;
+            let page: &mut [u8] = &mut self.units[unit][within..within + FLASH_PAGE_SIZE];
+            assert!(page.iter().all(|&b| b == 0xFF), "program to non-erased page");
+            page.copy_from_slice(data);
+            Ok(())
+        }
+
+        fn erase(&mut self, offset: usize) -> Result<(), StorageError> {
+            assert_eq!(offset % SECTOR, 0, "erase must hit a sector start");
+            let unit = self.unit_of(offset);
+            self.units[unit] = [0xFFu8; SECTOR];
+            self.erases += 1;
+            Ok(())
+        }
+
+        fn bank_offset(&self, bank: usize) -> usize {
+            bank * BANK_STRIDE
+        }
+
+        fn erase_size(&self) -> usize {
+            SECTOR
+        }
+    }
+
+    #[test]
+    fn separated_sector_banks_erase_once_per_bank() {
+        let mut s = FlashStore::new(SectorFlash::new());
+        let mut erases_seen = 0;
+        for i in 0..10u8 {
+            let data: Vec<u8> = (0..1500)
+                .map(|j| i.wrapping_mul(29).wrapping_add(j as u8))
+                .collect();
+            commit(&mut s, &data);
+            assert_eq!(read_all(&mut s), data);
+            // Reboot every step: the newest snapshot must always be intact.
+            let flash = s.into_inner();
+            assert!(flash.erases - erases_seen <= 1, "a bank switch erases one sector");
+            erases_seen = flash.erases;
+            s = reboot(flash);
+            assert_eq!(read_all(&mut s), data);
+        }
+        assert!(erases_seen >= 3, "snapshots must rotate banks");
+        s.wipe().unwrap();
+        assert_eq!(s.state_len(), 0);
+        let data = vec![0x42u8; 500];
+        commit(&mut s, &data);
+        assert_eq!(read_all(&mut s), data);
+        assert_eq!(read_all(&mut reboot(s.into_inner())), data);
     }
 }
