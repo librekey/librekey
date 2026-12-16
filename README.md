@@ -17,8 +17,11 @@ HID) using [`ch32-hal`](https://github.com/ch32-rs/ch32-hal).
 ```
 crates/
   librekey-core/     Portable no_std FIDO2/CTAP2 core (CBOR, P-256, AES, SHA-256,
-                     CTAPHID state machine, CTAP2 commands, PIN protocols 1 & 2,
-                     credential table, snapshot state)
+                     CTAPHID link + Router, CTAP2 commands, PIN protocols 1 & 2
+                     and onboard PIN (LKS2), credential table, snapshot state)
+  librekey-ble/      Backend-agnostic BLE building blocks (BleBackend seam,
+                     GATT report split/assembly, pairing/security policy,
+                     companion MCU frame protocol)
   librekey-host/     Host-side simulator, CBOR value tree, integration tests,
                      and the `librekey-sim` CLI
 chips/
@@ -29,7 +32,8 @@ chips/
 firmware/
   ch32v203/          Bare-metal firmware: embassy-executor + embassy-usb HID,
                      ticker, button/LED platform
-docs/                Architecture, porting guide, CH32V203 notes, roadmap
+docs/                Architecture, porting guide, CH32V203 notes, design,
+                     development progress, roadmap
 ```
 
 ## What the core implements
@@ -105,9 +109,10 @@ proxy with `CARGO_NET_GIT_FETCH_WITH_CLI=true` and `HTTPS_PROXY=...`.
 
 Details and caveats (including why the 64 KiB C8T6 variant is not supported
 yet, and the placeholder USB VID/PID and AAGUID) are in `docs/ch32v203.md`.
-The planned extensions (context-aware input confirmation, on-device PIN entry,
-BLE transport and multi-transport routing) are designed in
-`docs/design-input-pin-ble.md`.
+The input-confirmation, on-device PIN, BLE transport and multi-transport
+routing design is in `docs/design-input-pin-ble.md`; implementation status,
+test counts, firmware size and next steps are tracked in
+`docs/development-progress.md`.
 
 ## Security notes
 

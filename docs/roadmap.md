@@ -2,6 +2,13 @@
 
 ## Done
 
+* P1–P3 + P4a common layer (commits `ce782c2`, `96cb74c`, `91e3597`): prompt/event
+  UI seam + `UiModel`, onboard PIN (LKS2 `uv_mode`, SetFirst/Verify/Change,
+  blocking, `uv=true`/`clientPin=false` getInfo), per-transport `CtapHidLink`
+  + `Router` (USB + BLE, isolated channels, cross-transport busy/CANCEL), and
+  the `librekey-ble` crate (`BleBackend`, GATT report split/assembly,
+  `BleSecurityPolicy`, companion frame protocol + ACK/retransmit tracker).
+  See [`development-progress.md`](development-progress.md) for details.
 * Portable `no_std` CTAPHID + CTAP2 core (`librekey-core`) with:
   getInfo, makeCredential (`none` attestation, ES256), getAssertion /
   getNextAssertion (allowList and discoverable credentials), clientPIN
@@ -20,7 +27,11 @@
 
 > The input-confirmation, on-device PIN, BLE transport (backend-agnostic:
 > companion BLE MCU or native MCU BLE) and multi-transport routing work is
-> designed in [`design-input-pin-ble.md`](design-input-pin-ble.md) (phases P1-P5).
+> designed in [`design-input-pin-ble.md`](design-input-pin-ble.md) (phases P1-P5);
+> P1–P3 and the P4a BLE common layer are implemented, see
+> [`development-progress.md`](development-progress.md). Remaining: companion
+> BLE MCU firmware + CH32V203 UART backend, native BLE backend (CH32V208),
+> board keypad/OLED drivers, P5, and hardware bring-up.
 
 ### Hardware bring-up (CH32V203)
 * Flash and run on a real CH32V203RBT6 board; verify USB enumeration, browser

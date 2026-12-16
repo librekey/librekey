@@ -430,6 +430,8 @@ impl Router<_, _> {
 
 ## 9. 分阶段落地计划
 
+> 实施进度、测试数量、固件体积与下一步见 [`development-progress.md`](development-progress.md)。
+
 | 阶段 | 内容 | 产出/验收 |
 | --- | --- | --- |
 | P1：UI 接口重构 | `Platform` 改为 `set_prompt` + `poll_user`；`Prompt`/`UserEvent` 模型；`UiModel` 纯逻辑；`Pending` 增加 transport/prompt 状态；host `FakePlatform` 重写现有 11 项测试 | host 测试全绿（现有协议行为不变）；固件使用单按键映射 Confirm、LED 映射 LED 模式 |
