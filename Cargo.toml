@@ -3,6 +3,7 @@ resolver = "3"
 members = [
     "crates/librekey-core",
     "crates/librekey-host",
+    "crates/librekey-ble",
     "chips/ch32v203",
     "firmware/ch32v203",
 ]
