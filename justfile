@@ -70,7 +70,7 @@ schematics:
 # Render the architecture overview in every built-in style (docs/schematics/styles).
 schematics-styles:
     cargo run --quiet -p librekey-schematic -- render docs/schematics/architecture-overview.kdl --themes all --out-dir docs/schematics/styles {{cargo_flags}}
-    cargo run --quiet -p librekey-schematic -- render docs/schematics/ch32v203-ref-schematic.kdl --themes pinout --out-dir docs/schematics/styles {{cargo_flags}}
+    cargo run --quiet -p librekey-schematic -- render docs/schematics/ch32v203-ref-schematic.kdl --themes pinout,sketch --out-dir docs/schematics/styles {{cargo_flags}}
 
 # Quick check of the ESP32-C3 chip layer.
 check-esp32:

@@ -65,6 +65,10 @@ pub struct Theme {
     pub frame: bool,
     /// Pinout-poster style: orange banner header, pastel pin/note chips, solid power pills.
     pub poster: bool,
+    /// Dot-grid backdrop instead of ruled grid lines.
+    pub dots: bool,
+    /// Hand-drawn style: handwritten font + wobbly ink filter on shapes.
+    pub sketch: bool,
     shadow: &'static str,
     shadow_opacity: &'static str,
     header_accent: &'static str,
@@ -152,7 +156,7 @@ impl Theme {
     }
 }
 
-static THEMES: [Theme; 5] = [
+static THEMES: [Theme; 6] = [
     // ------------------------------------------------------------------ paper
     Theme {
         name: "paper",
@@ -200,6 +204,8 @@ static THEMES: [Theme; 5] = [
         grid_default: true,
         frame: true,
         poster: false,
+        dots: false,
+        sketch: false,
         shadow: "#3d382c",
         shadow_opacity: "0.10",
         header_accent: "#1f5fa8",
@@ -254,6 +260,8 @@ static THEMES: [Theme; 5] = [
         grid_default: true,
         frame: true,
         poster: false,
+        dots: false,
+        sketch: false,
         shadow: "#020d1a",
         shadow_opacity: "0.35",
         header_accent: "#7cc4ff",
@@ -308,6 +316,8 @@ static THEMES: [Theme; 5] = [
         grid_default: true,
         frame: false,
         poster: false,
+        dots: false,
+        sketch: false,
         shadow: "#000000",
         shadow_opacity: "0.45",
         header_accent: "#56ccf2",
@@ -362,6 +372,8 @@ static THEMES: [Theme; 5] = [
         grid_default: true,
         frame: true,
         poster: false,
+        dots: false,
+        sketch: false,
         shadow: "#000000",
         shadow_opacity: "0",
         header_accent: "#111111",
@@ -416,12 +428,70 @@ static THEMES: [Theme; 5] = [
         grid_default: false,
         frame: false,
         poster: true,
+        dots: false,
+        sketch: false,
         shadow: "#000000",
         shadow_opacity: "0.08",
         header_accent: "#ff6600",
         rule: "#e5e7eb",
         terminal_fill: "#ffffff",
         panel_accent: "#ff6600",
+    },
+    // ----------------------------------------------------------------- sketch
+    Theme {
+        name: "sketch",
+        label: "Sketch",
+        description: "hand-drawn notebook style: handwritten font, wobbly ink lines, warm paper",
+        bg: "#fbf8ef",
+        surface: "#fffdf6",
+        slate100: "#f4efe0",
+        slate200: "#eae3cf",
+        slate300: "#c9bfa5",
+        slate400: "#9a8f75",
+        slate500: "#6f644e",
+        ink: "#2b2a26",
+        muted: "#57534a",
+        faint: "#938c7c",
+        blue: "#3b6fb5",
+        sky: "#3a8fb0",
+        teal: "#2f8f80",
+        green: "#4b8b4f",
+        amber: "#b5792a",
+        red: "#c0504d",
+        purple: "#7a5aa8",
+        violet600: "#7a5cc4",
+        indigo600: "#5b63b8",
+        blue50: "#eef4fb",
+        blue100: "#dce8f6",
+        blue900: "#28456e",
+        indigo50: "#eef0fa",
+        indigo100: "#dfe2f4",
+        indigo800: "#333a6b",
+        indigo900: "#2b3157",
+        violet50: "#f2eef9",
+        amber50: "#fbf3e0",
+        amber100: "#f6e4bd",
+        amber900: "#6a4a16",
+        teal50: "#e9f5f1",
+        teal100: "#d6ebe4",
+        teal900: "#1f584f",
+        teal950: "#18463f",
+        green50: "#ebf4e9",
+        red50: "#f9ebea",
+        grid_minor: "#e2d9c2",
+        grid_major: "#cfc3a5",
+        grid_opacity: "0.9",
+        grid_default: true,
+        frame: false,
+        poster: false,
+        dots: true,
+        sketch: true,
+        shadow: "#8a7d5e",
+        shadow_opacity: "0.18",
+        header_accent: "#b45309",
+        rule: "#b9ad90",
+        terminal_fill: "#fffdf6",
+        panel_accent: "#b45309",
     },
 ];
 
@@ -443,6 +513,7 @@ pub fn lookup(name: &str) -> Option<&'static Theme> {
         "dark" | "slate" | "night" => "dark",
         "mono" | "monochrome" | "print" | "bw" => "mono",
         "pinout" | "poster" | "colorful" | "tag" | "sipeed" => "pinout",
+        "sketch" | "handdraw" | "handdrawn" | "hand" | "doodle" | "notebook" => "sketch",
         _ => return None,
     };
     THEMES.iter().find(|t| t.name == canonical)
@@ -465,6 +536,9 @@ mod tests {
         assert!(lookup("nonsense").is_none());
         let pinout = lookup("pinout").unwrap();
         assert!(pinout.poster && !pinout.frame && !pinout.grid_default);
+        assert_eq!(lookup("handdrawn").unwrap().name, "sketch");
+        let sketch = lookup("sketch").unwrap();
+        assert!(sketch.sketch && sketch.dots && sketch.grid_default);
     }
 
     #[test]

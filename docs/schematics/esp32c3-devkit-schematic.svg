@@ -2,7 +2,8 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1180" viewBox="0 0 1600 1180">
 <defs>
 </defs>
-<rect x="0" y="0" width="1600" height="1180" rx="0" fill="#f6f4ee" stroke="none" stroke-width="0"/>
+<rect x="0" y="0" width="1600" height="1180" fill="#f6f4ee"/>
+<g class="shapes">
 <path d="M20 0V1180M40 0V1180M60 0V1180M80 0V1180M120 0V1180M140 0V1180M160 0V1180M180 0V1180M220 0V1180M240 0V1180M260 0V1180M280 0V1180M320 0V1180M340 0V1180M360 0V1180M380 0V1180M420 0V1180M440 0V1180M460 0V1180M480 0V1180M520 0V1180M540 0V1180M560 0V1180M580 0V1180M620 0V1180M640 0V1180M660 0V1180M680 0V1180M720 0V1180M740 0V1180M760 0V1180M780 0V1180M820 0V1180M840 0V1180M860 0V1180M880 0V1180M920 0V1180M940 0V1180M960 0V1180M980 0V1180M1020 0V1180M1040 0V1180M1060 0V1180M1080 0V1180M1120 0V1180M1140 0V1180M1160 0V1180M1180 0V1180M1220 0V1180M1240 0V1180M1260 0V1180M1280 0V1180M1320 0V1180M1340 0V1180M1360 0V1180M1380 0V1180M1420 0V1180M1440 0V1180M1460 0V1180M1480 0V1180M1520 0V1180M1540 0V1180M1560 0V1180M1580 0V1180M0 20H1600M0 40H1600M0 60H1600M0 80H1600M0 120H1600M0 140H1600M0 160H1600M0 180H1600M0 220H1600M0 240H1600M0 260H1600M0 280H1600M0 320H1600M0 340H1600M0 360H1600M0 380H1600M0 420H1600M0 440H1600M0 460H1600M0 480H1600M0 520H1600M0 540H1600M0 560H1600M0 580H1600M0 620H1600M0 640H1600M0 660H1600M0 680H1600M0 720H1600M0 740H1600M0 760H1600M0 780H1600M0 820H1600M0 840H1600M0 860H1600M0 880H1600M0 920H1600M0 940H1600M0 960H1600M0 980H1600M0 1020H1600M0 1040H1600M0 1060H1600M0 1080H1600M0 1120H1600M0 1140H1600M0 1160H1600" fill="none" stroke="#efebe0" stroke-width="0.7" stroke-opacity="0.7"/>
 <path d="M100 0V1180M200 0V1180M300 0V1180M400 0V1180M500 0V1180M600 0V1180M700 0V1180M800 0V1180M900 0V1180M1000 0V1180M1100 0V1180M1200 0V1180M1300 0V1180M1400 0V1180M1500 0V1180M0 100H1600M0 200H1600M0 300H1600M0 400H1600M0 500H1600M0 600H1600M0 700H1600M0 800H1600M0 900H1600M0 1000H1600M0 1100H1600" fill="none" stroke="#e4dfd1" stroke-width="1.0" stroke-opacity="0.7"/>
 <rect x="12" y="12" width="1576" height="1156" rx="2.5" fill="none" stroke="#c9c2b0" stroke-width="1"/>
@@ -15,65 +16,41 @@
 <line x1="1588" y1="1168" x2="1576" y2="1168" stroke="#c9c2b0" stroke-width="1.8" stroke-linecap="round"/>
 <line x1="1588" y1="1168" x2="1588" y2="1156" stroke="#c9c2b0" stroke-width="1.8" stroke-linecap="round"/>
 <rect x="36" y="24" width="6" height="42" rx="3" fill="#1f5fa8" stroke="none" stroke-width="0"/>
-<text x="56" y="50" font-size="29" fill="#1c1a16" text-anchor="start" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-weight="800">LibreKey · ESP32-C3 开发板原理图（逻辑连接）</text>
-<text x="56" y="81" font-size="14.5" fill="#585346" text-anchor="start" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-weight="400">ESP32-C3 · RV32IMC · 4 MiB Flash · 400 KiB SRAM · BLE 5.0 · Wi-Fi 4 · 无 USB-OTG（仅 USB Serial/JTAG）</text>
 <rect x="1272.16" y="35" width="283.84" height="22" rx="11" fill="#fffdf8" stroke="#585346" stroke-width="1.7"/>
-<text x="1414.08" y="50.32" font-size="12" fill="#585346" text-anchor="middle" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-weight="700">board: librekey-board-esp32c3-devkit</text>
 <line x1="36" y1="98" x2="1564" y2="98" stroke="#c9c2b0" stroke-width="1.2" stroke-linecap="round"/>
 <line x1="36" y1="98" x2="92" y2="98" stroke="#1f5fa8" stroke-width="3" stroke-linecap="round"/>
-<text x="800" y="1160" font-size="11.5" fill="#8c8576" text-anchor="middle" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-weight="400">逻辑连接图：DevKitM-1 参考设计，按固件使用的 GPIO 绘制；不含 EN/RESET 与板载 RGB LED 细节 · 参见 docs/esp32c3.md</text>
 <rect x="43" y="144" width="420" height="258" rx="11" fill="#3d382c" fill-opacity="0.10"/>
 <rect x="40" y="140" width="420" height="258" rx="10" fill="#fffdf8" stroke="#1c1a16" stroke-width="2"/>
 <rect x="56" y="156" width="4" height="12.4" rx="2" fill="#1f5fa8" stroke="none" stroke-width="0"/>
-<text x="68" y="170" font-size="15.5" fill="#1c1a16" text-anchor="start" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-weight="800">① USB 接口（J1 · USB Serial/JTAG）</text>
 <rect x="70" y="180" width="86" height="182" rx="6" fill="#f6f4ee" stroke="#1c1a16" stroke-width="2"/>
-<text x="113" y="206" font-size="15" fill="#1c1a16" text-anchor="middle" font-family="'SF Mono', 'JetBrains Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-weight="400">J1</text>
-<text x="113" y="226" font-size="12.5" fill="#1c1a16" text-anchor="middle" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-weight="400">USB</text>
-<text x="113" y="243" font-size="9.8" fill="#585346" text-anchor="middle" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-weight="400">(Serial/JTAG)</text>
 <line x1="156" y1="264" x2="180" y2="264" stroke="#1c1a16" stroke-width="2.4" stroke-linecap="round"/>
-<text x="148" y="268.5" font-size="12" fill="#1c1a16" text-anchor="end" font-family="'SF Mono', 'JetBrains Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-weight="400">VBUS</text>
 <line x1="156" y1="294" x2="180" y2="294" stroke="#1c1a16" stroke-width="2.4" stroke-linecap="round"/>
-<text x="148" y="298.5" font-size="12" fill="#1c1a16" text-anchor="end" font-family="'SF Mono', 'JetBrains Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-weight="400">D+</text>
 <line x1="156" y1="324" x2="180" y2="324" stroke="#1c1a16" stroke-width="2.4" stroke-linecap="round"/>
-<text x="148" y="328.5" font-size="12" fill="#1c1a16" text-anchor="end" font-family="'SF Mono', 'JetBrains Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-weight="400">D−</text>
 <line x1="156" y1="350" x2="180" y2="350" stroke="#1c1a16" stroke-width="2.4" stroke-linecap="round"/>
-<text x="148" y="354.5" font-size="12" fill="#1c1a16" text-anchor="end" font-family="'SF Mono', 'JetBrains Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-weight="400">GND</text>
 <rect x="186" y="253" width="30.88" height="22" rx="11" fill="#fffdf8" stroke="#b3261e" stroke-width="1.7"/>
-<text x="201.44" y="268.32" font-size="12" fill="#b3261e" text-anchor="middle" font-family="'SF Mono', 'JetBrains Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-weight="700">5V</text>
 <polyline points="180,294 590,294" fill="none" stroke="#1f5fa8" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
 <polyline points="180,324 590,324" fill="none" stroke="#1f5fa8" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
-<text x="300" y="286" font-size="12" fill="#1f5fa8" text-anchor="start" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-weight="400">D+ → GPIO19</text>
-<text x="300" y="316" font-size="12" fill="#1f5fa8" text-anchor="start" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-weight="400">D− → GPIO18</text>
 <polyline points="180,350 204,350 204,358" fill="none" stroke="#1c1a16" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
 <line x1="204" y1="358" x2="204" y2="368" stroke="#1c1a16" stroke-width="2" stroke-linecap="round"/>
 <line x1="193" y1="368" x2="215" y2="368" stroke="#1c1a16" stroke-width="2.2" stroke-linecap="round"/>
 <line x1="197" y1="373" x2="211" y2="373" stroke="#1c1a16" stroke-width="2.2" stroke-linecap="round"/>
 <line x1="201" y1="378" x2="207" y2="378" stroke="#1c1a16" stroke-width="2.2" stroke-linecap="round"/>
-<text x="58" y="386" font-size="11.5" fill="#585346" text-anchor="start" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-weight="400">无 USB-OTG → 不能做 USB HID，仅 CDC-ACM 控制台</text>
 <rect x="43" y="414" width="420" height="208" rx="11" fill="#3d382c" fill-opacity="0.10"/>
 <rect x="40" y="410" width="420" height="208" rx="10" fill="#fffdf8" stroke="#1c1a16" stroke-width="2"/>
 <rect x="56" y="426" width="4" height="12.4" rx="2" fill="#1f5fa8" stroke="none" stroke-width="0"/>
-<text x="68" y="440" font-size="15.5" fill="#1c1a16" text-anchor="start" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-weight="800">② 电源</text>
 <polyline points="62,482 140,482" fill="none" stroke="#1c1a16" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
 <rect x="62" y="471" width="30.88" height="22" rx="11" fill="#fffdf8" stroke="#b3261e" stroke-width="1.7"/>
-<text x="77.44" y="486.32" font-size="12" fill="#b3261e" text-anchor="middle" font-family="'SF Mono', 'JetBrains Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-weight="700">5V</text>
 <rect x="140" y="460" width="130" height="44" rx="8" fill="#f0ece2" stroke="#1c1a16" stroke-width="2"/>
-<text x="205" y="487" font-size="14.5" fill="#1c1a16" text-anchor="middle" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-weight="400">3.3 V LDO</text>
 <polyline points="270,482 365,482" fill="none" stroke="#1c1a16" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
 <rect x="334" y="471" width="38.32" height="22" rx="11" fill="#fffdf8" stroke="#b3261e" stroke-width="1.7"/>
-<text x="353.16" y="486.32" font-size="12" fill="#b3261e" text-anchor="middle" font-family="'SF Mono', 'JetBrains Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-weight="700">3V3</text>
 <line x1="205" y1="504" x2="205" y2="506" stroke="#1c1a16" stroke-width="2.2" stroke-linecap="round"/>
 <line x1="205" y1="506" x2="205" y2="516" stroke="#1c1a16" stroke-width="2" stroke-linecap="round"/>
 <line x1="194" y1="516" x2="216" y2="516" stroke="#1c1a16" stroke-width="2.2" stroke-linecap="round"/>
 <line x1="198" y1="521" x2="212" y2="521" stroke="#1c1a16" stroke-width="2.2" stroke-linecap="round"/>
 <line x1="202" y1="526" x2="208" y2="526" stroke="#1c1a16" stroke-width="2.2" stroke-linecap="round"/>
-<text x="58" y="552" font-size="12.2" fill="#1c1a16" text-anchor="start" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-weight="400">C_in 10 µF · C_out 10 µF（板载）</text>
-<text x="58" y="574" font-size="12.2" fill="#1c1a16" text-anchor="start" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-weight="400">ESP32-C3 / IO / 模块内 4 MiB Flash 由 3V3 供电</text>
-<text x="58" y="596" font-size="12.2" fill="#1c1a16" text-anchor="start" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-weight="400">去耦 100 nF ×2 + 10 µF；VBUS 5 V 仅作 LDO 输入</text>
 <rect x="43" y="636" width="420" height="238" rx="11" fill="#3d382c" fill-opacity="0.10"/>
 <rect x="40" y="632" width="420" height="238" rx="10" fill="#fffdf8" stroke="#1c1a16" stroke-width="2"/>
 <rect x="56" y="648" width="4" height="12.4" rx="2" fill="#1f5fa8" stroke="none" stroke-width="0"/>
-<text x="68" y="662" font-size="15.5" fill="#1c1a16" text-anchor="start" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-weight="800">③ BOOT 按键（GPIO9，低有效）</text>
 <polyline points="590,392 520,392 520,720 150,720" fill="none" stroke="#1c1a16" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
 <circle cx="150" cy="720" r="3.4" fill="#fffdf8" stroke="#1c1a16" stroke-width="2"/>
 <circle cx="196" cy="720" r="3.4" fill="#fffdf8" stroke="#1c1a16" stroke-width="2"/>
@@ -85,40 +62,106 @@
 <line x1="225" y1="752" x2="247" y2="752" stroke="#1c1a16" stroke-width="2.2" stroke-linecap="round"/>
 <line x1="229" y1="757" x2="243" y2="757" stroke="#1c1a16" stroke-width="2.2" stroke-linecap="round"/>
 <line x1="233" y1="762" x2="239" y2="762" stroke="#1c1a16" stroke-width="2.2" stroke-linecap="round"/>
+<rect x="640" y="140" width="440" height="740" rx="14" fill="#fffdf8" stroke="#1c1a16" stroke-width="2.6"/>
+<rect x="640" y="140" width="440" height="56" rx="14" fill="#1c1a16" stroke="#1c1a16" stroke-width="2.6"/>
+<rect x="640" y="170" width="440" height="26" rx="10" fill="#1c1a16" stroke="#1c1a16" stroke-width="0"/>
+<line x1="590" y1="294" x2="640" y2="294" stroke="#1c1a16" stroke-width="2.4" stroke-linecap="round"/>
+<line x1="590" y1="324" x2="640" y2="324" stroke="#1c1a16" stroke-width="2.4" stroke-linecap="round"/>
+<line x1="590" y1="392" x2="640" y2="392" stroke="#1c1a16" stroke-width="2.4" stroke-linecap="round"/>
+<line x1="590" y1="470" x2="640" y2="470" stroke="#1c1a16" stroke-width="2.4" stroke-linecap="round"/>
+<line x1="590" y1="790" x2="640" y2="790" stroke="#1c1a16" stroke-width="2.4" stroke-linecap="round"/>
+<line x1="590" y1="830" x2="640" y2="830" stroke="#1c1a16" stroke-width="2.4" stroke-linecap="round"/>
+<line x1="1080" y1="250" x2="1130" y2="250" stroke="#1c1a16" stroke-width="2.4" stroke-linecap="round"/>
+<rect x="547.68" y="779" width="38.32" height="22" rx="11" fill="#fffdf8" stroke="#b3261e" stroke-width="1.7"/>
+<rect x="547.68" y="819" width="38.32" height="22" rx="11" fill="#fffdf8" stroke="#1f5fa8" stroke-width="1.7"/>
+<rect x="892" y="360" width="172" height="120" rx="8" fill="#f6f4ee" stroke="#cfc8b8" stroke-width="1.6"/>
+<rect x="892" y="490" width="172" height="108" rx="8" fill="#f6f4ee" stroke="#cfc8b8" stroke-width="1.6"/>
+<rect x="892" y="606" width="172" height="96" rx="8" fill="#f6f4ee" stroke="#cfc8b8" stroke-width="1.6"/>
+<rect x="892" y="710" width="172" height="134" rx="8" fill="#f6f4ee" stroke="#cfc8b8" stroke-width="1.6"/>
+<rect x="1213" y="144" width="350" height="190" rx="11" fill="#3d382c" fill-opacity="0.10"/>
+<rect x="1210" y="140" width="350" height="190" rx="10" fill="#fffdf8" stroke="#1c1a16" stroke-width="2"/>
+<rect x="1226" y="156" width="4" height="12.4" rx="2" fill="#1f5fa8" stroke="none" stroke-width="0"/>
+<polyline points="1130,250 1270,250" fill="none" stroke="#1c7a3e" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+<line x1="1270" y1="250" x2="1270" y2="292" stroke="#1c7a3e" stroke-width="2.6" stroke-linecap="round"/>
+<line x1="1270" y1="250" x2="1252" y2="224" stroke="#1c7a3e" stroke-width="2.4" stroke-linecap="round"/>
+<line x1="1270" y1="250" x2="1288" y2="224" stroke="#1c7a3e" stroke-width="2.4" stroke-linecap="round"/>
+<circle cx="1270" cy="250" r="4" fill="#1c7a3e"/>
+<rect x="1213" y="354" width="350" height="260" rx="11" fill="#3d382c" fill-opacity="0.10"/>
+<rect x="1210" y="350" width="350" height="260" rx="10" fill="#fffdf8" stroke="#1c1a16" stroke-width="2"/>
+<rect x="1226" y="366" width="4" height="12.4" rx="2" fill="#1f5fa8" stroke="none" stroke-width="0"/>
+<rect x="1213" y="634" width="350" height="250" rx="11" fill="#3d382c" fill-opacity="0.10"/>
+<rect x="1210" y="630" width="350" height="250" rx="10" fill="#fffdf8" stroke="#1c1a16" stroke-width="2"/>
+<rect x="1226" y="646" width="4" height="12.4" rx="2" fill="#1f5fa8" stroke="none" stroke-width="0"/>
+<rect x="43" y="904" width="1520" height="225" rx="11" fill="#3d382c" fill-opacity="0.10"/>
+<rect x="40" y="900" width="1520" height="225" rx="10" fill="#fffdf8" stroke="#1c1a16" stroke-width="2"/>
+<rect x="60" y="950" width="130" height="46" rx="4" fill="#e6e1d4" stroke="#77705f" stroke-width="2"/>
+<rect x="190" y="950" width="120" height="46" rx="4" fill="#f0ece2" stroke="#77705f" stroke-width="2"/>
+<rect x="310" y="950" width="120" height="46" rx="4" fill="#dfe3f5" stroke="#4a52c9" stroke-width="2"/>
+<rect x="430" y="950" width="120" height="46" rx="4" fill="#f2ecfa" stroke="#6d3fc4" stroke-width="2"/>
+<rect x="550" y="950" width="520" height="46" rx="4" fill="#dae7f4" stroke="#1f5fa8" stroke-width="2"/>
+<rect x="1070" y="950" width="220" height="46" rx="4" fill="#f5e4b3" stroke="#966200" stroke-width="2"/>
+<rect x="1290" y="950" width="250" height="46" rx="4" fill="#f0ece2" stroke="#a29b8a" stroke-width="2" stroke-dasharray="6 5"/>
+<line x1="125" y1="996" x2="125" y2="1006" stroke="#77705f" stroke-width="1.6" stroke-linecap="round"/>
+<line x1="250" y1="996" x2="250" y2="1006" stroke="#77705f" stroke-width="1.6" stroke-linecap="round"/>
+<line x1="370" y1="996" x2="370" y2="1006" stroke="#77705f" stroke-width="1.6" stroke-linecap="round"/>
+<line x1="490" y1="996" x2="490" y2="1006" stroke="#77705f" stroke-width="1.6" stroke-linecap="round"/>
+<rect x="330" y="1044" width="300" height="34" rx="6" fill="#fbf3dd" stroke="#966200" stroke-width="1.8"/>
+<rect x="640" y="1044" width="300" height="34" rx="6" fill="#fbf3dd" stroke="#966200" stroke-width="1.8"/>
+<circle cx="590" cy="294" r="3.2" fill="#fffdf8" stroke="#1c1a16" stroke-width="1.8"/>
+<circle cx="590" cy="324" r="3.2" fill="#fffdf8" stroke="#1c1a16" stroke-width="1.8"/>
+<circle cx="590" cy="392" r="3.2" fill="#fffdf8" stroke="#1c1a16" stroke-width="1.8"/>
+<circle cx="590" cy="470" r="3.2" fill="#fffdf8" stroke="#1c1a16" stroke-width="1.8"/>
+<circle cx="590" cy="790" r="3.2" fill="#fffdf8" stroke="#1c1a16" stroke-width="1.8"/>
+<circle cx="590" cy="830" r="3.2" fill="#fffdf8" stroke="#1c1a16" stroke-width="1.8"/>
+<circle cx="1130" cy="250" r="3.2" fill="#fffdf8" stroke="#1c1a16" stroke-width="1.8"/>
+</g>
+<g class="labels">
+<text x="56" y="50" font-size="29" fill="#1c1a16" text-anchor="start" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-weight="800">LibreKey · ESP32-C3 开发板原理图（逻辑连接）</text>
+<text x="56" y="81" font-size="14.5" fill="#585346" text-anchor="start" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-weight="400">ESP32-C3 · RV32IMC · 4 MiB Flash · 400 KiB SRAM · BLE 5.0 · Wi-Fi 4 · 无 USB-OTG（仅 USB Serial/JTAG）</text>
+<text x="1414.08" y="50.32" font-size="12" fill="#585346" text-anchor="middle" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-weight="700">board: librekey-board-esp32c3-devkit</text>
+<text x="800" y="1160" font-size="11.5" fill="#8c8576" text-anchor="middle" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-weight="400">逻辑连接图：DevKitM-1 参考设计，按固件使用的 GPIO 绘制；不含 EN/RESET 与板载 RGB LED 细节 · 参见 docs/esp32c3.md</text>
+<text x="68" y="170" font-size="15.5" fill="#1c1a16" text-anchor="start" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-weight="800">① USB 接口（J1 · USB Serial/JTAG）</text>
+<text x="113" y="206" font-size="15" fill="#1c1a16" text-anchor="middle" font-family="'SF Mono', 'JetBrains Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-weight="400">J1</text>
+<text x="113" y="226" font-size="12.5" fill="#1c1a16" text-anchor="middle" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-weight="400">USB</text>
+<text x="113" y="243" font-size="9.8" fill="#585346" text-anchor="middle" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-weight="400">(Serial/JTAG)</text>
+<text x="148" y="268.5" font-size="12" fill="#1c1a16" text-anchor="end" font-family="'SF Mono', 'JetBrains Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-weight="400">VBUS</text>
+<text x="148" y="298.5" font-size="12" fill="#1c1a16" text-anchor="end" font-family="'SF Mono', 'JetBrains Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-weight="400">D+</text>
+<text x="148" y="328.5" font-size="12" fill="#1c1a16" text-anchor="end" font-family="'SF Mono', 'JetBrains Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-weight="400">D−</text>
+<text x="148" y="354.5" font-size="12" fill="#1c1a16" text-anchor="end" font-family="'SF Mono', 'JetBrains Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-weight="400">GND</text>
+<text x="201.44" y="268.32" font-size="12" fill="#b3261e" text-anchor="middle" font-family="'SF Mono', 'JetBrains Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-weight="700">5V</text>
+<text x="300" y="286" font-size="12" fill="#1f5fa8" text-anchor="start" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-weight="400">D+ → GPIO19</text>
+<text x="300" y="316" font-size="12" fill="#1f5fa8" text-anchor="start" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-weight="400">D− → GPIO18</text>
+<text x="58" y="386" font-size="11.5" fill="#585346" text-anchor="start" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-weight="400">无 USB-OTG → 不能做 USB HID，仅 CDC-ACM 控制台</text>
+<text x="68" y="440" font-size="15.5" fill="#1c1a16" text-anchor="start" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-weight="800">② 电源</text>
+<text x="77.44" y="486.32" font-size="12" fill="#b3261e" text-anchor="middle" font-family="'SF Mono', 'JetBrains Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-weight="700">5V</text>
+<text x="205" y="487" font-size="14.5" fill="#1c1a16" text-anchor="middle" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-weight="400">3.3 V LDO</text>
+<text x="353.16" y="486.32" font-size="12" fill="#b3261e" text-anchor="middle" font-family="'SF Mono', 'JetBrains Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-weight="700">3V3</text>
+<text x="58" y="552" font-size="12.2" fill="#1c1a16" text-anchor="start" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-weight="400">C_in 10 µF · C_out 10 µF（板载）</text>
+<text x="58" y="574" font-size="12.2" fill="#1c1a16" text-anchor="start" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-weight="400">ESP32-C3 / IO / 模块内 4 MiB Flash 由 3V3 供电</text>
+<text x="58" y="596" font-size="12.2" fill="#1c1a16" text-anchor="start" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-weight="400">去耦 100 nF ×2 + 10 µF；VBUS 5 V 仅作 LDO 输入</text>
+<text x="68" y="662" font-size="15.5" fill="#1c1a16" text-anchor="start" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-weight="800">③ BOOT 按键（GPIO9，低有效）</text>
 <text x="226" y="706" font-size="12" fill="#585346" text-anchor="start" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-weight="400">SW1 · BOOT</text>
 <text x="58" y="796" font-size="12.2" fill="#1c1a16" text-anchor="start" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-weight="400">内部上拉；按下将 GPIO9 拉低</text>
 <text x="58" y="816" font-size="12.2" fill="#1c1a16" text-anchor="start" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-weight="400">触摸提示：按下 = 确认（Confirm）</text>
 <text x="58" y="836" font-size="12.2" fill="#1c1a16" text-anchor="start" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-weight="400">空闲按下：打开 60 s BLE 发现窗口</text>
 <text x="58" y="856" font-size="12.2" fill="#1c1a16" text-anchor="start" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-weight="400">GPIO9 低电平即按下（固件每 10 ms 轮询）</text>
-<rect x="640" y="140" width="440" height="740" rx="14" fill="#fffdf8" stroke="#1c1a16" stroke-width="2.6"/>
-<rect x="640" y="140" width="440" height="56" rx="14" fill="#1c1a16" stroke="#1c1a16" stroke-width="2.6"/>
-<rect x="640" y="170" width="440" height="26" rx="10" fill="#1c1a16" stroke="#1c1a16" stroke-width="0"/>
 <text x="658" y="196" font-size="19" fill="#fffdf8" text-anchor="start" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-weight="400">U1  ESP32-C3（DevKitM-1）</text>
 <text x="1062" y="195" font-size="12.5" fill="#cfc8b8" text-anchor="end" font-family="'SF Mono', 'JetBrains Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-weight="400">RISC-V · 3.3 V</text>
 <text x="658" y="222" font-size="12" fill="#585346" text-anchor="start" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-weight="400">160 MHz · 400 KiB SRAM · 2.4 GHz Wi-Fi 4 + BLE 5.0（芯片内集成）</text>
-<line x1="590" y1="294" x2="640" y2="294" stroke="#1c1a16" stroke-width="2.4" stroke-linecap="round"/>
 <text x="654" y="299" font-size="14" fill="#1c1a16" text-anchor="start" font-family="'SF Mono', 'JetBrains Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-weight="700">GPIO19</text>
 <text x="708" y="299" font-size="11.8" fill="#585346" text-anchor="start" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-weight="400">USB Serial/JTAG D+ · 控制台</text>
-<line x1="590" y1="324" x2="640" y2="324" stroke="#1c1a16" stroke-width="2.4" stroke-linecap="round"/>
 <text x="654" y="329" font-size="14" fill="#1c1a16" text-anchor="start" font-family="'SF Mono', 'JetBrains Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-weight="700">GPIO18</text>
 <text x="708" y="329" font-size="11.8" fill="#585346" text-anchor="start" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-weight="400">USB Serial/JTAG D− · 控制台</text>
-<line x1="590" y1="392" x2="640" y2="392" stroke="#1c1a16" stroke-width="2.4" stroke-linecap="round"/>
 <text x="654" y="397" font-size="14" fill="#1c1a16" text-anchor="start" font-family="'SF Mono', 'JetBrains Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-weight="700">GPIO9</text>
 <text x="708" y="397" font-size="11.8" fill="#585346" text-anchor="start" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-weight="400">BOOT 按键输入（低有效）</text>
-<line x1="590" y1="470" x2="640" y2="470" stroke="#1c1a16" stroke-width="2.4" stroke-linecap="round"/>
 <text x="654" y="475" font-size="14" fill="#1c1a16" text-anchor="start" font-family="'SF Mono', 'JetBrains Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-weight="700">EN</text>
 <text x="708" y="475" font-size="11.8" fill="#585346" text-anchor="start" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-weight="400">芯片复位（板载 EN 按键）</text>
-<line x1="590" y1="790" x2="640" y2="790" stroke="#1c1a16" stroke-width="2.4" stroke-linecap="round"/>
 <text x="654" y="795" font-size="14" fill="#1c1a16" text-anchor="start" font-family="'SF Mono', 'JetBrains Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-weight="700">3V3</text>
 <text x="708" y="795" font-size="11.8" fill="#585346" text-anchor="start" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-weight="400">电源 3.3 V</text>
-<line x1="590" y1="830" x2="640" y2="830" stroke="#1c1a16" stroke-width="2.4" stroke-linecap="round"/>
 <text x="654" y="835" font-size="14" fill="#1c1a16" text-anchor="start" font-family="'SF Mono', 'JetBrains Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-weight="700">GND</text>
 <text x="708" y="835" font-size="11.8" fill="#585346" text-anchor="start" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-weight="400">地</text>
-<line x1="1080" y1="250" x2="1130" y2="250" stroke="#1c1a16" stroke-width="2.4" stroke-linecap="round"/>
 <text x="1066" y="255" font-size="13.5" fill="#1c1a16" text-anchor="end" font-family="'SF Mono', 'JetBrains Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-weight="700">RF 2.4 GHz</text>
-<rect x="547.68" y="779" width="38.32" height="22" rx="11" fill="#fffdf8" stroke="#b3261e" stroke-width="1.7"/>
 <text x="566.84" y="794.32" font-size="12" fill="#b3261e" text-anchor="middle" font-family="'SF Mono', 'JetBrains Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-weight="700">3V3</text>
-<rect x="547.68" y="819" width="38.32" height="22" rx="11" fill="#fffdf8" stroke="#1f5fa8" stroke-width="1.7"/>
 <text x="566.84" y="834.32" font-size="12" fill="#1f5fa8" text-anchor="middle" font-family="'SF Mono', 'JetBrains Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-weight="700">GND</text>
 <text x="658" y="520" font-size="13.5" fill="#1c1a16" text-anchor="start" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-weight="400">片上资源</text>
 <text x="658" y="546" font-size="12" fill="#585346" text-anchor="start" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-weight="400">· 400 KiB SRAM / 4 MiB Flash</text>
@@ -126,45 +169,30 @@
 <text x="658" y="588" font-size="12" fill="#585346" text-anchor="start" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-weight="400">· USB Serial/JTAG（CDC-ACM）</text>
 <text x="658" y="609" font-size="12" fill="#585346" text-anchor="start" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-weight="400">· 无 USB-OTG → 不支持 USB HID</text>
 <text x="658" y="630" font-size="12" fill="#585346" text-anchor="start" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-weight="400">· 2.4 GHz PCB 天线（板载）</text>
-<rect x="892" y="360" width="172" height="120" rx="8" fill="#f6f4ee" stroke="#cfc8b8" stroke-width="1.6"/>
 <text x="904" y="382" font-size="12.5" fill="#1c1a16" text-anchor="start" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-weight="400">BLE 5.0 控制器</text>
 <text x="904" y="404" font-size="10.6" fill="#585346" text-anchor="start" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-weight="400">esp-radio BLE 控制器</text>
 <text x="904" y="421" font-size="10.6" fill="#585346" text-anchor="start" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-weight="400">trouble-host 0.8</text>
 <text x="904" y="438" font-size="10.6" fill="#585346" text-anchor="start" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-weight="400">GATT 0xFFFD</text>
 <text x="904" y="455" font-size="10.6" fill="#585346" text-anchor="start" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-weight="400">广播 LibreKey-C3</text>
-<rect x="892" y="490" width="172" height="108" rx="8" fill="#f6f4ee" stroke="#cfc8b8" stroke-width="1.6"/>
 <text x="904" y="512" font-size="12.5" fill="#1c1a16" text-anchor="start" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-weight="400">内部 4 MiB SPI Flash</text>
 <text x="904" y="534" font-size="10.6" fill="#585346" text-anchor="start" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-weight="400">factory 2 MiB</text>
 <text x="904" y="551" font-size="10.6" fill="#585346" text-anchor="start" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-weight="400">storage 16 KiB</text>
 <text x="904" y="568" font-size="10.6" fill="#585346" text-anchor="start" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-weight="400">4 KiB 扇区擦除</text>
-<rect x="892" y="606" width="172" height="96" rx="8" fill="#f6f4ee" stroke="#cfc8b8" stroke-width="1.6"/>
 <text x="904" y="628" font-size="12.5" fill="#1c1a16" text-anchor="start" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-weight="400">硬件 RNG</text>
 <text x="904" y="650" font-size="10.6" fill="#585346" text-anchor="start" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-weight="400">BLE 静态随机地址</text>
 <text x="904" y="667" font-size="10.6" fill="#585346" text-anchor="start" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-weight="400">Platform::fill_random</text>
 <text x="904" y="684" font-size="10.6" fill="#585346" text-anchor="start" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-weight="400">DRBG 种子</text>
-<rect x="892" y="710" width="172" height="134" rx="8" fill="#f6f4ee" stroke="#cfc8b8" stroke-width="1.6"/>
 <text x="904" y="732" font-size="12.5" fill="#1c1a16" text-anchor="start" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-weight="400">USB Serial/JTAG</text>
 <text x="904" y="754" font-size="10.6" fill="#585346" text-anchor="start" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-weight="400">GPIO19 D+ / GPIO18 D−</text>
 <text x="904" y="771" font-size="10.6" fill="#585346" text-anchor="start" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-weight="400">日志输出 + 6 位配对码</text>
 <text x="904" y="788" font-size="10.6" fill="#585346" text-anchor="start" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-weight="400">115200 8N1 · CDC-ACM</text>
 <text x="904" y="805" font-size="10.6" fill="#585346" text-anchor="start" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-weight="400">非 USB-OTG，无 HID</text>
-<rect x="1213" y="144" width="350" height="190" rx="11" fill="#3d382c" fill-opacity="0.10"/>
-<rect x="1210" y="140" width="350" height="190" rx="10" fill="#fffdf8" stroke="#1c1a16" stroke-width="2"/>
-<rect x="1226" y="156" width="4" height="12.4" rx="2" fill="#1f5fa8" stroke="none" stroke-width="0"/>
 <text x="1238" y="170" font-size="15.5" fill="#1c1a16" text-anchor="start" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-weight="800">④ 2.4 GHz 天线与 BLE</text>
-<polyline points="1130,250 1270,250" fill="none" stroke="#1c7a3e" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
-<line x1="1270" y1="250" x2="1270" y2="292" stroke="#1c7a3e" stroke-width="2.6" stroke-linecap="round"/>
-<line x1="1270" y1="250" x2="1252" y2="224" stroke="#1c7a3e" stroke-width="2.4" stroke-linecap="round"/>
-<line x1="1270" y1="250" x2="1288" y2="224" stroke="#1c7a3e" stroke-width="2.4" stroke-linecap="round"/>
-<circle cx="1270" cy="250" r="4" fill="#1c7a3e"/>
 <text x="1310" y="214" font-size="13" fill="#1c1a16" text-anchor="start" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-weight="400">板载 PCB 天线</text>
 <text x="1310" y="240" font-size="12" fill="#585346" text-anchor="start" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-weight="400">BLE 5.0 · 广播 LibreKey-C3</text>
 <text x="1310" y="260" font-size="12" fill="#585346" text-anchor="start" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-weight="400">FIDO GATT 服务 0xFFFD</text>
 <text x="1310" y="280" font-size="12" fill="#585346" text-anchor="start" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-weight="400">默认不广播 · BOOT 开窗 60 s</text>
 <text x="1310" y="300" font-size="12" fill="#585346" text-anchor="start" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-weight="400">仅绑定 + 加密链路放行 CTAPHID</text>
-<rect x="1213" y="354" width="350" height="260" rx="11" fill="#3d382c" fill-opacity="0.10"/>
-<rect x="1210" y="350" width="350" height="260" rx="10" fill="#fffdf8" stroke="#1c1a16" stroke-width="2"/>
-<rect x="1226" y="366" width="4" height="12.4" rx="2" fill="#1f5fa8" stroke="none" stroke-width="0"/>
 <text x="1238" y="380" font-size="15.5" fill="#1c1a16" text-anchor="start" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-weight="800">⑤ 输入 / 输出（当前板级）</text>
 <text x="1228" y="412" font-size="12.3" fill="#1c1a16" text-anchor="start" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-weight="400">BOOT（GPIO9）</text>
 <text x="1228" y="433" font-size="12.3" fill="#1c1a16" text-anchor="start" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-weight="400">  · 触摸提示：确认</text>
@@ -175,9 +203,6 @@
 <text x="1228" y="538" font-size="12.3" fill="#1c1a16" text-anchor="start" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-weight="400">    （30 s 超时，退格可改）</text>
 <text x="1228" y="559" font-size="12.3" fill="#1c1a16" text-anchor="start" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-weight="400">无 OLED / 矩阵键盘 / LED / 指纹</text>
 <text x="1228" y="594" font-size="11.8" fill="#585346" text-anchor="start" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-weight="400">I/O 能力：KeyboardOnly（不降级 Just Works）</text>
-<rect x="1213" y="634" width="350" height="250" rx="11" fill="#3d382c" fill-opacity="0.10"/>
-<rect x="1210" y="630" width="350" height="250" rx="10" fill="#fffdf8" stroke="#1c1a16" stroke-width="2"/>
-<rect x="1226" y="646" width="4" height="12.4" rx="2" fill="#1f5fa8" stroke="none" stroke-width="0"/>
 <text x="1238" y="660" font-size="15.5" fill="#1c1a16" text-anchor="start" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-weight="800">⑥ BLE 安全策略（librekey-ble）</text>
 <text x="1228" y="692" font-size="12.2" fill="#1c1a16" text-anchor="start" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-weight="400">BleSecurityPolicy：</text>
 <text x="1228" y="715" font-size="12.2" fill="#1c1a16" text-anchor="start" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-weight="400">· 60 s 发现窗口，超时/连接后停广播</text>
@@ -186,46 +211,25 @@
 <text x="1228" y="784" font-size="12.2" fill="#1c1a16" text-anchor="start" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-weight="400">· 8 个绑定槽（当前仅 RAM）</text>
 <text x="1228" y="807" font-size="12.2" fill="#1c1a16" text-anchor="start" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-weight="400">· 绑定持久化尚未实现</text>
 <text x="1228" y="830" font-size="12.2" fill="#1c1a16" text-anchor="start" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-weight="400">· CtapBleBridge：FIDO 帧 ↔ CTAPHID 报告</text>
-<rect x="43" y="904" width="1520" height="225" rx="11" fill="#3d382c" fill-opacity="0.10"/>
-<rect x="40" y="900" width="1520" height="225" rx="10" fill="#fffdf8" stroke="#1c1a16" stroke-width="2"/>
 <text x="58" y="930" font-size="15.5" fill="#1c1a16" text-anchor="start" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-weight="400">4 MiB Flash 分区（firmware/esp32c3/partitions.csv · 示意，非按比例）</text>
-<rect x="60" y="950" width="130" height="46" rx="4" fill="#e6e1d4" stroke="#77705f" stroke-width="2"/>
-<rect x="190" y="950" width="120" height="46" rx="4" fill="#f0ece2" stroke="#77705f" stroke-width="2"/>
-<rect x="310" y="950" width="120" height="46" rx="4" fill="#dfe3f5" stroke="#4a52c9" stroke-width="2"/>
-<rect x="430" y="950" width="120" height="46" rx="4" fill="#f2ecfa" stroke="#6d3fc4" stroke-width="2"/>
-<rect x="550" y="950" width="520" height="46" rx="4" fill="#dae7f4" stroke="#1f5fa8" stroke-width="2"/>
-<rect x="1070" y="950" width="220" height="46" rx="4" fill="#f5e4b3" stroke="#966200" stroke-width="2"/>
-<rect x="1290" y="950" width="250" height="46" rx="4" fill="#f0ece2" stroke="#a29b8a" stroke-width="2" stroke-dasharray="6 5"/>
 <text x="1415" y="978" font-size="12" fill="#585346" text-anchor="middle" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-weight="400">未使用</text>
 <text x="810" y="971" font-size="14" fill="#1b3a5e" text-anchor="middle" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-weight="400">factory · app · 2 MiB</text>
 <text x="810" y="988" font-size="11.5" fill="#1b3a5e" text-anchor="middle" font-family="'SF Mono', 'JetBrains Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-weight="400">0x10000 – 0x20FFFF（固件）</text>
 <text x="1180" y="971" font-size="13" fill="#5e430a" text-anchor="middle" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-weight="400">storage · 16 KiB</text>
 <text x="1180" y="988" font-size="10.3" fill="#5e430a" text-anchor="middle" font-family="'SF Mono', 'JetBrains Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-weight="400">0x210000 · 自定义 0x40/0x00</text>
-<line x1="125" y1="996" x2="125" y2="1006" stroke="#77705f" stroke-width="1.6" stroke-linecap="round"/>
 <text x="125" y="1020" font-size="11.5" fill="#1c1a16" text-anchor="middle" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-weight="400">bootloader</text>
 <text x="125" y="1035" font-size="10.5" fill="#585346" text-anchor="middle" font-family="'SF Mono', 'JetBrains Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-weight="400">0x0 · 32 KiB</text>
-<line x1="250" y1="996" x2="250" y2="1006" stroke="#77705f" stroke-width="1.6" stroke-linecap="round"/>
 <text x="250" y="1020" font-size="11.5" fill="#1c1a16" text-anchor="middle" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-weight="400">分区表</text>
 <text x="250" y="1035" font-size="10.5" fill="#585346" text-anchor="middle" font-family="'SF Mono', 'JetBrains Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-weight="400">0x8000 · 4 KiB</text>
-<line x1="370" y1="996" x2="370" y2="1006" stroke="#77705f" stroke-width="1.6" stroke-linecap="round"/>
 <text x="370" y="1020" font-size="11.5" fill="#1c1a16" text-anchor="middle" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-weight="400">nvs 0x9000</text>
 <text x="370" y="1035" font-size="10.5" fill="#585346" text-anchor="middle" font-family="'SF Mono', 'JetBrains Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-weight="400">16 KiB</text>
-<line x1="490" y1="996" x2="490" y2="1006" stroke="#77705f" stroke-width="1.6" stroke-linecap="round"/>
 <text x="490" y="1020" font-size="11.5" fill="#1c1a16" text-anchor="middle" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-weight="400">phy_init 0xD000</text>
 <text x="490" y="1035" font-size="10.5" fill="#585346" text-anchor="middle" font-family="'SF Mono', 'JetBrains Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-weight="400">4 KiB</text>
 <text x="60" y="1058" font-size="12.5" fill="#5e430a" text-anchor="start" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-weight="400">storage 分区（16 KiB）双 bank 快照：</text>
-<rect x="330" y="1044" width="300" height="34" rx="6" fill="#fbf3dd" stroke="#966200" stroke-width="1.8"/>
 <text x="480" y="1066" font-size="11.5" fill="#1c1a16" text-anchor="middle" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-weight="400">Bank A · 8 KiB（2 × 4 KiB 扇区）</text>
-<rect x="640" y="1044" width="300" height="34" rx="6" fill="#fbf3dd" stroke="#966200" stroke-width="1.8"/>
 <text x="790" y="1066" font-size="11.5" fill="#1c1a16" text-anchor="middle" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-weight="400">Bank B · 8 KiB（2 × 4 KiB 扇区）</text>
 <text x="960" y="1058" font-size="12" fill="#585346" text-anchor="start" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-weight="400">每 bank = 32 页 × 256 B；擦除粒度为 4 KiB 扇区</text>
 <text x="960" y="1078" font-size="12" fill="#585346" text-anchor="start" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-weight="400">只擦除非活动 bank；快照 ≤ 4 KiB；复位可清空</text>
 <text x="60" y="1108" font-size="11.5" fill="#585346" text-anchor="start" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-weight="400">说明：storage 分区并非固定在 0x210000（由分区表推算 next free），固件通过 read_partition_table() 查找类型 0x40/0x00 分区。</text>
-<circle cx="590" cy="294" r="3.2" fill="#fffdf8" stroke="#1c1a16" stroke-width="1.8"/>
-<circle cx="590" cy="324" r="3.2" fill="#fffdf8" stroke="#1c1a16" stroke-width="1.8"/>
-<circle cx="590" cy="392" r="3.2" fill="#fffdf8" stroke="#1c1a16" stroke-width="1.8"/>
-<circle cx="590" cy="470" r="3.2" fill="#fffdf8" stroke="#1c1a16" stroke-width="1.8"/>
-<circle cx="590" cy="790" r="3.2" fill="#fffdf8" stroke="#1c1a16" stroke-width="1.8"/>
-<circle cx="590" cy="830" r="3.2" fill="#fffdf8" stroke="#1c1a16" stroke-width="1.8"/>
-<circle cx="1130" cy="250" r="3.2" fill="#fffdf8" stroke="#1c1a16" stroke-width="1.8"/>
+</g>
 </svg>

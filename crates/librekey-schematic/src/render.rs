@@ -17,6 +17,7 @@ use std::fmt::Write as _;
 
 const FONT: &str = "-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif";
 const MONO: &str = "'SF Mono', 'JetBrains Mono', Menlo, Consolas, 'Liberation Mono', monospace";
+const HAND_FONT: &str = "'Hannotate SC', 'HanziPen SC', 'Kaiti SC', 'STKaiti', 'Bradley Hand', 'Segoe Print', 'Comic Sans MS', 'PingFang SC', cursive";
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct SchematicError {
@@ -149,6 +150,7 @@ struct Renderer {
     terminals_enabled: bool,
     markers: BTreeSet<String>,
     body: String,
+    labels: String,
 }
 
 impl Renderer {
@@ -160,6 +162,7 @@ impl Renderer {
             terminals_enabled,
             markers: BTreeSet::new(),
             body: String::new(),
+            labels: String::new(),
         }
     }
 
@@ -221,10 +224,16 @@ impl Renderer {
 
     #[allow(clippy::too_many_arguments)]
     fn text(&mut self, x: f64, y: f64, s: &str, size: f64, fill: &str, anchor: &str, weight: &str, mono: bool, italic: bool) {
-        let fam = if mono { MONO } else { FONT };
+        let fam = if mono {
+            MONO
+        } else if self.theme.sketch {
+            HAND_FONT
+        } else {
+            FONT
+        };
         let style = if italic { " font-style=\"italic\"" } else { "" };
         let _ = writeln!(
-            self.body,
+            self.labels,
             "<text x=\"{}\" y=\"{}\" font-size=\"{}\" fill=\"{}\" text-anchor=\"{}\" font-family=\"{}\" font-weight=\"{}\"{}>{}</text>",
             num(x), num(y), num(size), fill, esc(anchor), fam, weight, style, esc(s)
         );
@@ -363,6 +372,39 @@ impl Renderer {
         let (minor, major, opacity) = self.theme.grid();
         let step = 20.0;
         let major_step = 100.0;
+        if self.theme.dots {
+            let mut minor_d = String::new();
+            let mut major_d = String::new();
+            let mut yi = 1;
+            let mut y = step;
+            while y < h - 0.01 {
+                let mut xi = 1;
+                let mut x = step;
+                while x < w - 0.01 {
+                    let d = if xi % 5 == 0 && yi % 5 == 0 { &mut major_d } else { &mut minor_d };
+                    let _ = write!(d, "M{} {}l0.01 0", num(x), num(y));
+                    x += step;
+                    xi += 1;
+                }
+                y += step;
+                yi += 1;
+            }
+            if !minor_d.is_empty() {
+                let _ = writeln!(
+                    self.body,
+                    "<path d=\"{}\" fill=\"none\" stroke=\"{}\" stroke-width=\"2.1\" stroke-linecap=\"round\" stroke-opacity=\"{}\"/>",
+                    minor_d, minor, opacity
+                );
+            }
+            if !major_d.is_empty() {
+                let _ = writeln!(
+                    self.body,
+                    "<path d=\"{}\" fill=\"none\" stroke=\"{}\" stroke-width=\"3.0\" stroke-linecap=\"round\" stroke-opacity=\"{}\"/>",
+                    major_d, major, opacity
+                );
+            }
+            return;
+        }
         let mut minor_d = String::new();
         let mut major_d = String::new();
         let mut x = step;
@@ -694,7 +736,6 @@ pub fn render_svg_with_style(src: &str, style_override: Option<&str>) -> Result<
     let mut r = Renderer::new(theme, terminals_enabled);
     r.collect_pins(&root.children)?;
 
-    r.rect(0.0, 0.0, w, h, &bg, "none", 0.0, 0.0, None);
     if grid_enabled {
         r.grid(w, h);
     }
@@ -771,6 +812,22 @@ pub fn render_svg_with_style(src: &str, style_override: Option<&str>) -> Result<
         num(w), num(h), num(w), num(h)
     );
     let _ = writeln!(out, "<defs>");
+    if theme.sketch {
+        // Wobble strokes/rects slightly so they read as hand-drawn ink.
+        let _ = writeln!(
+            out,
+            "  <filter id=\"rough\" x=\"-2%\" y=\"-2%\" width=\"104%\" height=\"104%\">"
+        );
+        let _ = writeln!(
+            out,
+            "    <feTurbulence type=\"fractalNoise\" baseFrequency=\"0.015 0.022\" numOctaves=\"2\" seed=\"11\" result=\"noise\"/>"
+        );
+        let _ = writeln!(
+            out,
+            "    <feDisplacementMap in=\"SourceGraphic\" in2=\"noise\" scale=\"3.6\" xChannelSelector=\"R\" yChannelSelector=\"G\"/>"
+        );
+        let _ = writeln!(out, "  </filter>");
+    }
     for c in &r.markers {
         let id = marker_id(c);
         let _ = writeln!(
@@ -779,7 +836,21 @@ pub fn render_svg_with_style(src: &str, style_override: Option<&str>) -> Result<
         );
     }
     let _ = writeln!(out, "</defs>");
+    let _ = writeln!(
+        out,
+        "<rect x=\"0\" y=\"0\" width=\"{}\" height=\"{}\" fill=\"{}\"/>",
+        num(w), num(h), bg
+    );
+    if theme.sketch {
+        let _ = writeln!(out, "<g filter=\"url(#rough)\">");
+    } else {
+        let _ = writeln!(out, "<g class=\"shapes\">");
+    }
     out.push_str(&r.body);
+    let _ = writeln!(out, "</g>");
+    let _ = writeln!(out, "<g class=\"labels\">");
+    out.push_str(&r.labels);
+    let _ = writeln!(out, "</g>");
     out.push_str("</svg>\n");
     Ok(out)
 }
@@ -871,6 +942,19 @@ schematic width=400 height=300 {
         // pinout has no page frame and no grid by default
         assert!(!svg.contains("x=\"12\" y=\"12\""));
         assert!(!svg.contains("M20 0V300"));
+    }
+
+    #[test]
+    fn sketch_theme_uses_handwriting_font_dot_grid_and_rough_filter() {
+        let svg = render_svg_with_style(MINI, Some("sketch")).unwrap();
+        assert!(svg.contains("style=sketch"));
+        assert!(svg.contains("id=\"rough\""));
+        assert!(svg.contains("<g filter=\"url(#rough)\">"));
+        assert!(svg.contains("'Hannotate SC'"));
+        assert!(svg.contains("M20 20l0.01 0"));
+        assert!(svg.contains("fill=\"#fbf8ef\""));
+        // no page frame in sketch theme
+        assert!(!svg.contains("x=\"12\" y=\"12\""));
     }
 
     #[test]
