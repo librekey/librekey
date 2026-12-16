@@ -125,6 +125,10 @@ crate; SVG, then PNG via headless Chrome). Run `just schematics` to regenerate.
 | [`esp32c3-devkit-schematic.kdl`](docs/schematics/esp32c3-devkit-schematic.kdl) | [`PNG`](docs/schematics/esp32c3-devkit-schematic.png) · [`SVG`](docs/schematics/esp32c3-devkit-schematic.svg) |
 | [`architecture-overview.kdl`](docs/schematics/architecture-overview.kdl) | [`PNG`](docs/schematics/architecture-overview.png) · [`SVG`](docs/schematics/architecture-overview.svg) |
 
+Four built-in themes (`paper`, `blueprint`, `dark`, `mono`) are selected per document
+with `style="…"` or from the CLI with `--style` / `--themes`; previews of the
+architecture diagram in every theme live in `docs/schematics/styles/`.
+
 KDL node reference, palette and CLI: [`docs/schematics/README.md`](docs/schematics/README.md).
 
 ## Recipes (`justfile`)
@@ -144,6 +148,7 @@ Everyday build / test / package / flash tasks are wrapped in a
 | `just flash-esp32 [port]` | Flash ESP32-C3 with `espflash` using `firmware/esp32c3/partitions.csv`, then monitor |
 | `just monitor-esp32 [port]` | Attach the ESP32-C3 serial monitor |
 | `just schematics` | Render `docs/schematics/*.kdl` to SVG + PNG (`librekey-schematic`; PNG needs headless Chrome/Chromium) |
+| `just schematics-styles` | Render the architecture overview in all four themes to `docs/schematics/styles/` |
 | `just clean` / `clean-dist` | Remove `target/` + `dist/`, or only `dist/` |
 
 Environment overrides: `CARGO_FLAGS="--offline"` is appended to every cargo

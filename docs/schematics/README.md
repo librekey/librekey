@@ -21,22 +21,58 @@ cargo run -q -p librekey-schematic -- render docs/schematics/*.kdl --out-dir doc
 ```
 
 * 每个 `<name>.kdl` 产出 `<name>.svg` 与 `<name>.png`（`--no-png` 可只出 SVG）。
+* `--style NAME` 临时覆盖 KDL 里的 `style`；`--themes paper,blueprint,dark,mono`（或 `all`）
+  用多种样式各出一份，文件名为 `<stem>-<style>.<ext>`。
+* `librekey-schematic styles` 列出内置主题；`librekey-schematic check [--style NAME] <file.kdl>...`
+  只做解析/渲染校验，不写文件。
 * PNG 由本机 headless Chrome/Chromium 把 SVG 栅格化为与画布同尺寸的图片：
   优先使用 `$CHROME`，其次 `/Applications/Google Chrome.app/...`，再其次从 `PATH`
   查找 `google-chrome`/`chromium`/`msedge`。找不到时只输出 SVG 并给出提示。
-* `librekey-schematic check <file.kdl>...` 只做解析/渲染校验，不写文件。
 * 渲染器仅依赖官方 `kdl` crate（KDL v2，`default-features = false`）+ `std`。
+
+## 视觉样式（themes）
+
+渲染器内置 4 种主题，KDL 里用 `style="…"`（或 `theme="…"`）选择，默认 `paper`：
+
+| 样式 | 别名 | 特点 |
+| --- | --- | --- |
+| `paper` | `datasheet`、`default` | Datasheet：暖白纸张、深墨文字、细网格 + 图框四角标记、柔和投影 |
+| `blueprint` | `blue`、`drafting` | 深蓝底 + 浅青线条、蓝图网格与图框、浅色高亮语义色 |
+| `dark` | `slate`、`night` | 深色 IDE 风格，适合屏幕 / 幻灯片 |
+| `mono` | `print`、`monochrome`、`bw` | 纯黑白打印 / 线稿风格，无阴影 |
+
+同一份 KDL 可在命令行切换样式或批量出图：
+
+```sh
+cargo run -q -p librekey-schematic -- styles        # 列出主题
+cargo run -q -p librekey-schematic -- render docs/schematics/architecture-overview.kdl --style dark --out-dir /tmp/out
+just schematics-styles                              # 4 种样式输出到 docs/schematics/styles/
+```
+
+`just schematics-styles` 生成 `styles/architecture-overview-{paper,blueprint,dark,mono}.{svg,png}`
+作为样式对照。深色主题（`blueprint`/`dark`）会把 `*-50/100` 映射为深色底纹、把
+`*-800/900/950` 映射为浅色前景文字，因此同一份 KDL 不用改颜色也能保持对比度。
+
+统一版式元素（版式共用，配色随主题变化）：
+
+* 页眉左侧强调条 + 标题/副标题，分隔线带加粗强调段；右上胶囊 badge；页脚居中说明。
+* 背景 20 px 细网格 + 100 px 粗网格（主题默认开启，根节点 `grid=#false` 可关）。
+* `paper`/`blueprint`/`mono` 额外绘制外图框与四角标记（由主题决定）。
+* `panel` 带柔和投影（`mono` 无）与标题前色条（默认跟随 `stroke`，可用 `accent="…"` 覆盖）。
+* `pin` 外端点自动叠加小圆焊盘（根节点 `terminals=#false` 可关），统一绘制在连线之上。
+* `pill` 底色取主题面板色，深色主题下仍清晰可读。
 
 ## KDL 格式速查
 
-根节点是 `schematic width=… height=… [bg="…"]`，属性字符串必须加引号（KDL v2），
-布尔值写作 `#true` / `#false`（目前只有 `mono=#true` / `italic=#true`）。
+根节点是 `schematic width=… height=… [style="paper|blueprint|dark|mono"] [bg="…"]
+[grid=#true|#false] [terminals=#true|#false]`，属性字符串必须加引号（KDL v2），
+布尔值写作 `#true` / `#false`（`grid`、`terminals`、`mono`、`italic`）。
 
 页面级节点（顺序无关）：`title "…"`、`subtitle "…"`、`badge "…"`、`footer "…"`。
 
 | 节点 | 关键属性 | 说明 |
 | --- | --- | --- |
-| `panel` | `x y w h title stroke fill sw radius title-size` | 圆角面板 + 标题（`y+30` 基线，字号默认 15.5） |
+| `panel` | `x y w h title stroke fill sw radius title-size accent subtitle subtitle-color` | 圆角面板 + 标题（`x+28, y+30` 基线，字号默认 15.5）与标题前色条；带投影（主题允许时） |
 | `rect` | `x y w h fill stroke sw radius dash` | 矩形/圆角矩形 |
 | `text` | `x y "内容" size fill anchor weight mono italic` | 文本；`anchor=start/middle/end`，`weight=700/800` 或 `bold/heavy` |
 | `rows` + 子 `row "…"` | `x y size lh fill weight` | 多行文本，`rows` 内按顺序每行递增 `lh` |
@@ -49,7 +85,7 @@ cargo run -q -p librekey-schematic -- render docs/schematics/*.kdl --out-dir doc
 | `button` | `x y color` | 常开按键符号：两端子在 `(x,y)` 与 `(x+46,y)`，桥臂在上方 |
 | `resistor` | `x y w h color` | 水平电阻（默认 `w=62 h=20`） |
 | `led` | `x y` | LED 符号（阳极 `x`、阴极 `x+20`，中心线 `y`） |
-| `pin` | `id side=left/right x y stub name note note-color name-size note-size` | 器件引脚：`x,y` 是**外端点**，向内画 `stub` 长度，自动写引脚名/注释；并注册到连线表 |
+| `pin` | `id side=left/right x y stub name note note-color name-size note-size` | 器件引脚：`x,y` 是**外端点**（叠加焊盘圆点），向内画 `stub` 长度，自动写引脚名/注释；并注册到连线表 |
 | `anchor` | `id x y` | 只注册连接点、不绘制（接插件引脚、开关端子、走线拐点等） |
 | `wire` | `"from" "to" via="x,y x,y" stroke sw dash` | 从 `from` 引脚/锚点到 `to` 引脚/锚点的折线，`via` 为中间拐点 |
 | `group` | — | 仅用于分组组织，子节点按顺序渲染 |
@@ -62,7 +98,7 @@ cargo run -q -p librekey-schematic -- render docs/schematics/*.kdl --out-dir doc
 示例（最小原理图）：
 
 ```kdl
-schematic width=480 height=320 {
+schematic style="blueprint" width=480 height=320 {
     title "Demo"
     pin id="pa0" side="left" x=200 y=180 name="PA0" note="Confirm"
     anchor id="key" x=120 y=180
@@ -73,6 +109,6 @@ schematic width=480 height=320 {
 
 ## 测试
 
-`crates/librekey-schematic` 的单测覆盖官方 `kdl` 解析适配、SVG 渲染、pin/wire 解析与
-错误处理；集成测试 `tests/repo_schematics.rs` 会渲染本目录全部 `.kdl`，防止源文件损坏。
-（`just test` 会一并运行。）
+`crates/librekey-schematic` 的单测覆盖官方 `kdl` 解析适配、SVG 渲染、pin/wire 解析、
+主题切换/样式错误/chrome 开关与错误处理；集成测试 `tests/repo_schematics.rs` 会把本目录
+全部 `.kdl` 在 4 种样式下逐一渲染，防止源文件或主题损坏。（`just test` 会一并运行。）

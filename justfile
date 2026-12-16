@@ -67,6 +67,10 @@ test:
 schematics:
     cargo run --quiet -p librekey-schematic -- render docs/schematics/*.kdl --out-dir docs/schematics {{cargo_flags}}
 
+# Render the architecture overview in every built-in style (docs/schematics/styles).
+schematics-styles:
+    cargo run --quiet -p librekey-schematic -- render docs/schematics/architecture-overview.kdl --themes all --out-dir docs/schematics/styles {{cargo_flags}}
+
 # Quick check of the ESP32-C3 chip layer.
 check-esp32:
     cargo check -p librekey-esp32c3 --target {{target}} {{cargo_flags}}
