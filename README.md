@@ -105,6 +105,9 @@ proxy with `CARGO_NET_GIT_FETCH_WITH_CLI=true` and `HTTPS_PROXY=...`.
 
 Details and caveats (including why the 64 KiB C8T6 variant is not supported
 yet, and the placeholder USB VID/PID and AAGUID) are in `docs/ch32v203.md`.
+The planned extensions (context-aware input confirmation, on-device PIN entry,
+BLE transport and multi-transport routing) are designed in
+`docs/design-input-pin-ble.md`.
 
 ## Security notes
 

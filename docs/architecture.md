@@ -29,6 +29,9 @@ each chip port only supplies the hardware seams.
 +--------------------------------------------------------------+
 ```
 
+> Extension design (input confirmation, built-in PIN, BLE transport,
+> multi-transport routing): see [`design-input-pin-ble.md`](design-input-pin-ble.md).
+
 ## Seams between core and hardware
 
 ### `storage::Storage`

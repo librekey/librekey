@@ -18,6 +18,10 @@
 
 ## Next
 
+> The input-confirmation, on-device PIN, BLE transport and multi-transport
+> routing work is designed in [`design-input-pin-ble.md`](design-input-pin-ble.md)
+> (phases P1-P5).
+
 ### Hardware bring-up (CH32V203)
 * Flash and run on a real CH32V203RBT6 board; verify USB enumeration, browser
   WebAuthn registration/login (e.g. Chromium on Linux), PIN setup and reset.
