@@ -8,13 +8,19 @@
 //!   append-only snapshots at the top of flash) and the entropy source.
 //! * This crate wires them to the chip: USB HID (FIDO usage page 0xF1D0),
 //!   a 5 ms ticker driving user-presence polling / keepalives / timeouts, a
-//!   touch button (PA0) and a status LED (PC13).
+//!   4x3 matrix keypad, an SSD1306 OLED (I2C1) and a status LED (PC13).
+//!   Board UI logic lives in `board.rs` (state) and `librekey-ui` (pure logic).
 //!
-//! Board assumptions (edit the constants in `main` for other PCBs):
+//! Board references (`docs/ch32v203.md`):
 //!   * USB D+ = PA12, D- = PA11 (CH32V203 internal USB transceiver)
-//!   * user-presence button on PA0, active high, internal pull-down
+//!   * confirm button PA0 (active high, pull-down), cancel button PA2
+//!   * 4x3 keypad: rows PC0..PC3, columns PC4..PC6 (pull-up inputs)
+//!   * SSD1306 OLED: SCL = PB8, SDA = PB9 (I2C1 remap 1), address 0x3C
 //!   * status LED on PC13, active low
 //!   * ADC noise input on PA1 (floating pin) for the entropy pool
+//!
+//! The firmware enables the onboard PIN mode (`set_uv_mode(true)`) at boot,
+//! so `uv:true` requests prompt on the OLED/keypad instead of the host.
 
 #![no_std]
 #![no_main]
@@ -34,74 +40,32 @@ use embassy_usb::driver::EndpointError;
 use embassy_usb::{Builder, Config as UsbConfig};
 use hal::adc::{Adc, Pga, SampleTime};
 use hal::flash::Flash;
-use hal::gpio::{Input, Level, Output, Pull, Speed};
+use hal::gpio::{Level, Output, Speed};
 use hal::usbd::Driver;
 use hal::{bind_interrupts, peripherals};
 use librekey_ch32v203::hw::usb as usb_ident;
 use librekey_ch32v203::{Entropy, FlashStore, HwFlash};
 use librekey_core::authenticator::{Activity, HID_PACKET_SIZE};
+use librekey_core::error::CtapError;
+use librekey_core::platform::TransportId;
 use librekey_core::router::Router;
-use librekey_core::platform::{Platform, Prompt, TransportId, UserEvent};
+use librekey_ui::{DisplayBuffer, MenuAction};
 use panic_halt as _;
+
+mod board;
+use board::{now_ms, BoardPlatform, KeypadHw, MsgTag, Ssd1306};
 
 bind_interrupts!(struct Irqs {
     USB_LP_CAN1_RX0 => hal::usbd::InterruptHandler<hal::peripherals::USBD>;
 });
 
-/// Board platform: entropy source + single user-presence button.
-///
-/// Single-button mapping (screenless board):
-/// * short press -> Confirm (edge triggered, must release between presses)
-/// * press held >= 1.5 s -> Deny
-/// * PIN prompts are ignored until a keypad is wired (host clientPIN mode)
-struct BoardPlatform<'d> {
-    entropy: Entropy,
-    button: Input<'d>,
-    last_pressed: bool,
-    deny_sent: bool,
-    press_start_ms: u64,
-    prompt_is_touch: bool,
-}
-
-impl Platform for BoardPlatform<'_> {
-    fn fill_random(&mut self, out: &mut [u8]) {
-        self.entropy.fill(out);
+fn error_tag(e: CtapError) -> MsgTag {
+    match e {
+        CtapError::PinBlocked => MsgTag::PinBlocked,
+        CtapError::PinNotSet => MsgTag::PinNotSet,
+        CtapError::OperationPending => MsgTag::Busy,
+        _ => MsgTag::PinFailed,
     }
-
-    fn set_prompt(&mut self, prompt: Prompt<'_>) {
-        self.prompt_is_touch = matches!(prompt, Prompt::Touch { .. });
-        let _ = TransportId::Usb;
-    }
-
-    fn poll_user(&mut self) -> UserEvent {
-        let pressed = self.button.is_high();
-        let now = now_ms();
-        let pressed_edge = pressed && !self.last_pressed;
-        if pressed_edge {
-            self.press_start_ms = now;
-            self.deny_sent = false;
-        }
-        if !pressed {
-            let was_short = self.last_pressed && !self.deny_sent;
-            self.last_pressed = false;
-            // Edge triggered: one press confirms exactly one operation and
-            // the button has to be released before it can confirm another.
-            if was_short && self.prompt_is_touch {
-                return UserEvent::Confirm;
-            }
-            return UserEvent::None;
-        }
-        self.last_pressed = true;
-        if self.prompt_is_touch && !self.deny_sent && now.saturating_sub(self.press_start_ms) >= 1_500 {
-            self.deny_sent = true;
-            return UserEvent::Deny;
-        }
-        UserEvent::None
-    }
-}
-
-fn now_ms() -> u64 {
-    Instant::now().as_millis()
 }
 
 /// Gather boot-time entropy from ADC noise on a floating pin (PA1) and
@@ -146,19 +110,15 @@ async fn main(_spawner: Spawner) {
     // --- entropy + platform ------------------------------------------------
     let mut jitter = [0u8; 32];
     gather_boot_jitter(p.ADC1, p.PA1, &mut jitter);
-    let platform = BoardPlatform {
-        entropy: Entropy::new(&jitter),
-        button: Input::new(p.PA0, Pull::Down),
-        last_pressed: false,
-        deny_sent: false,
-        press_start_ms: 0,
-        prompt_is_touch: false,
-    };
+    let rows = (p.PC0, p.PC1, p.PC2, p.PC3);
+    let cols = (p.PC4, p.PC5, p.PC6);
+    let confirm_pin = p.PA0;
+    let cancel_pin = p.PA2;
+    let oled = (p.I2C1, p.PB8, p.PB9);
 
     // --- credential store (top 16 KiB of flash) ----------------------------
     let flash = Flash::new_blocking(p.FLASH);
     let store = FlashStore::new(HwFlash::new(flash));
-    let mut router = Router::new(store, platform);
 
     // --- status LED (PC13, active low) -------------------------------------
     let mut led = Output::new(p.PC13, Level::High, Speed::Low);
@@ -229,9 +189,31 @@ async fn main(_spawner: Spawner) {
     };
 
     let device_fut = async move {
+        // Build the platform, router and OLED state *inside* this future so
+        // the ~11 KiB router + 2 KiB framebuffers live in the task pool once.
+        let keypad = KeypadHw::new(rows.0, rows.1, rows.2, rows.3, cols.0, cols.1, cols.2);
+        let platform = BoardPlatform::new(Entropy::new(&jitter), confirm_pin, cancel_pin, keypad);
+        let mut router = Router::new(store, platform);
+        // Reference board has a keypad + OLED: use the onboard PIN (internal
+        // UV) as the default user-verification method (persisted in LKS2).
+        let _ = router.engine_mut().set_uv_mode(true);
+
+        let mut display = Ssd1306::new(oled.0, oled.1, oled.2);
+        let mut fb = DisplayBuffer::new();
+        let mut pending_draw = false;
+        let mut retry_at: u64 = 0;
+        {
+            let now = now_ms();
+            router.engine().platform_ref().render(&mut fb, now);
+            if display.flush(&fb).is_err() {
+                pending_draw = true;
+                retry_at = now + 1_000;
+            }
+        }
+        let mut drawn_generation = router.engine().platform_ref().ui_generation();
+
         let mut ticker = Ticker::every(Duration::from_millis(5));
         let mut tx = [0u8; HID_PACKET_SIZE];
-        let mut tick_count: u32 = 0;
 
         loop {
             // Wait for a host packet or the next tick.
@@ -244,30 +226,67 @@ async fn main(_spawner: Spawner) {
                 Either::Second(()) => {
                     let now = now_ms();
                     router.tick(now);
-                    tick_count = tick_count.wrapping_add(1);
-                    // LED feedback: slow blink while waiting for touch,
-                    // fast blink for WINK, off when idle.
-                    match router.engine().activity(now) {
-                        Activity::Idle => led.set_high(),
-                        Activity::WaitingForUser => {
-                            if tick_count % 8 < 4 {
-                                led.set_low()
-                            } else {
-                                led.set_high()
-                            }
-                        }
-                        Activity::Wink => {
-                            if tick_count % 2 == 0 {
-                                led.set_low()
-                            } else {
-                                led.set_high()
-                            }
-                        }
-                    }
                     now
                 }
             };
-            let _ = now;
+
+            // Local "change PIN" workflow finished? Show the outcome.
+            if let Some(res) = router.engine_mut().take_change_pin_result() {
+                let tag = match res {
+                    Ok(()) => MsgTag::PinUpdated,
+                    Err(e) => error_tag(e),
+                };
+                router.engine_mut().platform_mut().show_message(tag, now);
+            }
+
+            // Settings-menu commands.
+            let action = router.engine_mut().platform_mut().take_menu_action();
+            match action {
+                Some(MenuAction::ChangePin) => {
+                    if let Err(e) = router.engine_mut().start_change_pin(now) {
+                        router.engine_mut().platform_mut().show_message(error_tag(e), now);
+                    }
+                }
+                Some(MenuAction::UnpairBle) => {
+                    // No BLE backend is wired on CH32V203 yet; report it
+                    // instead of silently doing nothing.
+                    router.engine_mut().platform_mut().show_message(MsgTag::NoBle, now);
+                }
+                _ => {}
+            }
+
+            // LED pattern: WINK overrides, otherwise follow UiModel's LedMode.
+            let view = router.engine().platform_ref().ui_view();
+            let on = if router.engine().activity(now) == Activity::Wink {
+                (now / 80) % 2 == 0
+            } else {
+                match view.led {
+                    librekey_core::ui::LedMode::Off => false,
+                    librekey_core::ui::LedMode::Solid => true,
+                    librekey_core::ui::LedMode::SlowBlink => (now / 400) % 2 == 0,
+                    librekey_core::ui::LedMode::FastBlink => (now / 120) % 2 == 0,
+                }
+            };
+            if on {
+                led.set_low();
+            } else {
+                led.set_high();
+            }
+
+            // Redraw the OLED only when the UI state changed (or a failed
+            // flush is due for retry).
+            let generation = router.engine().platform_ref().ui_generation();
+            if generation != drawn_generation || (pending_draw && now >= retry_at) {
+                router.engine().platform_ref().render(&mut fb, now);
+                match display.flush(&fb) {
+                    Ok(()) => pending_draw = false,
+                    Err(_) => {
+                        pending_draw = true;
+                        retry_at = now.saturating_add(1_000);
+                    }
+                }
+                drawn_generation = generation;
+            }
 
             // Drain every queued CTAPHID response packet before reading the
             // next host packet.

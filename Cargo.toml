@@ -4,6 +4,7 @@ members = [
     "crates/librekey-core",
     "crates/librekey-host",
     "crates/librekey-ble",
+    "crates/librekey-ui",
     "chips/ch32v203",
     "firmware/ch32v203",
 ]
@@ -15,6 +16,7 @@ license = "MIT OR Apache-2.0"
 
 [workspace.dependencies]
 librekey-core = { path = "crates/librekey-core" }
+librekey-ui = { path = "crates/librekey-ui" }
 librekey-ch32v203 = { path = "chips/ch32v203" }
 
 # p256 0.13 (RustCrypto) is used instead of 0.14 because it pairs with the

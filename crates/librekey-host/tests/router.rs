@@ -132,3 +132,14 @@ fn wink_is_handled_per_transport() {
     assert_eq!(va.transact_on(TransportId::Ble, ble, hid_cmd::WINK, &[]).unwrap(), b"");
     assert_eq!(va.inner().activity(va.now_ms), librekey_core::authenticator::Activity::Wink);
 }
+
+#[test]
+fn idle_tick_polls_platform_and_keeps_scripted_events() {
+    let mut va = VirtualAuthenticator::new(b"idle-seed", 4096);
+    va.platform_mut().auto_present = false;
+    va.platform_mut().push_confirm();
+    let now = va.now_ms;
+    va.router_mut().tick(now);
+    assert_eq!(va.platform().pending_events(), 1, "idle poll must not consume events");
+    assert!(matches!(va.platform().prompt, librekey_host::RecordedPrompt::None));
+}

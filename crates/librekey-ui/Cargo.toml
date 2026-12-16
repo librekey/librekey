@@ -1,0 +1,8 @@
+[package]
+name = "librekey-ui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "LibreKey board UI pure logic: keypad scanner, PIN entry, settings menu, SSD1306 framebuffer"
+
+[dependencies]

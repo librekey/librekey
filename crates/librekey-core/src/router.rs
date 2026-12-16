@@ -317,8 +317,17 @@ impl<S: Storage, P: Platform> Router<S, P> {
 
     /// Periodically poll the user, drive timeouts / keepalives and flush the
     /// engine outbox into the links. Call every few milliseconds.
+    ///
+    /// When no CTAP operation is pending the engine does not poll the
+    /// platform, so the router polls it here: boards use this to service
+    /// local UI (settings menu, keypad scanning, toast expiry). Any event
+    /// returned in the idle state is ignored.
     pub fn tick(&mut self, now_ms: u64) {
-        self.engine.tick(now_ms);
+        if self.engine.is_waiting_for_user() {
+            self.engine.tick(now_ms);
+        } else {
+            let _ = self.engine.platform_mut().poll_user();
+        }
         let Self { engine, links } = self;
         Self::drain(engine, links);
     }

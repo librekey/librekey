@@ -129,6 +129,11 @@ impl Platform for HostPlatform {
     }
 
     fn poll_user(&mut self) -> UserEvent {
+        // The router also polls the platform while idle (board-local UI).
+        // Scripted events only answer a visible prompt, so leave them queued.
+        if matches!(self.prompt, RecordedPrompt::None) {
+            return UserEvent::None;
+        }
         if let Some(ev) = self.events.pop_front() {
             return ev;
         }
