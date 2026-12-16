@@ -265,6 +265,11 @@ cargo build -p librekey-fw-esp32c3 --release --target riscv32imc-unknown-none-el
 # Flash app + this project's partition table, then monitor the console
 espflash flash --monitor --partition-table firmware/esp32c3/partitions.csv \
     target/riscv32imc-unknown-none-elf/release/librekey-esp32c3
+
+# Or via the justfile (see README "Recipes"):
+just flash-esp32            # build + espflash flash --monitor (auto port)
+just flash-esp32 /dev/tty.usbmodem1101   # explicit port; BAUD=921600 overrides speed
+just package                # also writes librekey-esp32c3-merged.bin when espflash is installed
 ```
 
 `cargo build` through the `espflash` wrapper (`cargo espflash flash --monitor`)

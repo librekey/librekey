@@ -145,6 +145,11 @@ cargo check -p librekey-esp32c3 --target riscv32imc-unknown-none-elf
 cargo build -p librekey-fw-esp32c3 --release --target riscv32imc-unknown-none-elf
 ```
 
+## 开发工具（justfile）
+
+* 仓库根目录 [`justfile`](../justfile) + [`scripts/package.sh`](../scripts/package.sh)：`just doctor`（检查 Rust target / probe-rs / wlink / espflash）、`just test`、`just build`（`build-ch32`/`build-esp32`）、`just size`、`just package`（生成 `dist/librekey-<version>-<rev>.tar.gz`，含 CH32 ELF/BIN/HEX、ESP32-C3 ELF 及有 espflash 时的 merged bin、partitions.csv、文档、BUILD-INFO.txt、SHA256SUMS）、`just flash-ch32`（probe-rs download + reset）、`just flash-ch32-wlink`、`just flash-esp32 [port]`（espflash flash --monitor --partition-table）、`just monitor-esp32 [port]`、`just clean`/`clean-dist`。支持 `CARGO_FLAGS="--offline"` 与 `BAUD` 环境变量。`/dist` 已加入 `.gitignore`。
+* 已验证：`just doctor`、`just package`（离线构建两个固件；rust-objcopy 生成 CH32 `.bin` 111776 B / `.hex`，SHA256SUMS 校验通过）、`just size`；本机未安装 probe-rs/wlink/espflash，烧录配方只验证了缺工具提示（未上真实硬件）。
+
 ## 下一步
 
 1. **ESP32-C3 真实硬件验收**：`espflash flash --monitor --partition-table firmware/esp32c3/partitions.csv target/riscv32imc-unknown-none-elf/release/librekey-esp32c3` 烧录；按 `docs/esp32c3.md` 的上板清单确认串口横幅、BOOT 开 60 s 窗口、`LibreKey-C3` 广播、Passkey Entry 串口输码、配对加密后 `BLE host connected (bonded, encrypted)`，并用 FIDO2 BLE 客户端走通 `getInfo`/`makeCredential`/`getAssertion`/`reset`。

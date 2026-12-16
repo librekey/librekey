@@ -109,6 +109,38 @@ register/login, TCP + virtual HID transports). `librekey-host` in this
 repository is only the test harness (`VirtualAuthenticator` + `HostPlatform`)
 used by the integration tests.
 
+## Recipes (`justfile`)
+
+Everyday build / test / package / flash tasks are wrapped in a
+[`justfile`](justfile) (`just` 1.x; run `just` to list recipes):
+
+| Recipe | What it does |
+| --- | --- |
+| `just doctor` | Check the installed Rust target and flashing/packaging tools (`probe-rs`, `wlink`, `espflash`) |
+| `just test` | Host tests (`cargo test --workspace --exclude librekey-fw-esp32c3`; add `CARGO_FLAGS=--offline` to go offline) |
+| `just build` / `build-ch32` / `build-esp32` | Build release firmware ELFs for both targets or one |
+| `just size` | Show ELF section sizes (uses `llvm-size` when available) |
+| `just package` | Build both firmwares and bundle `dist/librekey-<version>-<rev>.tar.gz` |
+| `just flash-ch32` | Flash CH32V203 with `probe-rs` (`--chip CH32V203RBT6`), then reset |
+| `just flash-ch32-wlink` | Flash CH32V203 with the ch32-rs `wlink` CLI (WCH-LinkE) |
+| `just flash-esp32 [port]` | Flash ESP32-C3 with `espflash` using `firmware/esp32c3/partitions.csv`, then monitor |
+| `just monitor-esp32 [port]` | Attach the ESP32-C3 serial monitor |
+| `just clean` / `clean-dist` | Remove `target/` + `dist/`, or only `dist/` |
+
+Environment overrides: `CARGO_FLAGS="--offline"` is appended to every cargo
+call; `BAUD=921600` sets the ESP32-C3 flashing baud rate.
+
+`just package` produces `dist/librekey-<version>-<rev>/` with:
+
+* `librekey-ch32v203.elf`, `librekey-ch32v203.bin` (flat flash image),
+  `librekey-ch32v203.hex` (Intel HEX);
+* `librekey-esp32c3.elf`, plus `librekey-esp32c3-merged.bin` (bootloader +
+  partition table + app, flash at `0x0`) when `espflash` is installed;
+* `partitions.csv`, `README.md`, `docs/{architecture,ch32v203,esp32c3}.md`,
+  `BUILD-INFO.txt` (commit, Rust version, file sizes, section tables) and
+  `SHA256SUMS`;
+* the same directory packed as `dist/librekey-<version>-<rev>.tar.gz`.
+
 ## Build the CH32V203 firmware
 
 Prerequisites: Rust stable, the `riscv32imc-unknown-none-elf` target
