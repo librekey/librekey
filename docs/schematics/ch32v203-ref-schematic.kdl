@@ -1,0 +1,236 @@
+// LibreKey — CH32V203 reference board schematic (logical connection diagram).
+// Render:  just schematics   (or: cargo run -p librekey-schematic -- render docs/schematics/*.kdl --out-dir docs/schematics)
+schematic width=1600 height=1180 {
+    title "LibreKey · CH32V203 参考板原理图（逻辑连接）"
+    subtitle "CH32V203RBT6 · RV32IMAC · 128 KiB Flash / 64 KiB SRAM · USB HID · 3.3 V · 内部 HSI 96 MHz（无外部晶振）"
+    badge "board: librekey-board-ch32v203-ref"
+    footer "逻辑连接图：按固件 GPIO 映射绘制，不含物理封装引脚号、电源滤波细节与调试口（SWD 未接）· 参见 docs/ch32v203.md"
+
+    // ===================== MCU U1 =====================
+    group {
+        rect x=620 y=130 w=460 h=850 fill="white" sw=2.6 radius=14
+        rect x=620 y=130 w=460 h=56 fill="ink" stroke="ink" sw=2.6 radius=14
+        rect x=620 y=160 w=460 h=26 fill="ink" stroke="ink" sw=0
+        text x=638 y=166 "U1  CH32V203RBT6" size=19 fill="white" weight=800
+        text x=1062 y=165 "LQFP64 · 3.3 V" size=12.5 fill="slate-300" anchor="end" mono=#true
+        text x=638 y=212 "USB 全速设备（内置收发器）· ADC1（PA1 噪声采样）· 内部 HSI" size=12 fill="muted"
+
+        pin id="vdd" side="left" x=570 y=250 stub=50 name="VDD"
+        pin id="vss" side="left" x=570 y=286 stub=50 name="VSS"
+        pin id="pa12" side="left" x=570 y=430 stub=50 name="PA12" note="USB D+（内置全速收发器）" note-color="blue"
+        pin id="pa11" side="left" x=570 y=466 stub=50 name="PA11" note="USB D−（内置全速收发器）" note-color="blue"
+        pin id="pa1" side="left" x=570 y=502 stub=50 name="PA1" note="浮空 · ADC1 噪声（启动熵源）" note-color="amber"
+        pin id="pa0" side="left" x=570 y=590 stub=50 name="PA0" note="KEY1 Confirm · 内部下拉 高有效"
+        pin id="pa2" side="left" x=570 y=626 stub=50 name="PA2" note="KEY2 Cancel · 内部下拉 高有效"
+        pin id="pc13" side="left" x=570 y=910 stub=50 name="PC13" note="状态 LED · 低有效"
+        pin id="pb8" side="right" x=1130 y=240 stub=50 name="PB8" note="I2C1 SCL（remap1）"
+        pin id="pb9" side="right" x=1130 y=280 stub=50 name="PB9" note="I2C1 SDA（remap1）"
+        pin id="pc0" side="right" x=1130 y=420 stub=50 name="PC0" note="键盘行 0"
+        pin id="pc1" side="right" x=1130 y=456 stub=50 name="PC1" note="键盘行 1"
+        pin id="pc2" side="right" x=1130 y=492 stub=50 name="PC2" note="键盘行 2"
+        pin id="pc3" side="right" x=1130 y=528 stub=50 name="PC3" note="键盘行 3"
+        pin id="pc4" side="right" x=1130 y=580 stub=50 name="PC4" note="键盘列 0"
+        pin id="pc5" side="right" x=1130 y=616 stub=50 name="PC5" note="键盘列 1"
+        pin id="pc6" side="right" x=1130 y=652 stub=50 name="PC6" note="键盘列 2"
+
+        pill x=566 y=250 align="right" "3V3" color="red"
+        pill x=566 y=286 align="right" "GND"
+        line x1=550 y1=492 x2=566 y2=512 stroke="amber" sw=2.2
+        line x1=550 y1=512 x2=566 y2=492 stroke="amber" sw=2.2
+    }
+
+    // ===================== 1. Power =====================
+    panel x=40 y=150 w=400 h=240 title="① 电源与去耦" stroke="ink" sw=2 radius=10 title-size=16 {
+        rect x=140 y=205 w=130 h=46 fill="slate-100" sw=2 radius=8
+        text x=205 y=233 "3.3 V LDO" size=14.5 weight=700 anchor="middle"
+        polyline points="62,228 140,228"
+        pill x=62 y=228 "5V" color="red"
+        polyline points="270,228 360,228"
+        pill x=340 y=228 "3V3" color="red"
+        line x1=205 y1=251 x2=205 y2=262
+        ground x=205 y=262
+        text x=58 y=304 "去耦电容：100 nF ×2 + 1 µF（就近 VDD / VDDA）" size=12.3
+        text x=58 y=330 "VDD / VDDA / VBAT → 3V3；VSS → GND（按数据手册）" size=12.3
+        text x=58 y=354 "USB VBUS 5 V → 3.3 V LDO → 3V3 母线" size=12.3 fill="muted"
+        text x=58 y=378 "系统时钟：内部 HSI 8 MHz → PLL 96 MHz（无外部晶振）" size=11.8 fill="muted"
+    }
+
+    // ===================== 2. USB =====================
+    anchor id="j1_vbus" x=180 y=524
+    anchor id="j1_dm" x=180 y=552
+    anchor id="j1_dp" x=180 y=580
+    anchor id="j1_gnd" x=180 y=604
+
+    panel x=40 y=420 w=400 h=240 title="② USB 接口（J1 · 无外部串联电阻）" stroke="ink" sw=2 radius=10 title-size=15.5 {
+        rect x=70 y=464 w=86 h=150 fill="bg" radius=6
+        text x=113 y=490 "J1" size=15 weight=800 anchor="middle" mono=#true
+        text x=113 y=510 "USB" size=12.5 weight=700 anchor="middle"
+        line x1=156 y1=524 x2=180 y2=524 sw=2.4
+        text x=148 y=528.5 "VBUS" size=12 mono=#true weight=600 anchor="end"
+        line x1=156 y1=552 x2=180 y2=552 sw=2.4
+        text x=148 y=556.5 "D−" size=12 mono=#true weight=600 anchor="end"
+        line x1=156 y1=580 x2=180 y2=580 sw=2.4
+        text x=148 y=584.5 "D+" size=12 mono=#true weight=600 anchor="end"
+        line x1=156 y1=604 x2=180 y2=604 sw=2.4
+        text x=148 y=608.5 "GND" size=12 mono=#true weight=600 anchor="end"
+        pill x=186 y=524 "5V" color="red"
+        wire "j1_dp" "pa12" via="520,580 520,430" stroke="blue" sw=2.6
+        wire "j1_dm" "pa11" via="492,552 492,466" stroke="blue" sw=2.6
+        text x=300 y=544 "D− → PA11" size=12 fill="blue" weight=600
+        text x=330 y=572 "D+ → PA12" size=12 fill="blue" weight=600
+        wire "j1_gnd" "usb_gnd" via="198,604 198,612" sw=2.2
+        ground x=198 y=612
+        text x=58 y=652 "PA12 = D+，PA11 = D−（内置全速收发器，固件配为 Device）" size=11.5 fill="muted"
+    }
+    anchor id="usb_gnd" x=198 y=612
+
+    // ===================== 3. Buttons =====================
+    anchor id="key1_b" x=188 y=746
+    anchor id="key2_b" x=188 y=826
+
+    panel x=40 y=674 w=400 h=220 title="③ 确认 / 取消按键（内部下拉 · 高有效）" stroke="ink" sw=2 radius=10 title-size=15.5 {
+        polyline points="62,746 142,746"
+        pill x=62 y=746 "3V3" color="red"
+        button x=142 y=746
+        wire "key1_b" "pa0" via="520,746 520,590"
+        text x=200 y=780 "KEY1 · Confirm" size=12.5 weight=700
+        polyline points="62,826 142,826"
+        pill x=62 y=826 "3V3" color="red"
+        button x=142 y=826
+        wire "key2_b" "pa2" via="500,826 500,626"
+        text x=200 y=860 "KEY2 · Cancel" size=12.5 weight=700
+        text x=58 y=886 "PA0 长按 ≥ 1.5 s = 拒绝 / 取消（Cancel）" size=11.5 fill="muted"
+    }
+
+    // ===================== 4. Status LED =====================
+    anchor id="led_in" x=132 y=976
+    anchor id="led_r" x=212 y=976
+    anchor id="led_out" x=274 y=976
+
+    panel x=40 y=908 w=400 h=132 title="④ 状态 LED（低有效 · PC13 拉低点亮）" stroke="ink" sw=2 radius=10 title-size=15 {
+        polyline points="62,976 132,976"
+        pill x=62 y=976 "3V3" color="red"
+        led x=132 y=976
+        wire "led_r" "led_out" sw=2.4
+        resistor x=212 y=976 w=62 h=20
+        text x=243 y=960 "R1 1 kΩ" size=11.5 mono=#true anchor="middle" weight=600
+        wire "led_out" "pc13" via="522,976 522,910"
+        text x=300 y=1000 "D1 LED" size=11.5 mono=#true fill="muted"
+    }
+
+    // ===================== 5. OLED SSD1306 =====================
+    anchor id="oled_scl" x=1236 y=240
+    anchor id="oled_sda" x=1236 y=280
+    anchor id="oled_pwr" x=1178 y=335
+    anchor id="oled_vcc" x=1236 y=335
+    anchor id="oled_gnd" x=1236 y=370
+
+    panel x=1210 y=150 w=350 h=330 title="⑤ OLED 显示（SSD1306 128×64）" stroke="ink" sw=2 radius=10 title-size=15.5 {
+        rect x=1260 y=212 w=285 h=196 fill="blue-50" stroke="blue" sw=2 radius=8
+        line x1=1236 y1=240 x2=1260 y2=240 stroke="blue" sw=2.2
+        text x=1272 y=244.5 "SCL" size=12.5 mono=#true weight=700
+        line x1=1236 y1=280 x2=1260 y2=280 stroke="blue" sw=2.2
+        text x=1272 y=284.5 "SDA" size=12.5 mono=#true weight=700
+        line x1=1236 y1=335 x2=1260 y2=335 sw=2.2
+        text x=1272 y=339.5 "VCC" size=12.5 mono=#true weight=700
+        line x1=1236 y1=370 x2=1260 y2=370 sw=2.2
+        text x=1272 y=374.5 "GND" size=12.5 mono=#true weight=700
+
+        // 3V3 pull-up rail with 4.7k resistors
+        polyline points="1096,190 1218,190" stroke="red" sw=2.0
+        pill x=1096 y=190 "3V3" color="red" size=11.5
+        line x1=1150 y1=190 x2=1150 y2=204 stroke="red" sw=2.0
+        rect x=1144 y=204 w=12 h=26 fill="white" stroke="red" sw=1.8 radius=2
+        line x1=1150 y1=230 x2=1150 y2=240 stroke="red" sw=2.0
+        dot x=1150 y=240 r=3.5 fill="blue"
+        line x1=1206 y1=190 x2=1206 y2=204 stroke="red" sw=2.0
+        rect x=1200 y=204 w=12 h=26 fill="white" stroke="red" sw=1.8 radius=2
+        line x1=1206 y1=230 x2=1206 y2=280 stroke="red" sw=2.0
+        dot x=1206 y=280 r=3.5 fill="blue"
+        dot x=1206 y=190 r=3.2 fill="red"
+        text x=1218 y=222 "4.7k" size=10.5 mono=#true fill="red"
+        text x=1162 y=222 "4.7k" size=10.5 mono=#true fill="red"
+
+        wire "pb8" "oled_scl" stroke="blue" sw=2.4
+        wire "pb9" "oled_sda" stroke="blue" sw=2.4
+        wire "oled_pwr" "oled_vcc" stroke="red" sw=2.0
+        pill x=1178 y=335 align="right" "3V3" color="red" size=11.5
+        polyline points="1236,370 1210,370 1210,382" sw=2.0
+        ground x=1210 y=382
+
+        text x=1332 y=244 "128 × 64 单色" size=13 weight=700
+        text x=1332 y=270 "I²C 地址 0x3C" size=12.5 mono=#true
+        text x=1332 y=296 "I2C1 remap1 (PB8/PB9)" size=11.5 mono=#true fill="muted"
+        text x=1332 y=322 "400 kHz" size=12 mono=#true
+        text x=1332 y=352 "页寻址：8 页 × 128 B" size=11.5 fill="muted"
+        text x=1332 y=374 "bit0 = 顶行" size=11.5 fill="muted" mono=#true
+
+        text x=1228 y=436 "20 ms I²C 超时 · 失败后 1 s 重试" size=12 fill="muted"
+        text x=1228 y=458 "仅刷新变化的页（影子缓冲 page diff）" size=12 fill="muted"
+    }
+
+    // ===================== 6. Keypad =====================
+    panel x=1210 y=510 w=350 h=400 title="⑥ 4×3 矩阵键盘（12 键）" stroke="ink" sw=2 radius=10 title-size=15.5 {
+        // rows PC0..PC3 (net labels match MCU pins)
+        polyline points="1222,596 1508,596" stroke="teal" sw=2.0
+        pill x=1222 y=596 "PC0" color="teal" size=11.5
+        polyline points="1222,646 1508,646" stroke="teal" sw=2.0
+        pill x=1222 y=646 "PC1" color="teal" size=11.5
+        polyline points="1222,696 1508,696" stroke="teal" sw=2.0
+        pill x=1222 y=696 "PC2" color="teal" size=11.5
+        polyline points="1222,746 1508,746" stroke="teal" sw=2.0
+        pill x=1222 y=746 "PC3" color="teal" size=11.5
+
+        // columns PC4..PC6
+        line x1=1335 y1=576 x2=1335 y2=795 stroke="teal" sw=2.0
+        pill x=1335 y=806 align="center" "PC4" color="teal" size=11.5
+        line x1=1405 y1=576 x2=1405 y2=795 stroke="teal" sw=2.0
+        pill x=1405 y=806 align="center" "PC5" color="teal" size=11.5
+        line x1=1475 y1=576 x2=1475 y2=795 stroke="teal" sw=2.0
+        pill x=1475 y=806 align="center" "PC6" color="teal" size=11.5
+
+        // key caps: row0 1 2 3 / row1 4 5 6 / row2 7 8 9 / row3 * 0 #
+        rect x=1319 y=584 w=32 h=24 fill="teal-50" stroke="teal" sw=1.9 radius=5
+        text x=1335 y=600.5 "1" size=13.5 weight=800 anchor="middle" mono=#true fill="teal-950"
+        rect x=1389 y=584 w=32 h=24 fill="teal-50" stroke="teal" sw=1.9 radius=5
+        text x=1405 y=600.5 "2" size=13.5 weight=800 anchor="middle" mono=#true fill="teal-950"
+        rect x=1459 y=584 w=32 h=24 fill="teal-50" stroke="teal" sw=1.9 radius=5
+        text x=1475 y=600.5 "3" size=13.5 weight=800 anchor="middle" mono=#true fill="teal-950"
+        rect x=1319 y=634 w=32 h=24 fill="teal-50" stroke="teal" sw=1.9 radius=5
+        text x=1335 y=650.5 "4" size=13.5 weight=800 anchor="middle" mono=#true fill="teal-950"
+        rect x=1389 y=634 w=32 h=24 fill="teal-50" stroke="teal" sw=1.9 radius=5
+        text x=1405 y=650.5 "5" size=13.5 weight=800 anchor="middle" mono=#true fill="teal-950"
+        rect x=1459 y=634 w=32 h=24 fill="teal-50" stroke="teal" sw=1.9 radius=5
+        text x=1475 y=650.5 "6" size=13.5 weight=800 anchor="middle" mono=#true fill="teal-950"
+        rect x=1319 y=684 w=32 h=24 fill="teal-50" stroke="teal" sw=1.9 radius=5
+        text x=1335 y=700.5 "7" size=13.5 weight=800 anchor="middle" mono=#true fill="teal-950"
+        rect x=1389 y=684 w=32 h=24 fill="teal-50" stroke="teal" sw=1.9 radius=5
+        text x=1405 y=700.5 "8" size=13.5 weight=800 anchor="middle" mono=#true fill="teal-950"
+        rect x=1459 y=684 w=32 h=24 fill="teal-50" stroke="teal" sw=1.9 radius=5
+        text x=1475 y=700.5 "9" size=13.5 weight=800 anchor="middle" mono=#true fill="teal-950"
+        rect x=1319 y=734 w=32 h=24 fill="teal-50" stroke="teal" sw=1.9 radius=5
+        text x=1335 y=750.5 "*" size=13.5 weight=800 anchor="middle" mono=#true fill="teal-950"
+        rect x=1389 y=734 w=32 h=24 fill="teal-50" stroke="teal" sw=1.9 radius=5
+        text x=1405 y=750.5 "0" size=13.5 weight=800 anchor="middle" mono=#true fill="teal-950"
+        rect x=1459 y=734 w=32 h=24 fill="teal-50" stroke="teal" sw=1.9 radius=5
+        text x=1475 y=750.5 "#" size=13.5 weight=800 anchor="middle" mono=#true fill="teal-950"
+
+        rows x=1228 y=844 size=12 lh=20 fill="muted" {
+            row "行 PC0–PC3：推挽输出，空闲高，逐行拉低"
+            row "列 PC4–PC6：输入 + 内部上拉，低 = 按下"
+            row "15 ms 消抖 · 700 ms 长按 · 单键扫描"
+        }
+        text x=1228 y=900 "键位：1 2 3 / 4 5 6 / 7 8 9 / * 0 #" size=11.5 fill="faint" mono=#true
+    }
+
+    // ===================== Flash map =====================
+    panel x=620 y=1005 w=940 h=115 fill="white" stroke="ink" sw=2 radius=10 {
+        text x=638 y=1032 "片内 Flash 128 KiB 分区与凭证存储" size=15.5 weight=800
+        rect x=640 y=1046 w=785 h=40 fill="blue-100" stroke="blue" sw=2 radius=4
+        rect x=1425 y=1046 w=115 h=40 fill="amber-100" stroke="amber" sw=2 radius=4
+        text x=1032 y=1072 "应用代码 112 KiB（0x08000000 – 0x0801BFFF）" size=13.5 weight=700 anchor="middle" fill="blue-900"
+        text x=1482 y=1064 "凭证存储 16 KiB" size=11.5 weight=800 anchor="middle" fill="amber-900"
+        text x=1482 y=1080 "0x0801C000–FFFF" size=9.5 mono=#true anchor="middle" fill="amber-900"
+        text x=638 y=1108 "FlashStore：2 bank × 32 页 × 256 B（8 KiB/bank）· 擦除粒度 256 B 页 · 擦除字 0xE339E339 · 快照 ≤ 4 KiB" size=12 fill="muted"
+    }
+}

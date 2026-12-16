@@ -1,0 +1,134 @@
+// LibreKey — implementation overview: protocol core + transports + board abstraction.
+schematic width=1600 height=1320 {
+    title "LibreKey 实现方案总览（协议核心 + 可插拔传输 + 板级抽象）"
+    subtitle "同一 librekey-core 核心：CH32V203 走 USB HID，ESP32-C3 走原生 BLE；板级差异收敛在 boards/* 与芯片 crate"
+    badge "112 host tests · all green"
+    footer "测试：112 项 host 测试（core 14 · host 32 · store 10 · ble 20 · ui 17 · board 17 · boards 2）· 工具：justfile（build / test / package / flash）"
+
+    // ===================== Row A: hosts =====================
+    text x=48 y=128 "主机 / 对端" size=12 fill="faint" weight=700
+    panel x=120 y=140 w=520 h=92 title="USB HID 主机（浏览器 / CTAPHID 客户端）" stroke="blue" sw=2.2 radius=12 title-size=14.5 {
+        rows x=136 y=194 size=12.3 lh=20 {
+            row "CTAPHID 64 B 报告 · FIDO usage page 0xF1D0"
+            row "ch32v203-ref 参考板（USB 设备口）"
+        }
+    }
+    panel x=960 y=140 w=520 h=92 title="BLE 主机（系统配对 / FIDO2 BLE 客户端）" stroke="green" sw=2.2 radius=12 title-size=14.5 {
+        rows x=976 y=194 size=12.3 lh=20 {
+            row "FIDO over BLE · GATT 服务 0xFFFD · 广播 LibreKey-C3"
+            row "Passkey Entry 6 位码（KeyboardOnly，不降级）"
+        }
+    }
+
+    // ===================== Row B: transports =====================
+    text x=48 y=270 "传输适配" size=12 fill="faint" weight=700
+    panel x=120 y=282 w=470 h=170 title="firmware/ch32v203（只做传输胶水）" stroke="blue" sw=2.2 radius=12 title-size=14.5 {
+        rows x=136 y=336 size=12.2 lh=21 {
+            row "embassy-usb HID（PA11/PA12，内置收发器）"
+            row "5 ms ticker + 读包通道（HID 读取非取消安全）"
+            row "每轮：platform.set_time(now) → Router"
+            row "       → platform.present(now, wink)"
+            row "ch32-hal：embassy-usb + embassy-executor"
+        }
+    }
+    panel x=1010 y=282 w=470 h=170 title="firmware/esp32c3 + librekey-ble" stroke="green" sw=2.2 radius=12 title-size=14.5 {
+        rows x=1026 y=336 size=12.2 lh=21 {
+            row "esp-radio BLE 控制器 + trouble-host 0.8"
+            row "NativeBle: BleBackend（同步 Router ↔ 异步栈）"
+            row "CtapBleBridge：FIDO 帧 ↔ 内部 CTAPHID 报告"
+            row "BleSecurityPolicy：60 s 窗 / 绑定+加密 / 锁 30 s"
+            row "10 ms loop：控制事件 → 策略动作 → 报告收发"
+        }
+    }
+
+    // Router in the middle
+    rect x=660 y=300 w=280 h=132 fill="indigo-50" stroke="purple" sw=2.4 radius=12
+    text x=800 y=328 "librekey-core::router::Router" size=13.2 weight=800 anchor="middle" fill="indigo-900"
+    rows x=678 y=356 size=11.6 lh=19 fill="indigo-800" {
+        row "多传输：TransportId::Usb / Ble"
+        row "Pending 带 origin(transport + cid)"
+        row "KEEPALIVE(UP_NEEDED) · WINK"
+        row "next_packet(tx, &mut [u8;64])"
+    }
+    arrow x1=590 y1=366 x2=656 y2=366 color="blue"
+    arrow x1=1010 y1=366 x2=944 y2=366 color="green"
+    text x=628 y=352 "64 B" size=10.5 fill="blue" anchor="middle" mono=#true
+    text x=976 y=352 "64 B" size=10.5 fill="green" anchor="middle" mono=#true
+
+    // ===================== Row C: protocol core =====================
+    text x=48 y=492 "协议核心" size=12 fill="faint" weight=700
+    rect x=120 y=500 w=1360 h=162 fill="white" stroke="purple" sw=2.4 radius=12
+    text x=138 y=528 "librekey-core::Authenticator（no_std · 无 alloc · 硬件无关）" size=15 weight=800 fill="indigo-900"
+    rows x=138 y=556 size=12.5 lh=23 {
+        row "CTAP2：getInfo · makeCredential · getAssertion · clientPIN（协议 1/2）· reset · credProtect"
+        row "内置 PIN（LKS2，uv_mode 持久化）：SetFirst / Verify / Change · 8 次重试与阻塞 · 板载键盘/OLED 提示"
+        row "密码学：CBOR · P-256 ECDSA（ES256）· AES-256-CBC · SHA-256 · DRBG · 原子状态快照（≤ 4 KiB，断电安全）"
+    }
+    text x=138 y=640 "凭据：最多 16 个 resident credential（可发现凭据）· stateless credential ID · 签名计数" size=12.3 fill="muted"
+    arrow x1=800 y1=452 x2=800 y2=496
+
+    // ===================== Row D: core ports =====================
+    text x=48 y=702 "核心端口" size=12 fill="faint" weight=700
+    panel x=120 y=712 w=640 h=104 title="Storage trait（librekey-core::storage）" stroke="amber" sw=2.2 radius=12 title-size=14.5 {
+        rows x=136 y=766 size=12.2 lh=21 {
+            row "begin_commit / write_page(256 B) / finish_commit / read_state / wipe"
+            row "实现：librekey-store::FlashStore（双 bank 追加日志 + 原子切换）"
+        }
+    }
+    panel x=840 y=712 w=640 h=104 title="Platform trait（librekey-core::platform）" stroke="amber" sw=2.2 radius=12 title-size=14.5 {
+        rows x=856 y=766 size=12.2 lh=21 {
+            row "fill_random(&mut [u8]) · set_prompt(Prompt) · poll_user() -> UserEvent"
+            row "Prompt: None / Touch{operation, rp_id, user, transport} / Pin{purpose, retries, min/max_len}"
+        }
+    }
+    arrow x1=420 y1=662 x2=420 y2=708
+    arrow x1=1180 y1=662 x2=1180 y2=708
+
+    // ===================== Row E: board abstraction =====================
+    text x=48 y=862 "板级抽象 crates/librekey-board" size=12 fill="faint" weight=700
+    panel x=120 y=872 w=640 h=170 title="KeypadOledPlatform<R, B, K, D, L, F>（富交互板）" stroke="sky" sw=2.2 radius=12 title-size=14.5 {
+        rows x=136 y=926 size=12 lh=20 {
+            row "KeypadScanner（15 ms 消抖 / 700 ms 长按）· PinEntry · Menu"
+            row "  Change PIN / Unpair BLE / Back · toast 2 s · 任意键清除"
+            row "render → DisplayBuffer · LED：慢闪 400 ms / 快闪 120 ms / 常亮 / WINK 80 ms"
+            row "present(now, wink)：generation 变化或失败 1 s 重试才 flush 显示"
+            row "外设 traits：Buttons · KeyMatrix · Display · Led · Fingerprint(+No*)"
+        }
+    }
+    panel x=840 y=872 w=640 h=170 title="ButtonPlatform<R, B, F> + Board / BoardInfo" stroke="sky" sw=2.2 radius=12 title-size=14.5 {
+        rows x=856 y=926 size=12 lh=20 {
+            row "单确认键：触摸提示 → Confirm；空闲按下 → 请求 60 s 发现窗口"
+            row "Pin 提示不回应（无键盘板走 clientPIN 模式，uv_mode = false）"
+            row "可选指纹：Confirmed → Confirm · Rejected → Deny"
+            row "Board trait：info() -> &'static BoardInfo · into_router() -> (Storage, Platform)"
+            row "BoardInfo：芯片(name/hw_rng/flash) · 传输(usb_hid/ble) · 外设 · 存储(kind/capacity)"
+        }
+    }
+    arrow x1=420 y1=816 x2=420 y2=868
+    arrow x1=1180 y1=816 x2=1180 y2=868
+
+    // arrows E -> F drawn before the UI strip so the strip masks their middle
+    arrow x1=420 y1=1042 x2=420 y2=1134
+    arrow x1=1180 y1=1042 x2=1180 y2=1134
+
+    // librekey-ui strip
+    rect x=120 y=1054 w=1360 h=44 fill="teal-100" stroke="teal" sw=1.8 radius=10
+    text x=136 y=1081 "crates/librekey-ui（纯逻辑 · 17 tests）：4×3 键盘扫描/消抖 · PinEntry · Menu · SSD1306 128×64 帧缓冲 · 5×7 字体与页面渲染器" size=12.3 fill="teal-900" weight=600
+
+    // ===================== Row F: concrete implementations =====================
+    text x=48 y=1128 "具体实现" size=12 fill="faint" weight=700
+    panel x=120 y=1138 w=640 h=124 title="boards/ch32v203-ref + chips/ch32v203 + firmware/ch32v203" stroke="blue" sw=2.2 radius=12 title-size=14.5 {
+        rows x=136 y=1192 size=11.8 lh=20 {
+            row "CH32V203RBT6 · RV32IMAC · 128 KiB Flash / 64 KiB SRAM · 内部 HSI 96 MHz · 无硬件 RNG"
+            row "FlashStore（flash 顶部 16 KiB）· UID + ADC1/PA1 噪声/时序抖动 → SHA-256 DRBG"
+            row "键盘 PC0–PC6 · OLED PB8/PB9 · 按键 PA0/PA2 · LED PC13 · USB PA11/PA12"
+        }
+    }
+    panel x=840 y=1138 w=640 h=124 title="boards/esp32c3-devkit + chips/esp32c3 + firmware/esp32c3" stroke="green" sw=2.2 radius=12 title-size=14.5 {
+        rows x=856 y=1192 size=11.8 lh=20 {
+            row "ESP32-C3 · RV32IMC · 400 KiB SRAM · 4 MiB Flash · 硬件 RNG · BLE 5.0（无 USB-OTG）"
+            row "FlashStore（storage 分区 16 KiB @ 0x210000）· HwFlash 4 KiB 扇区擦除"
+            row "BOOT GPIO9 → ButtonPlatform · USB Serial/JTAG GPIO19/18 控制台 + Passkey Entry"
+        }
+    }
+}

@@ -209,3 +209,10 @@ state.
   unknown command error, empty MSG, reconnect with a fresh synthetic INIT.
 * Flash store tests live in `crates/librekey-store/src/lib.rs` and use a
   fake flash that enforces NOR semantics (programming non-erased pages fails).
+
+## Diagrams
+
+Board wiring and the software/board layering above are maintained as KDL v2
+sources in [`schematics/`](schematics/) and rendered with `just schematics`
+(`crates/librekey-schematic`): `ch32v203-ref-schematic.png`,
+`esp32c3-devkit-schematic.png` and `architecture-overview.png`.

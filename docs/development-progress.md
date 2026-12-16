@@ -18,8 +18,9 @@
 | P5：高级 UI（WYSIWYS、解绑 BLE 实操、更多设置项） | 🟡 部分完成 | `089a1fa` | 设置菜单骨架/改 PIN 已落地；WYSIWYS 展示与解绑 BLE 动作待 BLE 后端 |
 | 板抽象重构：`librekey-board` + `boards/*` | ✅ 已完成（编译链接通过，未上真实硬件） | `87d8523` | 芯片/存储/外设（输入、LCD/OLED、LED、指纹、控制台）分层；`ButtonPlatform`/`KeypadOledPlatform` 泛型化；CH32V203 与 ESP32-C3 固件 `board.rs` 移除，逻辑迁入板级 crate；host 新增 19 项测试 |
 | 开发工具：`justfile` + 打包脚本 | ✅ 已完成（打包已验证，烧录仅验证缺工具提示） | `148223f` | `just doctor/test/build/size/package/flash-ch32/flash-ch32-wlink/flash-esp32/monitor-esp32/clean`；`scripts/package.sh` 生成 `dist/librekey-<version>-<rev>.tar.gz`（CH32 ELF/BIN/HEX、ESP32 ELF 及有 espflash 时的 merged bin、BUILD-INFO、SHA256SUMS） |
+| 原理图/架构图：KDL 文本定义 + SVG/PNG 渲染 | ✅ 已完成（三张图已渲染检查，未做物理 PCB 校验） | 待填 | 新 host crate `librekey-schematic`（官方 `kdl` 6.7.1）；`docs/schematics/*.kdl` 定义 CH32V203 参考板、ESP32-C3 devkit、架构总览，`just schematics` 输出 SVG + PNG（本机 headless Chrome 栅格化） |
 
-最新测试计数：core 14、host 32（flows 11 + ui_pin 10 + router 5 + ble_frames 6）、ch32v203 10、librekey-store 10、librekey-ble 20（packet/policy/frame 11 + fido 9）、librekey-ui 17、librekey-board 17（button_platform 6 + keypad_oled_platform 11）、board-ch32v203-ref 1、board-esp32c3-devkit 1，共 **112** 项，全部通过（`cargo test --workspace --offline --exclude librekey-fw-esp32c3`；ESP32-C3 固件为 RISC-V `no_main` 且 `esp-hal` 与 `ch32-hal` 的 `critical-section` restore-state feature 冲突，host 测试需排除）。
+最新测试计数：core 14、host 32（flows 11 + ui_pin 10 + router 5 + ble_frames 6）、ch32v203 10、librekey-store 10、librekey-ble 20（packet/policy/frame 11 + fido 9）、librekey-ui 17、librekey-board 17（button_platform 6 + keypad_oled_platform 11）、board-ch32v203-ref 1、board-esp32c3-devkit 1、librekey-schematic 8（KDL 解析 3 + SVG 渲染 4 + 仓库 KDL 回归 1），共 **120** 项，全部通过（`cargo test --workspace --offline --exclude librekey-fw-esp32c3`；ESP32-C3 固件为 RISC-V `no_main` 且 `esp-hal` 与 `ch32-hal` 的 `critical-section` restore-state feature 冲突，host 测试需排除）。
 
 ## 各阶段完成内容
 
@@ -137,10 +138,21 @@
 
 `.bss` 含 64 KiB `esp_alloc` 堆与 trouble-host `HostResources`；ESP32-C3 有 400 KiB SRAM。
 
+## 原理图工具（`librekey-schematic`：KDL → SVG/PNG）
+
+* 新 host crate `crates/librekey-schematic`（`std`，仅依赖官方 `kdl = 6.7.1`，`default-features = false`；不再自写解析器）：
+  * `src/kdl.rs`：调用 `KdlDocument::parse` 适配为内部 `KNode`/`Value` 树；解析错误从 `KdlError.diagnostics` 取 span/message/help，换算成 `KDL parse error at line X, column Y: …`。
+  * `src/render.rs`：语义图元渲染 SVG——`panel/rect/text/rows(+row)/pill/line/polyline/circle/dot/arrow/ground/button/resistor/led/pin/wire/anchor/group` 及页头 `title/subtitle/badge/footer`；`pin`/`anchor` 注册命名连接点，`wire "from" "to" via="x,y …"` 自动布正交折线；调色板命名或 `#rrggbb` 直通；箭头 marker 按颜色自动注册；KDL v2 布尔写作 `#true`/`#false`。
+  * `src/main.rs`：CLI `render [--out-dir DIR] [--no-png] <file.kdl>…`（写 `<stem>.svg`，默认再用本机 headless Chrome/Chromium 生成 `<stem>.png`；浏览器查找顺序 `$CHROME` → macOS Chrome.app → PATH）与 `check <file.kdl>…`。
+* `docs/schematics/`：三张图的源与产物 `ch32v203-ref-schematic`（参考板逻辑连接：电源/USB/按键/LED/OLED/键盘/Flash 分区）、`esp32c3-devkit-schematic`（USB Serial/JTAG、BOOT、天线/BLE、安全策略、分区表双 bank）、`architecture-overview`（软件 + 板级分层）——各含 `.kdl`/`.svg`/`.png`；旧 Python 脚本已删除；格式与 CLI 见 [`schematics/README.md`](schematics/README.md)。
+* 测试：`librekey-schematic` 7 项单测（KDL 适配/错误 3 + SVG 渲染/pin/wire/错误 4）+ 1 项集成测试（渲染 `docs/schematics/*.kdl` 回归）。
+* `just schematics`：一次性重新渲染全部 KDL 到 SVG + PNG。
+
 ## 复现命令
 
 ```sh
 cargo test --workspace --offline --exclude librekey-fw-esp32c3
+just schematics
 cargo build -p librekey-fw-ch32v203 --release --target riscv32imc-unknown-none-elf --offline
 cargo check -p librekey-esp32c3 --target riscv32imc-unknown-none-elf
 cargo build -p librekey-fw-esp32c3 --release --target riscv32imc-unknown-none-elf
@@ -148,7 +160,8 @@ cargo build -p librekey-fw-esp32c3 --release --target riscv32imc-unknown-none-el
 
 ## 开发工具（justfile）
 
-* 仓库根目录 [`justfile`](../justfile) + [`scripts/package.sh`](../scripts/package.sh)：`just doctor`（检查 Rust target / probe-rs / wlink / espflash）、`just test`、`just build`（`build-ch32`/`build-esp32`）、`just size`、`just package`（生成 `dist/librekey-<version>-<rev>.tar.gz`，含 CH32 ELF/BIN/HEX、ESP32-C3 ELF 及有 espflash 时的 merged bin、partitions.csv、文档、BUILD-INFO.txt、SHA256SUMS）、`just flash-ch32`（probe-rs download + reset）、`just flash-ch32-wlink`、`just flash-esp32 [port]`（espflash flash --monitor --partition-table）、`just monitor-esp32 [port]`、`just clean`/`clean-dist`。支持 `CARGO_FLAGS="--offline"` 与 `BAUD` 环境变量。`/dist` 已加入 `.gitignore`。
+* 仓库根目录 [`justfile`](../justfile) + [`scripts/package.sh`](../scripts/package.sh)：`just doctor`（检查 Rust target / probe-rs / wlink / espflash）、`just test`、`just build`（`build-ch32`/`build-esp32`）、`just size`、`just package`（生成 `dist/librekey-<version>-<rev>.tar.gz`，含 CH32 ELF/BIN/HEX、ESP32-C3 ELF 及有 espflash 时的 merged bin、partitions.csv、文档、BUILD-INFO.txt、SHA256SUMS）、`just flash-ch32`（probe-rs download + reset）、`just flash-ch32-wlink`、`just flash-esp32 [port]`（espflash flash --monitor --partition-table）、`just monitor-esp32 [port]`、`just schematics`、`just clean`/`clean-dist`。支持 `CARGO_FLAGS="--offline"` 与 `BAUD` 环境变量。`/dist` 已加入 `.gitignore`。
+* `just schematics`：重新渲染 `docs/schematics/*.kdl` 为 SVG + PNG（本机未装 rsvg/inkscape 时依赖 Chrome headless）。
 * 已验证：`just doctor`、`just package`（离线构建两个固件；rust-objcopy 生成 CH32 `.bin` 111776 B / `.hex`，SHA256SUMS 校验通过）、`just size`；本机未安装 probe-rs/wlink/espflash，烧录配方只验证了缺工具提示（未上真实硬件）。
 
 ## 下一步

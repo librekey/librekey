@@ -41,6 +41,8 @@ crates/
                      ButtonPlatform and KeypadOledPlatform, Board trait
   librekey-host/     Host-side test harness: VirtualAuthenticator, HostPlatform,
                      CBOR value tree, integration tests
+  librekey-schematic/ Host tool: KDL v2 schematic definitions -> SVG, PNG via
+                     headless Chrome (official `kdl` crate); renders docs/schematics
 chips/
   ch32v203/          CH32V203 chip layer: flash store shim (re-exports
                      librekey-store) and hardware bindings (ch32-hal flash,
@@ -64,7 +66,8 @@ firmware/
                      trouble-host, NativeBle + BleSecurityPolicy loop; board
                      crate provides store, BOOT button platform and console
 docs/                Architecture, porting guide, CH32V203 notes, design,
-                     development progress, roadmap
+                     development progress, roadmap; schematics/ holds KDL
+                     schematic sources rendered to SVG/PNG
 ```
 
 ## What the core implements
@@ -109,6 +112,21 @@ register/login, TCP + virtual HID transports). `librekey-host` in this
 repository is only the test harness (`VirtualAuthenticator` + `HostPlatform`)
 used by the integration tests.
 
+## Schematics
+
+Board wiring and the software/board architecture are defined as KDL v2 text
+sources under [`docs/schematics/`](docs/schematics/) and rendered by the host
+crate [`crates/librekey-schematic`](crates/librekey-schematic) (official `kdl`
+crate; SVG, then PNG via headless Chrome). Run `just schematics` to regenerate.
+
+| Source | Rendered |
+| --- | --- |
+| [`ch32v203-ref-schematic.kdl`](docs/schematics/ch32v203-ref-schematic.kdl) | [`PNG`](docs/schematics/ch32v203-ref-schematic.png) · [`SVG`](docs/schematics/ch32v203-ref-schematic.svg) |
+| [`esp32c3-devkit-schematic.kdl`](docs/schematics/esp32c3-devkit-schematic.kdl) | [`PNG`](docs/schematics/esp32c3-devkit-schematic.png) · [`SVG`](docs/schematics/esp32c3-devkit-schematic.svg) |
+| [`architecture-overview.kdl`](docs/schematics/architecture-overview.kdl) | [`PNG`](docs/schematics/architecture-overview.png) · [`SVG`](docs/schematics/architecture-overview.svg) |
+
+KDL node reference, palette and CLI: [`docs/schematics/README.md`](docs/schematics/README.md).
+
 ## Recipes (`justfile`)
 
 Everyday build / test / package / flash tasks are wrapped in a
@@ -125,6 +143,7 @@ Everyday build / test / package / flash tasks are wrapped in a
 | `just flash-ch32-wlink` | Flash CH32V203 with the ch32-rs `wlink` CLI (WCH-LinkE) |
 | `just flash-esp32 [port]` | Flash ESP32-C3 with `espflash` using `firmware/esp32c3/partitions.csv`, then monitor |
 | `just monitor-esp32 [port]` | Attach the ESP32-C3 serial monitor |
+| `just schematics` | Render `docs/schematics/*.kdl` to SVG + PNG (`librekey-schematic`; PNG needs headless Chrome/Chromium) |
 | `just clean` / `clean-dist` | Remove `target/` + `dist/`, or only `dist/` |
 
 Environment overrides: `CARGO_FLAGS="--offline"` is appended to every cargo

@@ -7,6 +7,7 @@ members = [
     "crates/librekey-ui",
     "crates/librekey-store",
     "crates/librekey-board",
+    "crates/librekey-schematic",
     "chips/ch32v203",
     "chips/esp32c3",
     "boards/ch32v203-ref",

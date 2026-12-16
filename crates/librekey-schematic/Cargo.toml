@@ -1,0 +1,9 @@
+[package]
+name = "librekey-schematic"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "KDL-driven schematic/diagram renderer (SVG + PNG) for LibreKey docs"
+
+[dependencies]
+kdl = { version = "6.7.1", default-features = false }

@@ -63,6 +63,10 @@ doctor:
 test:
     cargo test --workspace --exclude librekey-fw-esp32c3 {{cargo_flags}}
 
+# Render KDL schematics (docs/schematics/*.kdl) to SVG + PNG.
+schematics:
+    cargo run --quiet -p librekey-schematic -- render docs/schematics/*.kdl --out-dir docs/schematics {{cargo_flags}}
+
 # Quick check of the ESP32-C3 chip layer.
 check-esp32:
     cargo check -p librekey-esp32c3 --target {{target}} {{cargo_flags}}
