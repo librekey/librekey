@@ -1,6 +1,32 @@
-[package]
-name = "librekey"
+[workspace]
+resolver = "3"
+members = [
+    "crates/librekey-core",
+    "crates/librekey-host",
+    "chips/ch32v203",
+    "firmware/ch32v203",
+]
+
+[workspace.package]
 version = "0.1.0"
 edition = "2024"
+license = "MIT OR Apache-2.0"
 
-[dependencies]
+[workspace.dependencies]
+librekey-core = { path = "crates/librekey-core" }
+librekey-ch32v203 = { path = "chips/ch32v203" }
+
+# p256 0.13 (RustCrypto) is used instead of 0.14 because it pairs with the
+# sha2 0.10 / hmac 0.12 / aes 0.8 generation that builds cleanly for
+# bare-metal riscv32imc without an allocator.
+p256 = { version = "0.13.2", default-features = false, features = ["ecdsa", "ecdh", "arithmetic"] }
+sha2 = { version = "0.10.9", default-features = false }
+hmac = { version = "0.12.1", default-features = false }
+aes = { version = "0.8.4", default-features = false }
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

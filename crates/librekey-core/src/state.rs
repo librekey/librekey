@@ -1,0 +1,580 @@
+//! Authenticator persistent state: PIN material, credential table, counters.
+//!
+//! Serialized as a versioned snapshot with a small explicit layout (no serde):
+//!
+//! ```text
+//! magic "LKS1" | pin_set u8 | pin_retries u8 | next_seq u32 | cred_count u8
+//! [pin_hash 16 bytes if pin_set]
+//! cred_count x {
+//!     cred_id 32 | rp_id_hash 32 | private_key 32 | sign_count u32 | seq u32 | flags u8
+//!     user_id_len u8 | user_id | user_name_len u8 | user_name | user_display_len u8 | user_display
+//! }
+//! ```
+//!
+//! All integers are big-endian. The layout is internal to the firmware; a
+//! format change bumps the magic/version and wipes old state.
+
+use crate::error::StorageError;
+use crate::storage::{PAGE_SIZE, Storage};
+
+pub const MAX_CREDENTIALS: usize = 16;
+pub const MAX_USER_ID_LEN: usize = 64;
+pub const MAX_USER_NAME_LEN: usize = 32;
+pub const MAX_USER_DISPLAY_NAME_LEN: usize = 32;
+pub const MAX_CRED_ID_LEN: usize = 32;
+pub const PIN_HASH_LEN: usize = 16;
+pub const MAX_PIN_RETRIES: u8 = 8;
+/// Largest snapshot the core will ever produce with [`MAX_CREDENTIALS`].
+pub const MAX_STATE_LEN: usize = 4096;
+
+pub const STATE_MAGIC: [u8; 4] = *b"LKS1";
+
+pub const CRED_FLAG_RK: u8 = 0x01;
+/// credProtect level is stored in bits 1..=2: 0 = not set (level 1 default),
+/// 1 = userVerificationOptional, 2 = userVerificationOptionalWithCredentialIDList,
+/// 3 = userVerificationRequired.
+pub const CRED_PROTECT_SHIFT: u8 = 1;
+pub const CRED_PROTECT_MASK: u8 = 0x06;
+
+#[derive(Clone, Copy)]
+pub struct StoredCredential {
+    pub cred_id: [u8; MAX_CRED_ID_LEN],
+    pub rp_id_hash: [u8; 32],
+    pub private_key: [u8; 32],
+    pub sign_count: u32,
+    /// Monotonic creation order; larger = newer.
+    pub seq: u32,
+    pub flags: u8,
+    pub user_id_len: u8,
+    pub user_id: [u8; MAX_USER_ID_LEN],
+    pub user_name_len: u8,
+    pub user_name: [u8; MAX_USER_NAME_LEN],
+    pub user_display_len: u8,
+    pub user_display: [u8; MAX_USER_DISPLAY_NAME_LEN],
+}
+
+impl Default for StoredCredential {
+    fn default() -> Self {
+        Self {
+            cred_id: [0; MAX_CRED_ID_LEN],
+            rp_id_hash: [0; 32],
+            private_key: [0; 32],
+            sign_count: 0,
+            seq: 0,
+            flags: 0,
+            user_id_len: 0,
+            user_id: [0; MAX_USER_ID_LEN],
+            user_name_len: 0,
+            user_name: [0; MAX_USER_NAME_LEN],
+            user_display_len: 0,
+            user_display: [0; MAX_USER_DISPLAY_NAME_LEN],
+        }
+    }
+}
+
+impl StoredCredential {
+    pub fn is_resident(&self) -> bool {
+        self.flags & CRED_FLAG_RK != 0
+    }
+
+    /// credProtect level: 1 (optional), 2 (optional with credential ID list)
+    /// or 3 (required). A record without the attribute reports level 1.
+    pub fn cred_protect(&self) -> u8 {
+        let v = (self.flags & CRED_PROTECT_MASK) >> CRED_PROTECT_SHIFT;
+        if v == 0 { 1 } else { v }
+    }
+
+    pub fn user_id(&self) -> &[u8] {
+        &self.user_id[..self.user_id_len as usize]
+    }
+
+    pub fn user_name(&self) -> &[u8] {
+        &self.user_name[..self.user_name_len as usize]
+    }
+
+    pub fn user_display(&self) -> &[u8] {
+        &self.user_display[..self.user_display_len as usize]
+    }
+
+    fn serialized_len(&self) -> usize {
+        32 + 32 + 32 + 4 + 4 + 1
+            + 1 + self.user_id_len as usize
+            + 1 + self.user_name_len as usize
+            + 1 + self.user_display_len as usize
+    }
+}
+
+pub struct State {
+    pub pin_set: bool,
+    pub pin_hash: [u8; PIN_HASH_LEN],
+    /// Remaining PIN attempts before the authenticator blocks PIN until reset.
+    pub pin_retries: u8,
+    /// Next credential creation sequence number.
+    pub next_seq: u32,
+    pub creds: [StoredCredential; MAX_CREDENTIALS],
+    pub cred_count: usize,
+}
+
+impl State {
+    pub const fn fresh() -> Self {
+        Self {
+            pin_set: false,
+            pin_hash: [0; PIN_HASH_LEN],
+            pin_retries: MAX_PIN_RETRIES,
+            next_seq: 1,
+            creds: [StoredCredential::default_const(); MAX_CREDENTIALS],
+            cred_count: 0,
+        }
+    }
+
+    pub fn serialized_len(&self) -> usize {
+        4 + 1 + 1 + 4 + 1
+            + if self.pin_set { PIN_HASH_LEN } else { 0 }
+            + self.creds[..self.cred_count]
+                .iter()
+                .map(StoredCredential::serialized_len)
+                .sum::<usize>()
+    }
+
+    pub fn find_by_cred_id(&self, cred_id: &[u8]) -> Option<usize> {
+        self.creds[..self.cred_count]
+            .iter()
+            .position(|c| c.cred_id.as_slice() == cred_id)
+    }
+
+    pub fn add_credential(&mut self, cred: StoredCredential) -> Result<usize, ()> {
+        if self.cred_count >= MAX_CREDENTIALS {
+            return Err(());
+        }
+        self.creds[self.cred_count] = cred;
+        self.cred_count += 1;
+        Ok(self.cred_count - 1)
+    }
+
+    pub fn remove_credential(&mut self, index: usize) {
+        if index >= self.cred_count {
+            return;
+        }
+        for i in index..self.cred_count - 1 {
+            self.creds[i] = self.creds[i + 1];
+        }
+        self.cred_count -= 1;
+        self.creds[self.cred_count] = StoredCredential::default();
+    }
+
+    pub fn clear(&mut self) {
+        *self = Self::fresh();
+    }
+
+    /// Serialize and atomically commit to `storage`.
+    pub fn commit<S: Storage>(&self, storage: &mut S) -> Result<(), StorageError> {
+        let total = self.serialized_len();
+        if total > storage.capacity() || total > MAX_STATE_LEN {
+            return Err(StorageError::Full);
+        }
+        storage.begin_commit(total)?;
+        let mut sink = PageSink::new(storage);
+        let r = (|| -> Result<(), StorageError> {
+            sink.push(&STATE_MAGIC)?;
+            sink.push(&[u8::from(self.pin_set), self.pin_retries])?;
+            sink.push(&self.next_seq.to_be_bytes())?;
+            sink.push(&[self.cred_count as u8])?;
+            if self.pin_set {
+                sink.push(&self.pin_hash)?;
+            }
+            for c in &self.creds[..self.cred_count] {
+                sink.push(&c.cred_id)?;
+                sink.push(&c.rp_id_hash)?;
+                sink.push(&c.private_key)?;
+                sink.push(&c.sign_count.to_be_bytes())?;
+                sink.push(&c.seq.to_be_bytes())?;
+                sink.push(&[c.flags])?;
+                sink.push(&[c.user_id_len])?;
+                sink.push(c.user_id())?;
+                sink.push(&[c.user_name_len])?;
+                sink.push(c.user_name())?;
+                sink.push(&[c.user_display_len])?;
+                sink.push(c.user_display())?;
+            }
+            sink.finish()
+        })();
+        match r {
+            Ok(()) => storage.finish_commit(),
+            Err(e) => {
+                storage.abort_commit();
+                Err(e)
+            }
+        }
+    }
+
+    /// Load the latest committed snapshot. A device with no stored snapshot
+    /// yields [`State::fresh`].
+    pub fn load<S: Storage>(storage: &mut S) -> Result<Self, StorageError> {
+        let total = storage.state_len();
+        if total == 0 {
+            return Ok(Self::fresh());
+        }
+        if total > storage.capacity() || total > MAX_STATE_LEN {
+            return Err(StorageError::Corrupt);
+        }
+        let mut rd = StateReader::new(storage, total);
+        let mut magic = [0u8; 4];
+        rd.read_exact(&mut magic)?;
+        if magic != STATE_MAGIC {
+            return Err(StorageError::Corrupt);
+        }
+        let mut tmp2 = [0u8; 2];
+        rd.read_exact(&mut tmp2)?;
+        let pin_set = match tmp2[0] {
+            0 => false,
+            1 => true,
+            _ => return Err(StorageError::Corrupt),
+        };
+        let pin_retries = tmp2[1];
+        if pin_retries > MAX_PIN_RETRIES {
+            return Err(StorageError::Corrupt);
+        }
+        let mut tmp4 = [0u8; 4];
+        rd.read_exact(&mut tmp4)?;
+        let next_seq = u32::from_be_bytes(tmp4);
+        let mut tmp1 = [0u8; 1];
+        rd.read_exact(&mut tmp1)?;
+        let cred_count = tmp1[0] as usize;
+        if cred_count > MAX_CREDENTIALS {
+            return Err(StorageError::Corrupt);
+        }
+        let mut state = Self::fresh();
+        state.pin_set = pin_set;
+        state.pin_retries = pin_retries;
+        state.next_seq = next_seq.max(1);
+        if pin_set {
+            rd.read_exact(&mut state.pin_hash)?;
+        }
+        for i in 0..cred_count {
+            let mut c = StoredCredential::default();
+            rd.read_exact(&mut c.cred_id)?;
+            rd.read_exact(&mut c.rp_id_hash)?;
+            rd.read_exact(&mut c.private_key)?;
+            rd.read_exact(&mut tmp4)?;
+            c.sign_count = u32::from_be_bytes(tmp4);
+            rd.read_exact(&mut tmp4)?;
+            c.seq = u32::from_be_bytes(tmp4);
+            rd.read_exact(&mut tmp1)?;
+            c.flags = tmp1[0];
+            rd.read_exact(&mut tmp1)?;
+            c.user_id_len = tmp1[0];
+            if c.user_id_len as usize > MAX_USER_ID_LEN {
+                return Err(StorageError::Corrupt);
+            }
+            rd.read_exact(&mut c.user_id[..c.user_id_len as usize])?;
+            rd.read_exact(&mut tmp1)?;
+            c.user_name_len = tmp1[0];
+            if c.user_name_len as usize > MAX_USER_NAME_LEN {
+                return Err(StorageError::Corrupt);
+            }
+            rd.read_exact(&mut c.user_name[..c.user_name_len as usize])?;
+            rd.read_exact(&mut tmp1)?;
+            c.user_display_len = tmp1[0];
+            if c.user_display_len as usize > MAX_USER_DISPLAY_NAME_LEN {
+                return Err(StorageError::Corrupt);
+            }
+            rd.read_exact(&mut c.user_display[..c.user_display_len as usize])?;
+            state.creds[i] = c;
+            state.cred_count = i + 1;
+        }
+        rd.finish()?;
+        Ok(state)
+    }
+}
+
+impl StoredCredential {
+    pub const fn default_const() -> Self {
+        Self {
+            cred_id: [0; MAX_CRED_ID_LEN],
+            rp_id_hash: [0; 32],
+            private_key: [0; 32],
+            sign_count: 0,
+            seq: 0,
+            flags: 0,
+            user_id_len: 0,
+            user_id: [0; MAX_USER_ID_LEN],
+            user_name_len: 0,
+            user_name: [0; MAX_USER_NAME_LEN],
+            user_display_len: 0,
+            user_display: [0; MAX_USER_DISPLAY_NAME_LEN],
+        }
+    }
+}
+
+/// Accumulates serialized state into `PAGE_SIZE` pages and hands them to `Storage`.
+struct PageSink<'a, S: Storage> {
+    storage: &'a mut S,
+    page: [u8; PAGE_SIZE],
+    fill: usize,
+    index: usize,
+    written: usize,
+}
+
+impl<'a, S: Storage> PageSink<'a, S> {
+    fn new(storage: &'a mut S) -> Self {
+        Self {
+            storage,
+            page: [0; PAGE_SIZE],
+            fill: 0,
+            index: 0,
+            written: 0,
+        }
+    }
+
+    fn push(&mut self, mut data: &[u8]) -> Result<(), StorageError> {
+        while !data.is_empty() {
+            let n = core::cmp::min(PAGE_SIZE - self.fill, data.len());
+            self.page[self.fill..self.fill + n].copy_from_slice(&data[..n]);
+            self.fill += n;
+            self.written += n;
+            data = &data[n..];
+            if self.fill == PAGE_SIZE {
+                self.flush()?;
+            }
+        }
+        Ok(())
+    }
+
+    fn flush(&mut self) -> Result<(), StorageError> {
+        if self.fill == 0 {
+            return Ok(());
+        }
+        // Zero-pad the tail of the last page.
+        for b in &mut self.page[self.fill..] {
+            *b = 0;
+        }
+        self.storage.write_page(self.index, &self.page)?;
+        self.index += 1;
+        self.fill = 0;
+        self.page = [0; PAGE_SIZE];
+        Ok(())
+    }
+
+    fn finish(mut self) -> Result<(), StorageError> {
+        self.flush()
+    }
+}
+
+/// Streaming reader over a committed snapshot (keeps a small refill buffer).
+struct StateReader<'a, S: Storage> {
+    storage: &'a mut S,
+    total: usize,
+    // Range of the snapshot already fetched from storage is [0, fetched).
+    fetched: usize,
+    buf: [u8; 64],
+    buf_start: usize,
+    buf_len: usize,
+}
+
+impl<'a, S: Storage> StateReader<'a, S> {
+    fn new(storage: &'a mut S, total: usize) -> Self {
+        Self {
+            storage,
+            total,
+            fetched: 0,
+            buf: [0; 64],
+            buf_start: 0,
+            buf_len: 0,
+        }
+    }
+
+    fn read_exact(&mut self, out: &mut [u8]) -> Result<(), StorageError> {
+        let mut done = 0;
+        while done < out.len() {
+            if self.buf_start == self.buf_len {
+                let want = core::cmp::min(self.buf.len(), self.total.saturating_sub(self.fetched));
+                if want == 0 {
+                    return Err(StorageError::Corrupt);
+                }
+                let n = self.storage.read_state(self.fetched, &mut self.buf[..want])?;
+                if n == 0 {
+                    return Err(StorageError::Corrupt);
+                }
+                self.fetched += n;
+                self.buf_start = 0;
+                self.buf_len = n;
+            }
+            let n = core::cmp::min(out.len() - done, self.buf_len - self.buf_start);
+            out[done..done + n]
+                .copy_from_slice(&self.buf[self.buf_start..self.buf_start + n]);
+            self.buf_start += n;
+            done += n;
+        }
+        Ok(())
+    }
+
+    fn finish(&self) -> Result<(), StorageError> {
+        let consumed = self.fetched - (self.buf_len - self.buf_start);
+        if consumed == self.total {
+            Ok(())
+        } else {
+            Err(StorageError::Corrupt)
+        }
+    }
+}
+
+#[cfg(all(test, feature = "memory-storage"))]
+mod tests {
+    use super::*;
+    use alloc::vec;
+    use alloc::vec::Vec;
+
+    /// Page-based storage for tests: also checks the core only writes aligned pages.
+    struct TestStorage {
+        committed: Vec<u8>,
+        pending: Vec<u8>,
+        in_progress: bool,
+        capacity: usize,
+    }
+
+    impl Storage for TestStorage {
+        fn capacity(&self) -> usize {
+            self.capacity
+        }
+        fn state_len(&mut self) -> usize {
+            self.committed.len()
+        }
+        fn begin_commit(&mut self, total_len: usize) -> Result<(), StorageError> {
+            if total_len > self.capacity {
+                return Err(StorageError::Full);
+            }
+            self.pending = vec![0xEE; total_len];
+            self.in_progress = true;
+            Ok(())
+        }
+        fn write_page(&mut self, index: usize, page: &[u8; PAGE_SIZE]) -> Result<(), StorageError> {
+            let start = index * PAGE_SIZE;
+            if !self.in_progress || start >= self.pending.len() {
+                return Err(StorageError::Io);
+            }
+            let end = core::cmp::min(start + PAGE_SIZE, self.pending.len());
+            self.pending[start..end].copy_from_slice(&page[..end - start]);
+            Ok(())
+        }
+        fn finish_commit(&mut self) -> Result<(), StorageError> {
+            self.committed = core::mem::take(&mut self.pending);
+            self.in_progress = false;
+            Ok(())
+        }
+        fn abort_commit(&mut self) {
+            self.in_progress = false;
+        }
+        fn read_state(&mut self, offset: usize, out: &mut [u8]) -> Result<usize, StorageError> {
+            if offset >= self.committed.len() {
+                return Ok(0);
+            }
+            let n = core::cmp::min(out.len(), self.committed.len() - offset);
+            out[..n].copy_from_slice(&self.committed[offset..offset + n]);
+            Ok(n)
+        }
+        fn wipe(&mut self) -> Result<(), StorageError> {
+            self.committed.clear();
+            Ok(())
+        }
+    }
+
+    fn storage() -> TestStorage {
+        TestStorage {
+            committed: Vec::new(),
+            pending: Vec::new(),
+            in_progress: false,
+            capacity: 4096,
+        }
+    }
+
+    #[test]
+    fn fresh_roundtrip_is_empty_state() {
+        let mut s = storage();
+        let loaded = State::load(&mut s).unwrap();
+        assert!(!loaded.pin_set);
+        assert_eq!(loaded.cred_count, 0);
+        assert_eq!(loaded.pin_retries, MAX_PIN_RETRIES);
+    }
+
+    #[test]
+    fn roundtrip_full_state() {
+        let mut st = State::fresh();
+        st.pin_set = true;
+        st.pin_hash = [0xAB; PIN_HASH_LEN];
+        st.pin_retries = 5;
+        for i in 0..3u8 {
+            let mut c = StoredCredential::default();
+            c.cred_id = [i + 1; 32];
+            c.rp_id_hash = [0x55; 32];
+            c.private_key = [0x77; 32];
+            c.sign_count = 0x01020304;
+            c.seq = i as u32 + 7;
+            c.flags = CRED_FLAG_RK | (3 << CRED_PROTECT_SHIFT);
+            c.user_id_len = 8;
+            c.user_id[..8].copy_from_slice(b"user1234");
+            c.user_name_len = 5;
+            c.user_name[..5].copy_from_slice(b"alice");
+            c.user_display_len = 5;
+            c.user_display[..5].copy_from_slice(b"Alice");
+            st.add_credential(c).unwrap();
+        }
+        st.next_seq = 10;
+
+        let mut s = storage();
+        st.commit(&mut s).unwrap();
+        assert_eq!(s.committed.len(), st.serialized_len());
+
+        let loaded = State::load(&mut s).unwrap();
+        assert_eq!(loaded.serialized_len(), st.serialized_len());
+        assert!(loaded.pin_set);
+        assert_eq!(loaded.pin_hash, [0xAB; 16]);
+        assert_eq!(loaded.pin_retries, 5);
+        assert_eq!(loaded.next_seq, 10);
+        assert_eq!(loaded.cred_count, 3);
+        for i in 0..3 {
+            let a = &st.creds[i];
+            let b = &loaded.creds[i];
+            assert_eq!(a.cred_id, b.cred_id);
+            assert_eq!(a.rp_id_hash, b.rp_id_hash);
+            assert_eq!(a.private_key, b.private_key);
+            assert_eq!(a.sign_count, b.sign_count);
+            assert_eq!(a.seq, b.seq);
+            assert_eq!(a.flags, b.flags);
+            assert_eq!(a.user_id(), b.user_id());
+            assert_eq!(a.user_name(), b.user_name());
+            assert_eq!(a.user_display(), b.user_display());
+            assert_eq!(b.cred_protect(), 3);
+            assert!(b.is_resident());
+        }
+    }
+
+    #[test]
+    fn multi_page_snapshot_and_corruption_detection() {
+        let mut st = State::fresh();
+        for i in 0..16u8 {
+            let mut c = StoredCredential::default();
+            c.cred_id = [i; 32];
+            c.rp_id_hash = [0xAA; 32];
+            c.private_key = [0xBB; 32];
+            c.user_id_len = 64;
+            c.user_id = [i + 1; 64];
+            c.user_name_len = 32;
+            c.user_name = [b'x'; 32];
+            c.user_display_len = 32;
+            c.user_display = [b'y'; 32];
+            st.add_credential(c).unwrap();
+        }
+        assert!(st.serialized_len() > 3 * PAGE_SIZE);
+        assert!(st.serialized_len() <= MAX_STATE_LEN);
+
+        let mut s = storage();
+        st.commit(&mut s).unwrap();
+        let loaded = State::load(&mut s).unwrap();
+        assert_eq!(loaded.cred_count, 16);
+        assert_eq!(loaded.creds[15].user_id[63], 16);
+
+        // Truncation is detected.
+        s.committed.truncate(s.committed.len() - 1);
+        assert_eq!(State::load(&mut s).err(), Some(StorageError::Corrupt));
+    }
+}

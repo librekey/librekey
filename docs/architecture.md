@@ -1,0 +1,135 @@
+# LibreKey architecture
+
+LibreKey is split into three layers so the protocol code is written once and
+each chip port only supplies the hardware seams.
+
+```
++--------------------------------------------------------------+
+|                        firmware                              |
+|  chip init, clocks, USB HID glue, ticker, button/LED         |
+|  composition: Authenticator<FlashStore<HwFlash>, Platform>   |
++----------------------+---------------------------------------+
+                       | uses
++----------------------v---------------------------------------+
+|                     chip crate                               |
+|  FlashStore<F: PageFlash> (generic store logic)              |
+|  HwFlash (ch32-hal flash), Entropy (UID + jitter -> DRBG)    |
++----------------------+---------------------------------------+
+                       | implements traits from
++----------------------v---------------------------------------+
+|                    librekey-core (no_std, no alloc)          |
+|  authenticator.rs   CTAPHID channel/FIFO state machine       |
+|  ctap2/*            CTAP2 command handlers                   |
+|  cbor.rs            CBOR writer/reader                       |
+|  crypto.rs          SHA-256, HMAC, HKDF, AES-256-CBC,        |
+|                     P-256 ECDSA/ECDH, DRBG                   |
+|  state.rs           persisted state snapshot [LKS1]          |
+|  storage.rs         Storage trait + MemoryStorage (host)     |
+|  platform.rs        Platform trait (RNG + presence)          |
++--------------------------------------------------------------+
+```
+
+## Seams between core and hardware
+
+### `storage::Storage`
+
+Snapshot semantics:
+
+* `begin_commit(total_len)`, `write_page(index, page)` (256-byte pages, last
+  zero padded), `finish_commit()` — atomic replacement of the previous
+  snapshot.
+* `read_state(offset, out)`, `state_len()`, `capacity()`.
+* `wipe()` — factory reset.
+
+The core serializes the whole state (PIN hash/retries, up to 16 credentials,
+sequence counter) into a single snapshot of at most `MAX_STATE_LEN = 4096`
+bytes and commits it on every change. `FlashStore` in
+`chips/ch32v203/src/store.rs` implements these semantics on a two-bank
+append log; see `docs/ch32v203.md` for the on-flash format.
+
+### `platform::Platform`
+
+* `fill_random(&mut [u8])` — random bytes for credential IDs, P-256 private
+  keys, PIN tokens and the clientPIN key-agreement key.
+* `user_presence() -> Presence` — polled from `Authenticator::tick()` every
+  tick; must be non-blocking (`Idle` / `Present` / `Canceled`). The core
+  emits CTAPHID `KEEPALIVE(UP_NEEDED)` every 100 ms while waiting and fails
+  with `CTAP2_ERR_USER_ACTION_TIMEOUT` after 30 s.
+
+## Transport layer: CTAPHID (`authenticator.rs`)
+
+* 64-byte HID reports. Initialization packet: `CID(4) | CMD(1) | BCNT(2) |
+  payload(57)`; continuation packets carry `0x80 | seq`.
+* Up to 4 channels, broadcast channel `0xFFFFFFFF` for `INIT`, `PING`.
+* `MAX_MSG = 1024` bytes inbound, `MAX_TX = 768` bytes outbound.
+* Responses are serialized in `tx_buf` and popped as 64-byte reports with
+  `next_packet()`; the caller must drain them before feeding another host
+  packet.
+* Pending CTAP2 operations (waiting for UP) are finished from `tick()`.
+
+## CTAP2 layer (`ctap2/`)
+
+Handlers write CBOR into `out[..]`; the dispatcher prepends the status byte
+(`0x00` = OK) and wraps the result in a CTAPHID `CBOR` message, or responds
+with CTAPHID `ERROR` carrying the CTAP error code.
+
+| Command | File | Notes |
+| --- | --- | --- |
+| 0x01 `makeCredential` | `make_credential.rs` | ES256 only, `none` attestation, `excludeList`, `credProtect`, `rk`, `uv`/`pinUvAuthParam` |
+| 0x02 `getAssertion` | `get_assertion.rs` | `allowList` or discoverable credentials in newest-first order, `up=false` silent assertions, credProtect enforcement |
+| 0x08 `getNextAssertion` | `get_assertion.rs` | iterates the assertion set captured by `getAssertion` |
+| 0x04 `getInfo` | `get_info.rs` | `versions=["FIDO_2_0"]`, `extensions=["credProtect"]`, `pinUvAuthProtocols=[2,1]` |
+| 0x06 `clientPIN` | `client_pin.rs` | Protocols 2 (HKDF-SHA-256 + AES-256-CBC) and 1 (direct AES-256-CBC), 8 PIN retries |
+| 0x07 `reset` | `authenticator.rs` | Requires UP, wipes storage and PIN |
+
+Credential model:
+
+* A credential ID is `32` random bytes. The private key for a non-resident
+  credential is derived deterministically from the device secret (DRBG state
+  reseeded at boot + credential ID) so the device does not need to store it;
+  resident credentials are stored in the state table.
+* `StoredCredential` stores `cred_id`, `rp_id_hash`, `private_key`,
+  `sign_count`, creation `seq`, flags (RK, credProtect level) and the user
+  entity fields.
+
+### State snapshot format (`state.rs`)
+
+```
+"LKS1" | pin_set u8 | pin_retries u8 | next_seq u32 | cred_count u8
+[pin_hash 16 B if pin_set]
+cred_count x {
+  cred_id 32 | rp_id_hash 32 | private_key 32 | sign_count u32 | seq u32 | flags u8
+  user_id_len u8 | user_id | user_name_len u8 | user_name | user_display_len u8 | user_display
+}
+```
+
+All integers big-endian. Changing the layout bumps the magic and discards old
+state.
+
+## Crypto choices
+
+* `p256` 0.13.2 (`ecdsa`, `ecdh`, `arithmetic`), `sha2` 0.10.9, `hmac` 0.12.1,
+  `aes` 0.8.4 with `default-features = false` — pure Rust, `no_std`, no
+  allocator. `p256` 0.14 was avoided because it pulls the reworked
+  `ecdsa 0.17` / `sha2 0.11` API.
+* AES-256-CBC for clientPIN is implemented in `crypto.rs` on top of the `aes`
+  block cipher with a zero IV as required by CTAP2.
+* `Drbg`: SHA-256 in counter mode, `block = SHA256(key || counter_le)` with a
+  byte-stream buffer so `fill()` calls are chunk-independent. `reseed()` mixes
+  in fresh input.
+* `sign_der` uses RFC 6979 deterministic ECDSA via `p256::ecdsa::SigningKey`.
+
+## Host simulator (`librekey-host`)
+
+* `HostPlatform`: seeded DRBG + scripted user presence (`auto_present` or a
+  `Presence` value set by tests).
+* `VirtualAuthenticator`: speaks CTAPHID over an in-memory 64-byte-report
+  "USB cable" (`init`, `transact`, `send_message`/`pump`, `ctap2`,
+  `get_info`, `storage_snapshot`), with a virtual clock advanced per pump.
+* `tests/flows.rs`: 11 end-to-end tests covering getInfo, framing errors,
+  makeCredential/getAssertion (including signature verification),
+  resident credentials ordering, clientPIN protocol 1 and 2 (including PIN
+  blocking), credProtect levels, state persistence across reboot, silent
+  assertions, reset, and UP keepalive/cancel/timeout.
+* `tests` for the flash store live in `chips/ch32v203/src/store.rs` and use a
+  fake flash that enforces NOR semantics (programming non-erased pages fails).

@@ -1,0 +1,8 @@
+# Used when building from this directory; from the workspace root pass
+#   --target riscv32imc-unknown-none-elf
+[build]
+target = "riscv32imc-unknown-none-elf"
+
+[target.riscv32imc-unknown-none-elf]
+# Flash / debug with probe-rs (e.g. WCH-LinkE in RV mode or another DMI probe).
+runner = "probe-rs run --chip CH32V203RBT6"

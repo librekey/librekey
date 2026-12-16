@@ -1,0 +1,283 @@
+//! CTAP2 command layer.
+//!
+//! Each command handler parses the CBOR request from the CTAPHID message,
+//! updates the authenticator state and writes the CBOR response into `out`
+//! (the 0x00 status byte is prepended by the caller). Commands that need user
+//! presence return [`Outcome::Pending`] and are finished later from
+//! [`crate::Authenticator::tick`].
+
+pub(crate) mod client_pin;
+pub(crate) mod get_assertion;
+pub(crate) mod get_info;
+pub(crate) mod make_credential;
+
+use crate::authenticator::{Authenticator, Outcome};
+use crate::cbor::{self, Len, Reader};
+use crate::error::{CtapError, CtapResult};
+use crate::platform::Platform;
+use crate::storage::Storage;
+
+pub const CMD_MAKE_CREDENTIAL: u8 = 0x01;
+pub const CMD_GET_ASSERTION: u8 = 0x02;
+pub const CMD_GET_INFO: u8 = 0x04;
+pub const CMD_CLIENT_PIN: u8 = 0x06;
+pub const CMD_RESET: u8 = 0x07;
+pub const CMD_GET_NEXT_ASSERTION: u8 = 0x08;
+
+/// AAGUID reported by getInfo. Placeholder for the open-source project; a
+/// production product must register its own UUID with the FIDO Alliance.
+pub const AAGUID: [u8; 16] = *b"librekey passkey";
+
+/// Firmware version reported by getInfo (major << 16 | minor << 8 | patch).
+pub const FIRMWARE_VERSION: u32 = 0x0001_0000;
+
+/// Maximum number of credentials a platform should send in allowList/excludeList.
+pub const MAX_CREDENTIAL_COUNT_IN_LIST: u32 = 8;
+
+/// Minimum PIN length in Unicode code points.
+pub const MIN_PIN_LENGTH: usize = 4;
+/// Maximum PIN length in bytes (CTAP2 limit).
+pub const MAX_PIN_BYTES: usize = 63;
+
+/// Extension trait to convert CBOR writer results with `?`.
+pub(crate) trait CborExt<T> {
+    fn cbor(self) -> CtapResult<T>;
+}
+
+impl<T> CborExt<T> for Result<T, cbor::Error> {
+    fn cbor(self) -> CtapResult<T> {
+        self.map_err(cbor_err)
+    }
+}
+
+pub(crate) fn cbor_err(e: cbor::Error) -> CtapError {
+    match e {
+        cbor::Error::TypeMismatch | cbor::Error::IndefiniteString => CtapError::CborUnexpectedType,
+        _ => CtapError::InvalidCbor,
+    }
+}
+
+/// Key of a CTAP2 request map. CTAP2 uses integer keys, but some parameters
+/// (credential descriptors, COSE keys) use text keys.
+pub(crate) enum Key<'a> {
+    Int(i64),
+    Text(&'a str),
+    /// Non-int/non-text key: value has been skipped by the iterator.
+    Other,
+}
+
+/// Iterator over the entries of a CBOR map. Every call to [`Self::next_key`]
+/// must be followed by reading or skipping the value (the iterator will skip
+/// any values left over in [`Self::finish`]).
+pub(crate) struct MapIter<'a> {
+    pub r: Reader<'a>,
+    remaining: Option<usize>,
+}
+
+impl<'a> MapIter<'a> {
+    pub fn new(mut r: Reader<'a>) -> CtapResult<Self> {
+        let len = r.read_map_len().map_err(cbor_err)?;
+        Ok(Self {
+            remaining: match len {
+                Len::Def(n) => Some(n),
+                Len::Indef => None,
+            },
+            r,
+        })
+    }
+
+    pub fn next_key(&mut self) -> CtapResult<Option<Key<'a>>> {
+        if self.remaining == Some(0) {
+            return Ok(None);
+        }
+        if self.remaining.is_none() {
+            if self.r.is_break() {
+                self.r.read_break().map_err(cbor_err)?;
+                return Ok(None);
+            }
+        } else if let Some(n) = self.remaining.as_mut() {
+            *n -= 1;
+        }
+        let t = self.r.peek_type().map_err(cbor_err)?;
+        let key = match (t.major, t.indef) {
+            (0, false) | (1, false) => Key::Int(self.r.read_int().map_err(cbor_err)?),
+            (3, false) => Key::Text(self.r.read_text().map_err(cbor_err)?),
+            _ => {
+                self.r.skip().map_err(cbor_err)?;
+                Key::Other
+            }
+        };
+        Ok(Some(key))
+    }
+
+    pub fn skip_value(&mut self) -> CtapResult<()> {
+        self.r.skip().map_err(cbor_err)
+    }
+
+    /// Consume any remaining entries (skipping their values) and return the
+    /// underlying reader positioned after the map.
+    pub fn finish(mut self) -> CtapResult<Reader<'a>> {
+        while self.next_key()?.is_some() {
+            self.r.skip().map_err(cbor_err)?;
+        }
+        Ok(self.r)
+    }
+}
+
+/// Read an optional text field, copying it into a fixed buffer truncated on a
+/// UTF-8 character boundary. Returns the length. Used for user names.
+pub(crate) fn copy_text_truncated(s: &str, out: &mut [u8]) -> usize {
+    if s.len() <= out.len() {
+        out[..s.len()].copy_from_slice(s.as_bytes());
+        return s.len();
+    }
+    let mut end = out.len();
+    while end > 0 && !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    out[..end].copy_from_slice(&s.as_bytes()[..end]);
+    end
+}
+
+/// Parse a COSE_Key with EC2 / P-256 public key and return (x, y).
+pub(crate) fn parse_cose_p256_public(r: &mut Reader<'_>) -> CtapResult<([u8; 32], [u8; 32])> {
+    let mut it = MapIter::new(*r)?;
+    let mut kty: Option<i64> = None;
+    let mut crv: Option<i64> = None;
+    let mut x: Option<[u8; 32]> = None;
+    let mut y: Option<[u8; 32]> = None;
+    while let Some(k) = it.next_key()? {
+        match k {
+            Key::Int(1) => kty = Some(it.r.read_int().map_err(cbor_err)?),
+            Key::Int(-1) => crv = Some(it.r.read_int().map_err(cbor_err)?),
+            Key::Int(-2) => {
+                let b = it.r.read_bytes().map_err(cbor_err)?;
+                if b.len() != 32 {
+                    return Err(CtapError::InvalidParameter);
+                }
+                let mut v = [0u8; 32];
+                v.copy_from_slice(b);
+                x = Some(v);
+            }
+            Key::Int(-3) => {
+                let b = it.r.read_bytes().map_err(cbor_err)?;
+                if b.len() != 32 {
+                    return Err(CtapError::InvalidParameter);
+                }
+                let mut v = [0u8; 32];
+                v.copy_from_slice(b);
+                y = Some(v);
+            }
+            _ => it.skip_value()?,
+        }
+    }
+    *r = it.finish()?;
+    if kty != Some(2) || crv != Some(1) {
+        return Err(CtapError::InvalidParameter);
+    }
+    match (x, y) {
+        (Some(x), Some(y)) => Ok((x, y)),
+        _ => Err(CtapError::MissingParameter),
+    }
+}
+
+/// Encode an EC2 / P-256 COSE key with the given `alg` (-7 ES256 or -25 ECDH-ES+HKDF-256).
+pub(crate) fn write_cose_p256_key(
+    w: &mut cbor::Writer<'_>,
+    alg: i64,
+    x: &[u8; 32],
+    y: &[u8; 32],
+) -> Result<(), cbor::Error> {
+    w.map(5)?;
+    w.int(1)?;
+    w.int(2)?; // kty: EC2
+    w.int(3)?;
+    w.int(alg)?;
+    w.int(-1)?;
+    w.int(1)?; // crv: P-256
+    w.int(-2)?;
+    w.bytes(x)?;
+    w.int(-3)?;
+    w.bytes(y)?;
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Dispatch
+// ---------------------------------------------------------------------------
+
+impl<S: Storage, P: Platform> Authenticator<S, P> {
+    /// Execute one authenticated CTAP2 command. Returns the response bytes
+    /// (starting with the 0x00 status byte) or `None` if the command is
+    /// deferred until user presence is confirmed.
+    pub(crate) fn dispatch_ctap2(
+        &mut self,
+        cid: u32,
+        cmd: u8,
+        data: &[u8],
+        out: &mut [u8],
+        now_ms: u64,
+    ) -> CtapResult<Option<usize>> {
+        if self.pending.is_some() {
+            return Err(CtapError::OperationPending);
+        }
+        // Only getNextAssertion continues an assertion sequence.
+        if cmd != CMD_GET_NEXT_ASSERTION {
+            self.last_assertion = None;
+        }
+        // Handlers write the CBOR response at out[1..]; out[0] is the status byte.
+        let body = &mut out[1..];
+        let outcome = match cmd {
+            CMD_GET_INFO => {
+                self.last_assertion = None;
+                Outcome::Done(get_info::handle(self, data, body)?)
+            }
+            CMD_MAKE_CREDENTIAL => {
+                self.last_assertion = None;
+                make_credential::start(self, cid, data, body, now_ms)?
+            }
+            CMD_GET_ASSERTION => {
+                self.last_assertion = None;
+                get_assertion::start(self, cid, data, body, now_ms)?
+            }
+            CMD_GET_NEXT_ASSERTION => Outcome::Done(get_assertion::next_assertion(self, data, body)?),
+            CMD_CLIENT_PIN => {
+                self.last_assertion = None;
+                Outcome::Done(client_pin::handle(self, data, body)?)
+            }
+            CMD_RESET => {
+                self.last_assertion = None;
+                self.start_reset(cid, now_ms);
+                Outcome::Pending
+            }
+            _ => return Err(CtapError::InvalidCommand),
+        };
+        match outcome {
+            Outcome::Done(n) => {
+                out[0] = CtapError::Success.code();
+                Ok(Some(1 + n))
+            }
+            Outcome::Pending => Ok(None),
+        }
+    }
+
+    fn start_reset(&mut self, cid: u32, now_ms: u64) {
+        self.pending = Some(crate::authenticator::Pending::Reset {
+            cid,
+            deadline_ms: now_ms + crate::authenticator::UP_TIMEOUT_MS,
+            last_keepalive_ms: now_ms,
+        });
+    }
+}
+
+// ---------------------------------------------------------------------------
+// getInfo helpers shared with tests
+// ---------------------------------------------------------------------------
+
+/// Count credentials that are discoverable (resident).
+pub(crate) fn resident_count(state: &crate::state::State) -> usize {
+    state.creds[..state.cred_count]
+        .iter()
+        .filter(|c| c.is_resident())
+        .count()
+}

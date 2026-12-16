@@ -1,0 +1,265 @@
+//! Host-side simulator and test harness for `librekey-core`.
+//!
+//! Provides a deterministic [`HostPlatform`] (seeded DRBG + scriptable user
+//! presence) and a [`VirtualAuthenticator`] that speaks CTAPHID over an
+//! in-memory 64-byte-report "USB cable", exactly like the firmware's host
+//! would. Used by integration tests, the `librekey-sim` CLI and as a
+//! reference implementation for writing a chip port.
+
+use librekey_core::authenticator::{
+    Authenticator, BROADCAST_CID, CAPABILITY_CBOR, HID_PACKET_SIZE, hid_cmd,
+};
+use librekey_core::crypto::Drbg;
+use librekey_core::platform::{Platform, Presence};
+use librekey_core::storage::MemoryStorage;
+
+pub mod value;
+
+/// Errors returned by the virtual host side.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HostError {
+    /// The device answered with CTAPHID_ERROR carrying this code (CTAP2 or
+    /// CTAPHID status code, depending on the command).
+    Device(u8),
+    /// The host-side pump loop hit its tick budget without a response.
+    HostTimeout,
+    /// The device sent a malformed packet.
+    Malformed,
+}
+
+/// Deterministic platform: SHA-256 DRBG seeded by the caller plus scriptable
+/// user presence.
+pub struct HostPlatform {
+    drbg: Drbg,
+    pub presence: Presence,
+    pub auto_present: bool,
+}
+
+impl HostPlatform {
+    pub fn new(seed: &[u8]) -> Self {
+        Self {
+            drbg: Drbg::from_seed(seed),
+            presence: Presence::Idle,
+            auto_present: true,
+        }
+    }
+}
+
+impl Platform for HostPlatform {
+    fn fill_random(&mut self, out: &mut [u8]) {
+        self.drbg.fill(out);
+    }
+
+    fn user_presence(&mut self) -> Presence {
+        if self.auto_present {
+            Presence::Present
+        } else {
+            self.presence
+        }
+    }
+}
+
+struct Incoming {
+    cmd: u8,
+    total: usize,
+    data: Vec<u8>,
+}
+
+/// Simulated USB HID transport + authenticator.
+pub struct VirtualAuthenticator {
+    auth: Authenticator<MemoryStorage, HostPlatform>,
+    /// Simulated device clock in milliseconds.
+    pub now_ms: u64,
+    /// Allocated CTAPHID channel (after [`Self::init`]).
+    pub channel: Option<u32>,
+    /// Keepalive status bytes observed while servicing the last command.
+    pub keepalives: Vec<u8>,
+    /// How much the clock advances per pump iteration.
+    pub tick_step_ms: u64,
+    nonce_counter: u64,
+}
+
+impl VirtualAuthenticator {
+    pub fn new(seed: &[u8], storage_capacity: usize) -> Self {
+        Self::with_parts(MemoryStorage::new(storage_capacity), HostPlatform::new(seed))
+    }
+
+    pub fn with_parts(storage: MemoryStorage, platform: HostPlatform) -> Self {
+        Self {
+            auth: Authenticator::new(storage, platform),
+            now_ms: 0,
+            channel: None,
+            keepalives: Vec::new(),
+            tick_step_ms: 10,
+            nonce_counter: 0,
+        }
+    }
+
+    pub fn inner(&self) -> &Authenticator<MemoryStorage, HostPlatform> {
+        &self.auth
+    }
+
+    pub fn inner_mut(&mut self) -> &mut Authenticator<MemoryStorage, HostPlatform> {
+        &mut self.auth
+    }
+
+    /// Run CTAPHID_INIT on the broadcast channel and store the assigned CID.
+    pub fn init(&mut self) -> Result<u32, HostError> {
+        self.nonce_counter += 1;
+        let mut payload = Vec::with_capacity(12);
+        payload.extend_from_slice(&self.nonce_counter.to_be_bytes());
+        payload.extend_from_slice(&BROADCAST_CID.to_be_bytes());
+        let resp = self.transact(BROADCAST_CID, hid_cmd::INIT, &payload)?;
+        if resp.len() < 17 || resp[..8] != self.nonce_counter.to_be_bytes() {
+            return Err(HostError::Malformed);
+        }
+        let cid = u32::from_be_bytes([resp[8], resp[9], resp[10], resp[11]]);
+        if resp[12] != 2 {
+            return Err(HostError::Malformed);
+        }
+        debug_assert_eq!(resp[16], CAPABILITY_CBOR);
+        self.channel = Some(cid);
+        Ok(cid)
+    }
+
+    /// Send one CTAPHID message and wait for the device's reply.
+    pub fn transact(&mut self, cid: u32, cmd: u8, payload: &[u8]) -> Result<Vec<u8>, HostError> {
+        self.transact_ticks(cid, cmd, payload, 4000)
+    }
+
+    pub fn transact_ticks(
+        &mut self,
+        cid: u32,
+        cmd: u8,
+        payload: &[u8],
+        max_pumps: u32,
+    ) -> Result<Vec<u8>, HostError> {
+        self.send_message(cid, cmd, payload);
+        self.pump(cid, max_pumps)
+    }
+
+    /// Deliver a CTAPHID message to the device (one or more 64-byte reports).
+    pub fn send_message(&mut self, cid: u32, cmd: u8, payload: &[u8]) {
+        // Host -> device: packetize the message.
+        let mut packets: Vec<[u8; HID_PACKET_SIZE]> = Vec::new();
+        let first_len = payload.len().min(57);
+        let mut pkt = [0u8; HID_PACKET_SIZE];
+        pkt[..4].copy_from_slice(&cid.to_be_bytes());
+        pkt[4] = cmd;
+        pkt[5..7].copy_from_slice(&(payload.len() as u16).to_be_bytes());
+        pkt[7..7 + first_len].copy_from_slice(&payload[..first_len]);
+        packets.push(pkt);
+        let mut off = first_len;
+        let mut seq = 0u8;
+        while off < payload.len() {
+            let mut p = [0u8; HID_PACKET_SIZE];
+            p[..4].copy_from_slice(&cid.to_be_bytes());
+            p[4] = 0x80 | (seq & 0x7f);
+            let n = (payload.len() - off).min(59);
+            p[5..5 + n].copy_from_slice(&payload[off..off + n]);
+            packets.push(p);
+            off += n;
+            seq += 1;
+        }
+        for p in &packets {
+            self.auth.handle_packet(p, self.now_ms);
+        }
+    }
+
+    /// Clock the device (`tick` + drain outgoing reports) until a complete
+    /// message for `cid` arrives or `max_pumps` iterations elapse.
+    pub fn pump(&mut self, cid: u32, max_pumps: u32) -> Result<Vec<u8>, HostError> {
+        // Device -> host: pump tick() and drain outgoing packets.
+        let mut incoming: Option<Incoming> = None;
+        for _ in 0..max_pumps {
+            self.auth.tick(self.now_ms);
+            let mut out = [0u8; HID_PACKET_SIZE];
+            while self.auth.next_packet(&mut out) {
+                let pcid = u32::from_be_bytes([out[0], out[1], out[2], out[3]]);
+                // The reply to CTAPHID_INIT on the broadcast CID carries the
+                // newly assigned channel ID, so accept any channel for it.
+                if pcid != cid && cid != BROADCAST_CID {
+                    continue;
+                }
+                if out[4] & 0x80 == 0 {
+                    let pcmd = out[4];
+                    let bcnt = u16::from_be_bytes([out[5], out[6]]) as usize;
+                    if pcmd == hid_cmd::KEEPALIVE {
+                        if bcnt >= 1 {
+                            self.keepalives.push(out[7]);
+                        }
+                        continue;
+                    }
+                    if bcnt <= 57 {
+                        let body = out[7..7 + bcnt].to_vec();
+                        if pcmd == hid_cmd::ERROR {
+                            let code = *body.first().unwrap_or(&0);
+                            return Err(HostError::Device(code));
+                        }
+                        return Ok(body);
+                    }
+                    let take = bcnt.min(57);
+                    incoming = Some(Incoming {
+                        cmd: pcmd,
+                        total: bcnt,
+                        data: out[7..7 + take].to_vec(),
+                    });
+                } else {
+                    let inc = incoming.as_mut().ok_or(HostError::Malformed)?;
+                    let need = inc.total - inc.data.len();
+                    let n = need.min(59);
+                    inc.data.extend_from_slice(&out[5..5 + n]);
+                    if inc.data.len() == inc.total {
+                        let inc = incoming.take().unwrap();
+                        if inc.cmd == hid_cmd::ERROR {
+                            let code = *inc.data.first().unwrap_or(&0);
+                            return Err(HostError::Device(code));
+                        }
+                        return Ok(inc.data);
+                    }
+                }
+            }
+            self.now_ms += self.tick_step_ms;
+        }
+        Err(HostError::HostTimeout)
+    }
+
+    /// Send a CTAP2 command over an allocated channel (allocating one lazily).
+    /// `params` is the CBOR-encoded parameter map (empty for commands without
+    /// parameters). Returns the CBOR response with the 0x00 status byte stripped.
+    pub fn ctap2(&mut self, cmd: u8, params: &[u8]) -> Result<Vec<u8>, HostError> {
+        let cid = match self.channel {
+            Some(c) => c,
+            None => self.init()?,
+        };
+        self.keepalives.clear();
+        let mut payload = Vec::with_capacity(1 + params.len());
+        payload.push(cmd);
+        payload.extend_from_slice(params);
+        let resp = self.transact(cid, hid_cmd::CBOR, &payload)?;
+        if resp.is_empty() || resp[0] != 0x00 {
+            return Err(HostError::Malformed);
+        }
+        Ok(resp[1..].to_vec())
+    }
+
+    /// Clone the persisted storage (for reboot / persistence tests).
+    pub fn storage_snapshot(&mut self) -> MemoryStorage {
+        self.auth.storage_mut().clone()
+    }
+
+    pub fn get_info(&mut self) -> Result<Vec<u8>, HostError> {
+        self.ctap2(0x04, &[0xa0])
+    }
+}
+
+/// Helper: encode a CBOR value using a closure (used by tests and the CLI).
+pub fn encode(f: impl FnOnce(&mut librekey_core::cbor::Writer<'_>) -> Result<(), librekey_core::cbor::Error>) -> Vec<u8> {
+    let mut buf = vec![0u8; 2048];
+    let mut w = librekey_core::cbor::Writer::new(&mut buf);
+    f(&mut w).expect("encode test CBOR");
+    let n = w.len();
+    drop(w);
+    buf.truncate(n);
+    buf
+}
