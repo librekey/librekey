@@ -126,8 +126,9 @@ crate; SVG, then PNG via headless Chrome). Run `just schematics` to regenerate.
 | [`architecture-overview.kdl`](docs/schematics/architecture-overview.kdl) | [`PNG`](docs/schematics/architecture-overview.png) · [`SVG`](docs/schematics/architecture-overview.svg) |
 
 Seven built-in themes (`paper`, `blueprint`, `dark`, `mono`, `pinout`, `sketch`, `pixel`) are selected per document
-with `style="…"` or from the CLI with `--style` / `--themes`; previews of the
-architecture diagram in every theme live in `docs/schematics/styles/`.
+with `style="…"` or from the CLI with `--style` / `--themes`. The documentation diagrams
+in `docs/schematics/*.kdl` use `style="pixel"` (8-bit style); previews of the architecture
+diagram in every theme live in `docs/schematics/styles/`.
 
 KDL node reference, palette and CLI: [`docs/schematics/README.md`](docs/schematics/README.md).
 

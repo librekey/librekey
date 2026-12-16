@@ -217,5 +217,5 @@ sources in [`schematics/`](schematics/) and rendered with `just schematics`
 (`crates/librekey-schematic`): `ch32v203-ref-schematic.png`,
 `esp32c3-devkit-schematic.png` and `architecture-overview.png`. The renderer
 ships seven visual themes (`paper`, `blueprint`, `dark`, `mono`, `pinout`, `sketch`, `pixel`), selectable via
-`style="…"` in the KDL source or `--style`/`--themes` on the CLI; theme previews
-are in `docs/schematics/styles/`.
+`style="…"` in the KDL source or `--style`/`--themes` on the CLI; the docs diagrams are
+rendered with `style="pixel"` (8-bit style) and theme previews are in `docs/schematics/styles/`.

@@ -1,6 +1,6 @@
 // LibreKey — CH32V203 reference board schematic (logical connection diagram).
 // Render:  just schematics   (or: cargo run -p librekey-schematic -- render docs/schematics/*.kdl --out-dir docs/schematics)
-schematic width=1600 height=1180 {
+schematic style="pixel" width=1600 height=1180 {
     title "LibreKey · CH32V203 参考板原理图（逻辑连接）"
     subtitle "CH32V203RBT6 · RV32IMAC · 128 KiB Flash / 64 KiB SRAM · USB HID · 3.3 V · 内部 HSI 96 MHz（无外部晶振）"
     badge "board: librekey-board-ch32v203-ref"

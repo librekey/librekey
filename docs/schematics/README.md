@@ -32,7 +32,10 @@ cargo run -q -p librekey-schematic -- render docs/schematics/*.kdl --out-dir doc
 
 ## 视觉样式（themes）
 
-渲染器内置 7 种主题，KDL 里用 `style="…"`（或 `theme="…"`）选择，默认 `paper`：
+渲染器内置 7 种主题，KDL 里用 `style="…"`（或 `theme="…"`）选择，未指定时默认 `paper`。
+**本仓库的三张文档图（`docs/schematics/*.kdl`）统一写入 `style="pixel"`，即文档默认采用 8-bit 像素风渲染**；
+`just schematics` 生成的 `ch32v203-ref-schematic` / `esp32c3-devkit-schematic` / `architecture-overview`
+主图因此都是 `pixel` 风格，其余样式作为对照保存在 `docs/schematics/styles/`。
 
 | 样式 | 别名 | 特点 |
 | --- | --- | --- |

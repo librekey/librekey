@@ -1,5 +1,5 @@
 // LibreKey — implementation overview: protocol core + transports + board abstraction.
-schematic width=1600 height=1320 {
+schematic style="pixel" width=1600 height=1320 {
     title "LibreKey 实现方案总览（协议核心 + 可插拔传输 + 板级抽象）"
     subtitle "同一 librekey-core 核心：CH32V203 走 USB HID，ESP32-C3 走原生 BLE；板级差异收敛在 boards/* 与芯片 crate"
     badge "112 host tests · all green"

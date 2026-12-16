@@ -1,5 +1,5 @@
 // LibreKey — ESP32-C3 devkit schematic (logical connection diagram).
-schematic width=1600 height=1180 {
+schematic style="pixel" width=1600 height=1180 {
     title "LibreKey · ESP32-C3 开发板原理图（逻辑连接）"
     subtitle "ESP32-C3 · RV32IMC · 4 MiB Flash · 400 KiB SRAM · BLE 5.0 · Wi-Fi 4 · 无 USB-OTG（仅 USB Serial/JTAG）"
     badge "board: librekey-board-esp32c3-devkit"
