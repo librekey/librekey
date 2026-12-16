@@ -236,6 +236,6 @@ mod tests {
         assert!(BOARD_INFO.peripherals.buttons);
         assert!(BOARD_INFO.peripherals.led);
         assert_eq!(BOARD_INFO.storage.kind, StorageKind::InternalFlash);
-        assert_eq!(BOARD_INFO.storage.capacity, 16 * 1024);
+        assert_eq!(BOARD_INFO.storage.capacity, 8 * 1024);
     }
 }

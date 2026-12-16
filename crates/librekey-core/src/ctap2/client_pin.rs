@@ -1,22 +1,24 @@
 //! authenticatorClientPIN (0x06) — PIN/UV Auth Protocols 1 and 2.
 //!
-//! Supported subcommands (CTAP 2.0 set, still used by platforms for devices
-//! that advertise FIDO_2_0):
+//! Supported subcommands:
 //! * 0x01 getPINRetries
 //! * 0x02 getKeyAgreement
 //! * 0x03 setPIN
 //! * 0x04 changePIN
-//! * 0x05 getPINToken
+//! * 0x05 getPINToken (legacy, grants mc|ga)
+//! * 0x09 getPinUvAuthTokenUsingPinWithPermissions (CTAP 2.1 permissions)
 //!
-//! CTAP 2.1 subcommands (0x06..0x0A, permissions-based pinUvAuthToken) are
-//! rejected with CTAP2_ERR_INVALID_SUBCOMMAND; they are tracked for M2.
+//! 0x06 (getPinUvAuthTokenUsingUvWithPermissions) and 0x07 (getUVRetries)
+//! need a built-in UV authenticator, which this core does not provide while
+//! clientPIN mode is active; in internal-PIN mode clientPIN is rejected as a
+//! whole ([`CtapError::UnsupportedOption`]).
 
 use super::*;
-use crate::authenticator::Authenticator;
+use crate::authenticator::{Authenticator, perm};
 use crate::crypto;
 use crate::error::{CtapError, CtapResult};
 use crate::platform::Platform;
-use crate::state::{MAX_PIN_RETRIES, PIN_HASH_LEN};
+use crate::state::{MAX_PIN_RETRIES, MAX_PIN_LENGTH, PIN_HASH_LEN};
 use crate::storage::Storage;
 
 const SUB_GET_RETRIES: u64 = 0x01;
@@ -24,6 +26,9 @@ const SUB_GET_KEY_AGREEMENT: u64 = 0x02;
 const SUB_SET_PIN: u64 = 0x03;
 const SUB_CHANGE_PIN: u64 = 0x04;
 const SUB_GET_PIN_TOKEN: u64 = 0x05;
+const SUB_GET_PIN_TOKEN_USING_UV: u64 = 0x06;
+const SUB_GET_UV_RETRIES: u64 = 0x07;
+const SUB_GET_PIN_TOKEN_WITH_PERMISSIONS: u64 = 0x09;
 
 const PIN_PADDED_LEN: usize = 64;
 const PIN_HASH_ENC_LEN: usize = 16;
@@ -32,6 +37,7 @@ pub(crate) fn handle<S: Storage, P: Platform>(
     auth: &mut Authenticator<S, P>,
     data: &[u8],
     out: &mut [u8],
+    now_ms: u64,
 ) -> CtapResult<usize> {
     if auth.state.uv_internal() {
         // Internal-PIN mode: the host cannot manage the PIN over clientPIN.
@@ -44,6 +50,8 @@ pub(crate) fn handle<S: Storage, P: Platform>(
     let mut pin_param: Option<&[u8]> = None;
     let mut new_pin_enc: Option<&[u8]> = None;
     let mut pin_hash_enc: Option<&[u8]> = None;
+    let mut permissions: Option<u64> = None;
+    let mut rp_id: Option<&str> = None;
 
     while let Some(key) = it.next_key()? {
         match key {
@@ -53,6 +61,8 @@ pub(crate) fn handle<S: Storage, P: Platform>(
             Key::Int(4) => pin_param = Some(it.r.read_bytes().cbor()?),
             Key::Int(5) => new_pin_enc = Some(it.r.read_bytes().cbor()?),
             Key::Int(6) => pin_hash_enc = Some(it.r.read_bytes().cbor()?),
+            Key::Int(9) => permissions = Some(it.r.read_uint().cbor()?),
+            Key::Int(10) => rp_id = Some(it.r.read_text().cbor()?),
             _ => it.skip_value()?,
         }
     }
@@ -68,8 +78,23 @@ pub(crate) fn handle<S: Storage, P: Platform>(
             change_pin(auth, protocol, key_agreement, pin_param, new_pin_enc, pin_hash_enc, out)
         }
         SUB_GET_PIN_TOKEN => {
-            get_pin_token(auth, protocol, key_agreement, pin_param, pin_hash_enc, out)
+            if permissions.is_some() || rp_id.is_some() {
+                return Err(CtapError::InvalidParameter);
+            }
+            get_pin_token(auth, protocol, key_agreement, pin_param, pin_hash_enc, out, now_ms)
         }
+        SUB_GET_PIN_TOKEN_USING_UV | SUB_GET_UV_RETRIES => Err(CtapError::UnsupportedOption),
+        SUB_GET_PIN_TOKEN_WITH_PERMISSIONS => get_pin_token_with_permissions(
+            auth,
+            protocol,
+            key_agreement,
+            pin_param,
+            pin_hash_enc,
+            permissions,
+            rp_id,
+            out,
+            now_ms,
+        ),
         _ => Err(CtapError::InvalidSubcommand),
     }
 }
@@ -159,8 +184,13 @@ fn verify_pin_hash_enc(
     Ok(crypto::ct_eq(&buf, state_pin_hash))
 }
 
-/// Decrypt and validate a padded PIN. Returns the raw PIN bytes (no NUL).
-fn decrypt_new_pin(enc_key: &[u8; 32], new_pin_enc: &[u8]) -> CtapResult<([u8; PIN_PADDED_LEN], usize)> {
+/// Decrypt and validate a padded PIN. Returns the raw buffer, its byte
+/// length and its length in Unicode code points.
+fn decrypt_new_pin(
+    enc_key: &[u8; 32],
+    new_pin_enc: &[u8],
+    min_codepoints: u8,
+) -> CtapResult<([u8; PIN_PADDED_LEN], usize, u8)> {
     if new_pin_enc.len() != PIN_PADDED_LEN {
         return Err(CtapError::InvalidParameter);
     }
@@ -172,10 +202,11 @@ fn decrypt_new_pin(enc_key: &[u8; 32], new_pin_enc: &[u8]) -> CtapResult<([u8; P
         return Err(CtapError::PinPolicyViolation);
     }
     let pin = core::str::from_utf8(&buf[..pin_len]).map_err(|_| CtapError::PinPolicyViolation)?;
-    if pin.chars().count() < MIN_PIN_LENGTH {
+    let codepoints = pin.as_bytes().iter().filter(|b| (*b & 0xC0) != 0x80).count();
+    if codepoints < min_codepoints as usize || codepoints > MAX_PIN_LENGTH as usize {
         return Err(CtapError::PinPolicyViolation);
     }
-    Ok((buf, pin_len))
+    Ok((buf, pin_len, codepoints as u8))
 }
 
 pub(crate) fn pin_hash(pin: &[u8]) -> [u8; PIN_HASH_LEN] {
@@ -232,7 +263,8 @@ fn set_pin<S: Storage, P: Platform>(
     if !verify_param(protocol, &keys.auth_key, &[new_pin_enc], param) {
         return Err(CtapError::PinAuthInvalid);
     }
-    let (padded, pin_len) = decrypt_new_pin(&keys.enc_key, new_pin_enc)?;
+    let (padded, pin_len, codepoints) =
+        decrypt_new_pin(&keys.enc_key, new_pin_enc, auth.state.min_pin_length)?;
     let new_hash = pin_hash(&padded[..pin_len]);
 
     // Protocol 1 additionally sends the encrypted PIN hash so the platform
@@ -248,8 +280,9 @@ fn set_pin<S: Storage, P: Platform>(
     auth.state.pin_hash = new_hash;
     auth.state.pin_set = true;
     auth.state.pin_retries = MAX_PIN_RETRIES;
+    auth.state.pin_len_codepoints = codepoints;
     auth.state.commit(&mut auth.storage).map_err(|e| e.as_ctap())?;
-    auth.pin_token = None;
+    auth.clear_pin_token();
     empty_map(out)
 }
 
@@ -279,24 +312,29 @@ fn change_pin<S: Storage, P: Platform>(
     if !verify_pin_hash_enc(&auth.state.pin_hash, &keys.enc_key, pin_hash_enc)? {
         return Err(pin_failure(auth));
     }
-    let (padded, pin_len) = decrypt_new_pin(&keys.enc_key, new_pin_enc)?;
+    let (padded, pin_len, codepoints) =
+        decrypt_new_pin(&keys.enc_key, new_pin_enc, auth.state.min_pin_length)?;
 
     auth.state.pin_hash = pin_hash(&padded[..pin_len]);
     auth.state.pin_retries = MAX_PIN_RETRIES;
+    auth.state.pin_len_codepoints = codepoints;
+    auth.state.force_pin_change = false;
     auth.state.commit(&mut auth.storage).map_err(|e| e.as_ctap())?;
     // Changing the PIN invalidates existing PIN tokens.
-    auth.pin_token = None;
+    auth.clear_pin_token();
     empty_map(out)
 }
 
-fn get_pin_token<S: Storage, P: Platform>(
+/// Shared PIN proof for the two token subcommands: derives the session keys,
+/// verifies `pinUvAuthParam` over `pinHashEnc`, checks the PIN hash and
+/// resets the retry counter on success.
+fn verify_pin_for_token<S: Storage, P: Platform>(
     auth: &mut Authenticator<S, P>,
     protocol: Option<u64>,
     peer: Option<([u8; 32], [u8; 32])>,
     pin_param: Option<&[u8]>,
     pin_hash_enc: Option<&[u8]>,
-    out: &mut [u8],
-) -> CtapResult<usize> {
+) -> CtapResult<SessionKeys> {
     if !auth.state.pin_set {
         return Err(CtapError::PinNotSet);
     }
@@ -314,18 +352,69 @@ fn get_pin_token<S: Storage, P: Platform>(
         return Err(pin_failure(auth));
     }
     pin_success(auth)?;
+    if auth.state.force_pin_change {
+        return Err(CtapError::PinPolicyViolation);
+    }
+    Ok(keys)
+}
 
-    let mut token = [0u8; 32];
-    auth.platform.fill_random(&mut token);
-    auth.pin_token = Some(token);
-
+fn encrypt_token(
+    keys: &SessionKeys,
+    token: [u8; 32],
+    out: &mut [u8],
+) -> CtapResult<usize> {
     let mut token_enc = token;
     crypto::aes256_cbc_encrypt_zero_iv(&keys.enc_key, &mut token_enc)
         .map_err(|_| CtapError::Processing)?;
-
     let mut w = cbor::Writer::new(out);
     w.map(1).cbor()?;
     w.uint(2).cbor()?;
     w.bytes(&token_enc).cbor()?;
     Ok(w.len())
+}
+
+fn get_pin_token<S: Storage, P: Platform>(
+    auth: &mut Authenticator<S, P>,
+    protocol: Option<u64>,
+    peer: Option<([u8; 32], [u8; 32])>,
+    pin_param: Option<&[u8]>,
+    pin_hash_enc: Option<&[u8]>,
+    out: &mut [u8],
+    now_ms: u64,
+) -> CtapResult<usize> {
+    let keys = verify_pin_for_token(auth, protocol, peer, pin_param, pin_hash_enc)?;
+    let token = auth.issue_pin_token(perm::LEGACY_DEFAULT, None, now_ms);
+    encrypt_token(&keys, token, out)
+}
+
+/// 0x09 getPinUvAuthTokenUsingPinWithPermissions (CTAP 2.1 §6.5.5.7.2).
+#[allow(clippy::too_many_arguments)]
+fn get_pin_token_with_permissions<S: Storage, P: Platform>(
+    auth: &mut Authenticator<S, P>,
+    protocol: Option<u64>,
+    peer: Option<([u8; 32], [u8; 32])>,
+    pin_param: Option<&[u8]>,
+    pin_hash_enc: Option<&[u8]>,
+    permissions: Option<u64>,
+    rp_id: Option<&str>,
+    out: &mut [u8],
+    now_ms: u64,
+) -> CtapResult<usize> {
+    let permissions = permissions.map(|p| p as u32).ok_or(CtapError::MissingParameter)?;
+    if permissions == 0 {
+        return Err(CtapError::InvalidParameter);
+    }
+    if permissions & (perm::CM | perm::BE) != 0 {
+        return Err(CtapError::UnauthorizedPermission);
+    }
+    let rp_id_hash = match rp_id {
+        Some(id) => Some(crypto::sha256(id.as_bytes())),
+        None if permissions & (perm::MC | perm::GA) != 0 => {
+            return Err(CtapError::MissingParameter);
+        }
+        None => None,
+    };
+    let keys = verify_pin_for_token(auth, protocol, peer, pin_param, pin_hash_enc)?;
+    let token = auth.issue_pin_token(permissions, rp_id_hash, now_ms);
+    encrypt_token(&keys, token, out)
 }

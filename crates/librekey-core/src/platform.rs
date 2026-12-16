@@ -101,6 +101,11 @@ impl PinBuffer {
     pub fn is_empty(&self) -> bool {
         self.len == 0
     }
+
+    /// Number of Unicode code points (UTF-8 leading bytes) in the PIN.
+    pub fn char_count(&self) -> u8 {
+        self.as_bytes().iter().filter(|b| (*b & 0xC0) != 0x80).count() as u8
+    }
 }
 
 impl Drop for PinBuffer {

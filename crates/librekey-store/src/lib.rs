@@ -12,9 +12,9 @@
 //!
 //! # Layout
 //!
-//! The store occupies a [`STORE_BYTES`] (16 KiB) region of flash, split into
-//! two banks of [`BANK_PAGES`] pages each. Each bank is 8 KiB = two 4 KiB
-//! sectors, so sector-erase parts (ESP32-C3) erase a whole bank at once; a
+//! The store occupies a [`STORE_BYTES`] (8 KiB) region of flash, split into
+//! two banks of [`BANK_PAGES`] pages each. Each bank is 4 KiB = one 4 KiB
+//! sector on sector-erase parts (ESP32-C3), which erase a whole bank at once; a
 //! chip maps `offset` to its physical address (e.g. partition base + offset).
 //!
 //! A commit always appends to the *active* bank (the one that holds the
@@ -48,13 +48,14 @@ pub const FLASH_HEADER_SIZE: usize = FLASH_PAGE_SIZE - PAGE_PAYLOAD;
 const _: () = assert!(PAGE_SIZE == FLASH_PAGE_SIZE);
 const _: () = assert!(FLASH_HEADER_SIZE == 16);
 
-/// Pages per bank. 32 * 240 = 7680 bytes of snapshot capacity, enough for the
-/// core's 4096-byte maximum with headroom.
-pub const BANK_PAGES: usize = 32;
+/// Pages per bank. 16 * 240 = 3840 bytes of snapshot capacity, enough for the
+/// core's `MAX_STATE_LEN` (3328) with headroom; the bank is exactly one 4 KiB
+/// sector on ESP32-C3.
+pub const BANK_PAGES: usize = 16;
 pub const BANKS: usize = 2;
 /// Pages in the whole store region.
 pub const STORE_PAGES: usize = BANK_PAGES * BANKS;
-/// Total flash bytes reserved for the store (16 KiB).
+/// Total flash bytes reserved for the store (8 KiB).
 pub const STORE_BYTES: usize = STORE_PAGES * FLASH_PAGE_SIZE;
 /// Largest snapshot the store accepts.
 pub const STORE_CAPACITY: usize = BANK_PAGES * PAGE_PAYLOAD;
@@ -492,7 +493,7 @@ mod tests {
     use std::vec;
     use std::vec::Vec;
 
-    /// Host fake: 16 KiB of pages with CH32V203's 0xE339_E339 erased pattern.
+    /// Host fake: 8 KiB of pages with CH32V203's 0xE339_E339 erased pattern.
     /// Programming a non-erased page fails, mirroring NOR flash semantics.
     struct FakeFlash {
         pages: Vec<[u8; FLASH_PAGE_SIZE]>,
@@ -614,9 +615,9 @@ mod tests {
 
     #[test]
     fn exact_capacity_roundtrip() {
-        // 4096 bytes is the core maximum; also test byte counts on the
+        // STORE_CAPACITY covers the core maximum; also test byte counts on the
         // 240-byte flash page boundary and the full store capacity.
-        for len in [4096usize, 240, 480, STORE_CAPACITY] {
+        for len in [librekey_core::state::MAX_STATE_LEN, 240, 480, STORE_CAPACITY] {
             let data: Vec<u8> = (0..len).map(|i| (i % 251) as u8).collect();
             let mut s = FlashStore::new(FakeFlash::new());
             commit(&mut s, &data);
@@ -697,11 +698,11 @@ mod tests {
     #[test]
     fn bank_rotation_keeps_atomicity() {
         let mut s = FlashStore::new(FakeFlash::new());
-        // Each commit is 30 flash pages (7200 bytes) so two fit per bank and
+        // Each commit is 7 flash pages (1600 bytes) so two fit per bank and
         // the third forces a bank switch.
         let mut snapshots = Vec::new();
         for i in 0..12u8 {
-            let data: Vec<u8> = (0..7000)
+            let data: Vec<u8> = (0..1600)
                 .map(|j| i.wrapping_mul(31).wrapping_add(j as u8))
                 .collect();
             commit(&mut s, &data);
@@ -720,9 +721,9 @@ mod tests {
     #[test]
     fn power_loss_while_switching_bank_keeps_old_snapshot() {
         let mut s = FlashStore::new(FakeFlash::new());
-        // Fill bank 0 with a 30-page snapshot, then leave room for only one
+        // Fill bank 0 with a 14-page snapshot, then leave room for only one
         // more small commit which does not fit -> switch erases bank 1 first.
-        let big: Vec<u8> = (0..7000).map(|i| i as u8).collect();
+        let big: Vec<u8> = (0..3300).map(|i| i as u8).collect();
         commit(&mut s, &big);
         assert_eq!(read_all(&mut s), big);
 

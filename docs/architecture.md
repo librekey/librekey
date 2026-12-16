@@ -98,14 +98,14 @@ Concrete boards (`boards/*`) only wire pins and drivers:
 
 | Board crate | Chip crate | Wires | Board platform | Firmware |
 | --- | --- | --- | --- | --- |
-| `librekey-board-ch32v203-ref` | `librekey-ch32v203` (`ch32-hal`) | 128 KiB internal flash store (top 16 KiB), ADC-noise-seeded `Entropy`, 4×3 keypad PC0..PC3 × PC4..PC6, buttons PA0/PA2, SSD1306 OLED I2C1 PB8/PB9, LED PC13 | `KeypadOledPlatform` | `firmware/ch32v203` adds USB HID |
-| `librekey-board-esp32c3-devkit` | `librekey-esp32c3` (`esp-hal` 1.3) | 16 KiB `storage` flash partition (`FlashRegion`), hardware RNG, BOOT button GPIO9, USB Serial/JTAG console GPIO19/18 (logs + Passkey Entry) | `ButtonPlatform` | `firmware/esp32c3` adds native BLE |
+| `librekey-board-ch32v203-ref` | `librekey-ch32v203` (`ch32-hal`) | 128 KiB internal flash (8 KiB credential store at the top), ADC-noise-seeded `Entropy`, 4×3 keypad PC0..PC3 × PC4..PC6, buttons PA0/PA2, SSD1306 OLED I2C1 PB8/PB9, LED PC13 | `KeypadOledPlatform` | `firmware/ch32v203` adds USB HID |
+| `librekey-board-esp32c3-devkit` | `librekey-esp32c3` (`esp-hal` 1.3) | 8 KiB store in the 16 KiB `storage` flash partition (`FlashRegion`), hardware RNG, BOOT button GPIO9, USB Serial/JTAG console GPIO19/18 (logs + Passkey Entry) | `ButtonPlatform` | `firmware/esp32c3` adds native BLE |
 
 ### Chip ports
 
 | Crate | Chip | Transport | Notes |
 | --- | --- | --- | --- |
-| `chips/ch32v203` + `boards/ch32v203-ref` + `firmware/ch32v203` | WCH CH32V203RBT6 (RV32IMAC, 128 KiB flash) | USB HID (`embassy-usb` + `ch32-hal`) | board crate owns store + keypad/OLED/LED platform; firmware only adds USB HID; onboard PIN (`librekey-ui`), 16 KiB credential store |
+| `chips/ch32v203` + `boards/ch32v203-ref` + `firmware/ch32v203` | WCH CH32V203RBT6 (RV32IMAC, 128 KiB flash) | USB HID (`embassy-usb` + `ch32-hal`) | board crate owns store + keypad/OLED/LED platform; firmware only adds USB HID; onboard PIN (`librekey-ui`), 8 KiB credential store (2 banks × 16 pages, LKS3 state) |
 | `chips/esp32c3` + `boards/esp32c3-devkit` + `firmware/esp32c3` | Espressif ESP32-C3 (RV32IMC, 4 MiB flash, BLE 5.0 only, no USB-OTG) | BLE FIDO CTAP2 GATT service (`0xFFFD`) via `esp-radio` BLE controller + `trouble-host` 0.8; USB Serial/JTAG console | board crate owns partition lookup + store + BOOT button platform + console; firmware adds `NativeBle: BleBackend` + `BleSecurityPolicy`; shared `librekey-store`, hardware RNG; see `docs/esp32c3.md` |
 
 `librekey-ble` holds the backend-agnostic BLE pieces: `BleBackend` seam,
@@ -126,10 +126,14 @@ so far.
 
 ## Transport layer: CTAPHID (`authenticator.rs`)
 
-* 64-byte HID reports. Initialization packet: `CID(4) | CMD(1) | BCNT(2) |
-  payload(57)`; continuation packets carry `0x80 | seq`.
+* 64-byte HID reports, spec framing: initialization packet
+  `CID(4) | CMD|0x80 (1) | BCNT(2) | payload(57)`; continuation packets
+  `CID(4) | seq (1, bit 7 clear) | payload(59)` (seq wraps at `0x7F`).
+  Device responses use the same framing.
+* `CTAPHID_INIT` takes an 8-byte nonce and answers `nonce(8) | CID(4) |
+  protocol 2 | device version(3) | capabilities (CBOR)`.
 * Up to 4 channels, broadcast channel `0xFFFFFFFF` for `INIT`, `PING`.
-* `MAX_MSG = 1024` bytes inbound, `MAX_TX = 768` bytes outbound.
+* `MAX_MSG = 1024` bytes inbound, `MAX_TX = 1024` bytes outbound.
 * Responses are serialized in `tx_buf` and popped as 64-byte reports with
   `next_packet()`; the caller must drain them before feeding another host
   packet.

@@ -236,14 +236,9 @@ impl VirtualAuthenticator {
     /// Channels are per transport, so USB and BLE have independent CIDs.
     pub fn init_on(&mut self, transport: TransportId) -> Result<u32, HostError> {
         self.nonce_counter += 1;
-        let mut payload = Vec::with_capacity(12);
-        payload.extend_from_slice(&self.nonce_counter.to_be_bytes());
-        payload.extend_from_slice(&BROADCAST_CID.to_be_bytes());
+        let payload = self.nonce_counter.to_be_bytes();
         let resp = self.transact_on(transport, BROADCAST_CID, hid_cmd::INIT, &payload)?;
-        if resp.len() < 17 || resp[8..12] != self.nonce_counter.to_be_bytes()[..4] {
-            // nonce echo is checked loosely below for clarity
-        }
-        if resp.len() < 17 || resp[..8] != self.nonce_counter.to_be_bytes() {
+        if resp.len() < 17 || resp[..8] != payload {
             return Err(HostError::Malformed);
         }
         let cid = u32::from_be_bytes([resp[8], resp[9], resp[10], resp[11]]);
@@ -254,7 +249,6 @@ impl VirtualAuthenticator {
         Ok(cid)
     }
 
-    /// Send one CTAPHID message over USB and wait for the device's reply.
     pub fn transact(&mut self, cid: u32, cmd: u8, payload: &[u8]) -> Result<Vec<u8>, HostError> {
         self.transact_on(TransportId::Usb, cid, cmd, payload)
     }
@@ -303,7 +297,7 @@ impl VirtualAuthenticator {
         let first_len = payload.len().min(57);
         let mut pkt = [0u8; HID_PACKET_SIZE];
         pkt[..4].copy_from_slice(&cid.to_be_bytes());
-        pkt[4] = cmd;
+        pkt[4] = 0x80 | (cmd & 0x7f);
         pkt[5..7].copy_from_slice(&(payload.len() as u16).to_be_bytes());
         pkt[7..7 + first_len].copy_from_slice(&payload[..first_len]);
         packets.push(pkt);
@@ -312,7 +306,7 @@ impl VirtualAuthenticator {
         while off < payload.len() {
             let mut p = [0u8; HID_PACKET_SIZE];
             p[..4].copy_from_slice(&cid.to_be_bytes());
-            p[4] = 0x80 | (seq & 0x7f);
+            p[4] = seq & 0x7f;
             let n = (payload.len() - off).min(59);
             p[5..5 + n].copy_from_slice(&payload[off..off + n]);
             packets.push(p);
@@ -349,8 +343,8 @@ impl VirtualAuthenticator {
                 if pcid != cid && cid != BROADCAST_CID {
                     continue;
                 }
-                if out[4] & 0x80 == 0 {
-                    let pcmd = out[4];
+                if out[4] & 0x80 != 0 {
+                    let pcmd = out[4] & 0x7f;
                     let bcnt = u16::from_be_bytes([out[5], out[6]]) as usize;
                     if pcmd == hid_cmd::KEEPALIVE {
                         if bcnt >= 1 {

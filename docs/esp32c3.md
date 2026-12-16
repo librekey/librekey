@@ -63,7 +63,7 @@ crates/
 chips/
   esp32c3/           librekey-esp32c3:
                      store.rs   re-exports librekey-store with C3 geometry
-                                (SECTOR_SIZE 4096, STORE_BYTES 16 KiB)
+                                (SECTOR_SIZE 4096, STORE_BYTES 8 KiB)
                      hw.rs      Entropy (hardware RNG) + HwFlash (FlashRegion
                                 -> PageFlash, 4 KiB sector erase)
                      ble.rs     FidoService/FidoServer GATT + NativeBle
@@ -163,14 +163,11 @@ On the BLE link the host speaks the FIDO CTAP2-over-BLE framing
    CTAP error byte `0x2D`).
 5. `reset()` clears the bridge state on disconnect.
 
-> **Known issue (pre-existing, not changed here):** `librekey-core`'s
-> `CtapHidLink` uses the *opposite* bit convention from the CTAPHID spec
-> (initial command packets carry the bare command value, continuation
-> packets carry `0x80 | seq`; the spec sets bit 7 on the initial command and
-> clears it on continuations). `CtapBleBridge` adapts to the core's internal
-> convention. This does not affect BLE hosts (they never see CTAPHID), but it
-> may break USB-HID interoperability with real OS/browser hosts — worth a
-> separate fix/decision.
+> **CTAPHID framing:** `librekey-core` now follows the CTAPHID spec
+> (initial packet command byte has bit 7 set, continuation packets carry the
+> 7-bit sequence number, `INIT` payload is the 8-byte nonce). `CtapBleBridge`
+> uses the same framing end to end, so the 64-byte reports passed between the
+> bridge and `Router` are spec-shaped.
 
 ## Security and pairing
 
@@ -244,12 +241,14 @@ ESP-IDF partition table (4 MiB flash, offset `0x8000` as expected by the
 | `nvs` | data / nvs | 0x9000 | 0x4000 | unused |
 | `phy_init` | data / phy | 0xd000 | 0x1000 | RF calibration |
 | `factory` | app / factory | 0x10000 | 0x200000 (2 MiB) | firmware |
-| `storage` | custom `0x40`/`0x00` | next free (0x210000) | 0x4000 (16 KiB) | credential store |
+| `storage` | custom `0x40`/`0x00` | next free (0x210000) | 0x4000 (16 KiB, 8 KiB used) | credential store |
 
 The credential store uses the shared `librekey-store` two-bank format: 2 banks
-× 32 pages × 256 B = 16 KiB; each bank is two 4 KiB sectors, so `HwFlash`
-erases the inactive bank's sector pair per page-erase request (only the
-inactive bank is ever erased, so the active snapshot stays intact).
+× 16 pages × 256 B = 8 KiB; each bank is exactly one 4 KiB sector, so `HwFlash`
+erases the inactive bank's sector per page-erase request (only the inactive
+bank is ever erased, so the active snapshot stays intact). The partition is
+still sized 16 KiB.
+
 
 ## Build and flash
 
@@ -356,7 +355,7 @@ hard-coded to C3:
   pins (C3: GPIO9 / GPIO19,GPIO18; C6 has USB Serial/JTAG on GPIO12/13 and
   BOOT on GPIO9; C2 has UART0 console instead of USB Serial/JTAG).
 * Flash/partition sizes differ (C2 has 4 MiB max, C6 4–8 MiB); keep the
-  `storage` partition at least `STORE_BYTES` (16 KiB) and aligned to 4 KiB.
+  `storage` partition at least `STORE_BYTES` (8 KiB) and aligned to 4 KiB.
 * BLE controller (`esp-radio::ble::controller::BleConnector`) and trouble-host
   are chip-independent; the `stack-memory`/packet-pool sizing should be
   re-checked per chip.

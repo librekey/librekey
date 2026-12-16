@@ -25,7 +25,7 @@ Two hardware targets are supported:
 crates/
   librekey-core/     Portable no_std FIDO2/CTAP2 core (CBOR, P-256, AES, SHA-256,
                      CTAPHID link + Router, CTAP2 commands, PIN protocols 1 & 2
-                     and onboard PIN (LKS2), credential table, snapshot state)
+                     and onboard PIN (LKS3 state snapshot), credential table, snapshot state)
   librekey-store/    Shared two-bank snapshot flash credential store (no_std,
                      host-tested with NOR-semantics fake flash)
   librekey-ble/      Backend-agnostic BLE building blocks (BleBackend seam,
@@ -56,7 +56,7 @@ boards/
                      flash store, ADC-jitter entropy, 4x3 keypad PC0..PC6,
                      buttons PA0/PA2, SSD1306 OLED I2C1 PB8/PB9, LED PC13 and
                      a KeypadOledPlatform (onboard PIN, settings menu)
-  esp32c3-devkit/    ESP32-C3 devkit board: partition lookup + 16 KiB
+  esp32c3-devkit/    ESP32-C3 devkit board: partition lookup + 8 KiB
                      `storage` FlashStore, BOOT button GPIO9 ButtonPlatform,
                      USB Serial/JTAG console GPIO19/18 (logs + Passkey Entry)
 firmware/
@@ -75,16 +75,20 @@ docs/                Architecture, porting guide, CH32V203 notes, design,
 | Area | Support |
 | --- | --- |
 | Transport | CTAPHID over 64-byte HID reports: INIT, PING, MSG, LOCK, WINK, CBOR, CANCEL, ERROR, KEEPALIVE |
-| CTAP2 | `authenticatorGetInfo`, `authenticatorMakeCredential`, `authenticatorGetAssertion`, `authenticatorGetNextAssertion`, `authenticatorClientPIN` (protocols 2 and 1), `authenticatorReset` |
-| Credentials | ES256 (`-7`) with P-256 / SHA-256, stateless credentials in the credential ID, resident (discoverable) credentials up to 16, `excludeList` / `allowList` |
-| Extensions | `credProtect` levels 1–3 |
-| PIN | 8 retries, `getPINRetries`, `getKeyAgreement`, `setPIN`, `changePIN`, `getPINToken`, protocol 1 (AES-256-CBC) and protocol 2 (HKDF + AES-256-CBC, `pinUvAuthProtocols = [2, 1]`) |
-| Attestation | `none` (packed/FIDO attestation not implemented yet) |
-| Storage | Atomic snapshot commits (power loss safe), 4096-byte max snapshot |
+| CTAP2 | `authenticatorGetInfo`, `authenticatorMakeCredential`, `authenticatorGetAssertion`, `authenticatorGetNextAssertion`, `authenticatorClientPIN` (protocols 2 and 1), `authenticatorReset`, `authenticatorLargeBlobs` (0x0C), `authenticatorConfig` (0x0D, `toggleAlwaysUv` / `setMinPINLength`) |
+| Credentials | ES256 (`-7`) with P-256 / SHA-256, stateless credentials in the credential ID, resident (discoverable) credentials up to 8, `excludeList` / `allowList`; resident credentials share a global signature counter, non-resident ones keep per-credential counters |
+| Extensions | `credProtect` levels 1–3, `hmac-secret` (PIN protocol 1/2, one or two 32-byte salts), `credBlob` (≤32 bytes), `largeBlobKey`, `minPinLength` (only for RP IDs whitelisted by `setMinPINLength`) |
+| PIN | 8 retries, `getPINRetries`, `getKeyAgreement`, `setPIN`, `changePIN`, `getPINToken`, `getPinUvAuthTokenUsingPinWithPermissions` (0x09; permission bits mc/ga/cm/be/lbw/acfg, RP-ID binding, 30 s idle timeout, permissions reduced to `lbw` after UP), protocol 1 (AES-256-CBC) and protocol 2 (HKDF + AES-256-CBC, `pinUvAuthProtocols = [2, 1]`) |
+| Attestation | `packed` self-attestation (ES256 signed by the credential key; no device-unique batch certificate yet) |
+| Large blobs | Serialized large-blob array persisted in state (max 1024 bytes, chunked get/set with integrity check), `getInfo` option `largeBlobs=true` |
+| Storage | Atomic snapshot commits (power loss safe), LKS3 snapshot, 3328-byte max snapshot in an 8 KiB two-bank store |
 | User presence | Non-blocking poll with CTAPHID keepalives every 100 ms and a 30 s timeout |
 
-Not implemented yet: `hmac-secret`, `largeBlobs`, `credBlob`, `minPinLength`
-extension, attestation statements, `authenticatorConfig`, `getPinUvAuthTokenUsingPinWithPermissions` (only the basic PIN token is issued). See `docs/roadmap.md`.
+Not implemented yet: device-unique attestation certificates (basic/packed
+`x5c`), enterprise attestation (`enableEnterpriseAttestation` returns
+`INVALID_PARAMETER`), built-in-UV PIN token subcommands (0x06/0x07 return
+`UNSUPPORTED_OPTION`), and individually-attested credential IDs / ephemeral
+secrets (optional CTAP 2.1 refinements). See `docs/roadmap.md`.
 
 ## Try it on the host
 
@@ -192,8 +196,8 @@ proxy with `CARGO_NET_GIT_FETCH_WITH_CLI=true` and `HTTPS_PROXY=...`.
 | --- | --- |
 | MCU | CH32V203RBT6: RV32IMAC QingKe V4B, 128 KiB flash, 64 KiB SRAM |
 | Clock | 96 MHz from internal HSI; USB 48 MHz via PLL |
-| Code region | 0x00000000..0x0001C000 (112 KiB) |
-| Credential store | 0x0801C000..0x08020000 (16 KiB, 2 banks × 32 pages of 256 B) |
+| Code region | 0x00000000..0x0001E000 (120 KiB) |
+| Credential store | 0x0801E000..0x08020000 (8 KiB, 2 banks × 16 pages of 256 B) |
 | USB | PA11 (D−), PA12 (D+), HID usage page 0xF1D0 usage 0x01, 64-byte IN/OUT reports |
 | Button (UP) | PA0, active high, internal pull-down |
 | LED | PC13, active low (blinks while waiting for touch / during WINK) |

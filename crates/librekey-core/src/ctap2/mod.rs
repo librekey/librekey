@@ -7,8 +7,10 @@
 //! [`crate::Authenticator::tick`].
 
 pub(crate) mod client_pin;
+pub(crate) mod config;
 pub(crate) mod get_assertion;
 pub(crate) mod get_info;
+pub(crate) mod large_blobs;
 pub(crate) mod make_credential;
 
 use crate::authenticator::{Authenticator, Operation, Origin, Outcome, Pending};
@@ -23,6 +25,8 @@ pub const CMD_GET_INFO: u8 = 0x04;
 pub const CMD_CLIENT_PIN: u8 = 0x06;
 pub const CMD_RESET: u8 = 0x07;
 pub const CMD_GET_NEXT_ASSERTION: u8 = 0x08;
+pub const CMD_LARGE_BLOBS: u8 = 0x0C;
+pub const CMD_CONFIG: u8 = 0x0D;
 
 /// AAGUID reported by getInfo. Placeholder for the open-source project; a
 /// production product must register its own UUID with the FIDO Alliance.
@@ -243,12 +247,20 @@ impl<S: Storage, P: Platform> Authenticator<S, P> {
             CMD_GET_NEXT_ASSERTION => Outcome::Done(get_assertion::next_assertion(self, data, body)?),
             CMD_CLIENT_PIN => {
                 self.last_assertion = None;
-                Outcome::Done(client_pin::handle(self, data, body)?)
+                Outcome::Done(client_pin::handle(self, data, body, now_ms)?)
             }
             CMD_RESET => {
                 self.last_assertion = None;
                 self.start_reset(origin, now_ms);
                 Outcome::Pending
+            }
+            CMD_LARGE_BLOBS => {
+                self.last_assertion = None;
+                Outcome::Done(large_blobs::handle(self, data, body, now_ms)?)
+            }
+            CMD_CONFIG => {
+                self.last_assertion = None;
+                Outcome::Done(config::handle(self, data, body, now_ms)?)
             }
             _ => return Err(CtapError::InvalidCommand),
         };

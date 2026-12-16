@@ -2,14 +2,14 @@
 
 use super::*;
 use crate::authenticator::{
-    Authenticator, Operation, Origin, Outcome, Pending, PinStage, UP_TIMEOUT_MS, UvResume,
+    Authenticator, Operation, Origin, Outcome, Pending, PinStage, UP_TIMEOUT_MS, UvResume, perm,
 };
 use crate::crypto;
 use crate::error::{CtapError, CtapResult};
 use crate::platform::Platform;
 use crate::state::{
-    CRED_FLAG_RK, CRED_PROTECT_SHIFT, MAX_CREDENTIALS, MAX_USER_DISPLAY_NAME_LEN, MAX_USER_ID_LEN,
-    MAX_USER_NAME_LEN, StoredCredential,
+    CRED_FLAG_CRED_BLOB, CRED_FLAG_RK, CRED_PROTECT_SHIFT, MAX_CRED_BLOB_LEN, MAX_CREDENTIALS,
+    MAX_USER_DISPLAY_NAME_LEN, MAX_USER_ID_LEN, MAX_USER_NAME_LEN, StoredCredential,
 };
 use crate::storage::Storage;
 
@@ -23,9 +23,19 @@ pub(crate) struct PendingMakeCredential {
     pub rp_id: [u8; 64],
     pub cred_id: [u8; 32],
     pub private_key: [u8; 32],
+    pub client_data_hash: [u8; 32],
     pub rk: bool,
     pub cred_protect: u8,
     pub uv: bool,
+    /// A pinUvAuthToken authenticated this request (permissions shrink after UP).
+    pub token_used: bool,
+    pub hmac_secret: bool,
+    pub cred_blob_requested: bool,
+    pub cred_blob_ok: bool,
+    pub cred_blob_len: u8,
+    pub cred_blob: [u8; MAX_CRED_BLOB_LEN],
+    pub large_blob_key: bool,
+    pub min_pin_length: bool,
     pub user_id_len: u8,
     pub user_id: [u8; MAX_USER_ID_LEN],
     pub user_name_len: u8,
@@ -76,6 +86,13 @@ pub(crate) fn start<S: Storage, P: Platform>(
     let mut uv_req = false;
     let mut pin_param: Option<&[u8]> = None;
     let mut pin_protocol: Option<u64> = None;
+    let mut hmac_secret = false;
+    let mut cred_blob_requested = false;
+    let mut cred_blob_ok = false;
+    let mut cred_blob_len = 0u8;
+    let mut cred_blob = [0u8; MAX_CRED_BLOB_LEN];
+    let mut large_blob_key = false;
+    let mut min_pin_length = false;
 
     while let Some(key) = it.next_key()? {
         match key {
@@ -228,6 +245,31 @@ pub(crate) fn start<S: Storage, P: Platform>(
                             }
                             cred_protect = v as u8;
                         }
+                        Key::Text("hmac-secret") => {
+                            hmac_secret = sub.r.peek_type().map(|t| t.is_simple()).unwrap_or(false)
+                                && sub.r.read_bool().cbor()?;
+                        }
+                        Key::Text("credBlob") => {
+                            cred_blob_requested = true;
+                            if sub.r.peek_type().map(|t| t.is_bytes()).unwrap_or(false) {
+                                let b = sub.r.read_bytes().cbor()?;
+                                if b.len() <= MAX_CRED_BLOB_LEN {
+                                    cred_blob_ok = true;
+                                    cred_blob_len = b.len() as u8;
+                                    cred_blob[..b.len()].copy_from_slice(b);
+                                }
+                            } else {
+                                sub.skip_value()?;
+                            }
+                        }
+                        Key::Text("largeBlobKey") => {
+                            large_blob_key = sub.r.peek_type().map(|t| t.is_simple()).unwrap_or(false)
+                                && sub.r.read_bool().cbor()?;
+                        }
+                        Key::Text("minPinLength") => {
+                            min_pin_length = sub.r.peek_type().map(|t| t.is_simple()).unwrap_or(false)
+                                && sub.r.read_bool().cbor()?;
+                        }
                         _ => sub.skip_value()?,
                     }
                 }
@@ -267,6 +309,9 @@ pub(crate) fn start<S: Storage, P: Platform>(
     if exclude_overflow {
         return Err(CtapError::LimitExceeded);
     }
+    if large_blob_key && !rk {
+        return Err(CtapError::InvalidOption);
+    }
 
     // excludeList: an existing credential for this RP means "already registered".
     for e in &exclude[..exclude_count] {
@@ -281,7 +326,10 @@ pub(crate) fn start<S: Storage, P: Platform>(
 
     // User verification: a valid pinUvAuthParam authenticates the request;
     // in internal-PIN mode a `uv: true` request is verified on the device.
+    // With alwaysUv enabled, every request behaves as if uv were true.
+    let uv_req = uv_req || auth.state.always_uv;
     let mut local_uv = false;
+    let mut token_used = false;
     let uv = match pin_param {
         Some(param) => {
             let proto = pin_protocol.ok_or(CtapError::MissingParameter)?;
@@ -291,19 +339,21 @@ pub(crate) fn start<S: Storage, P: Platform>(
             if !auth.state.pin_set {
                 return Err(CtapError::PinNotSet);
             }
-            let token = auth.pin_token.ok_or(CtapError::PinAuthInvalid)?;
-            if !verify_pin_uv_auth(proto as u8, &token, &client_data_hash, param) {
-                return Err(CtapError::PinAuthInvalid);
-            }
+            auth.verify_pin_uv_auth(
+                proto as u8,
+                &client_data_hash,
+                param,
+                perm::MC,
+                Some(&rp_id_hash),
+                now_ms,
+            )?;
+            token_used = true;
             true
         }
         None if uv_req => {
             if auth.state.uv_internal() {
                 if auth.state.pin_retries == 0 {
                     return Err(CtapError::PinBlocked);
-                }
-                if pin_param.is_some() {
-                    return Err(CtapError::PinAuthInvalid);
                 }
                 local_uv = true;
                 true
@@ -332,9 +382,18 @@ pub(crate) fn start<S: Storage, P: Platform>(
         rp_id: rp_id_display,
         cred_id,
         private_key,
+        client_data_hash,
         rk,
         cred_protect,
         uv,
+        token_used,
+        hmac_secret,
+        cred_blob_requested,
+        cred_blob_ok,
+        cred_blob_len,
+        cred_blob,
+        large_blob_key,
+        min_pin_length,
         user_id_len,
         user_id,
         user_name_len,
@@ -371,7 +430,7 @@ pub(crate) fn start<S: Storage, P: Platform>(
     Ok(Outcome::Pending)
 }
 
-/// Called once the user confirmed presence: sign nothing (attestation "none"),
+/// Called once the user confirmed presence: emit a packed self-attestation,
 /// persist the credential and emit the makeCredential response.
 pub(crate) fn finish<S: Storage, P: Platform>(
     auth: &mut Authenticator<S, P>,
@@ -379,6 +438,10 @@ pub(crate) fn finish<S: Storage, P: Platform>(
     out: &mut [u8],
 ) -> CtapResult<usize> {
     let (x, y) = crypto::public_key_xy(&pm.private_key).map_err(|_| CtapError::Processing)?;
+
+    // Discoverable credentials report the global signature counter; other
+    // credentials start at 0 (CTAP 2.1 §6.1).
+    let sign_count = if pm.rk { auth.state.global_sign_count } else { 0 };
 
     // authData = rpIdHash || flags || signCount || attestedCredentialData
     let mut auth_data = [0u8; 192];
@@ -391,7 +454,7 @@ pub(crate) fn finish<S: Storage, P: Platform>(
     }
     auth_data[n] = flags;
     n += 1;
-    auth_data[n..n + 4].copy_from_slice(&0u32.to_be_bytes()); // initial signCount
+    auth_data[n..n + 4].copy_from_slice(&sign_count.to_be_bytes());
     n += 4;
     auth_data[n..n + 16].copy_from_slice(&AAGUID);
     n += 16;
@@ -406,6 +469,15 @@ pub(crate) fn finish<S: Storage, P: Platform>(
     }
     let auth_data = &auth_data[..n];
 
+    // Packed self-attestation: signature by the credential key over
+    // authenticatorData || clientDataHash (no x5c).
+    let mut att_msg = [0u8; 224];
+    att_msg[..n].copy_from_slice(auth_data);
+    att_msg[n..n + 32].copy_from_slice(&pm.client_data_hash);
+    let mut att_sig = [0u8; crypto::DER_SIG_MAX_LEN];
+    let att_sig_len = crypto::sign_der(&pm.private_key, &att_msg[..n + 32], &mut att_sig)
+        .map_err(|_| CtapError::Processing)?;
+
     // Persist the credential before telling the platform about it.
     let mut cred = StoredCredential::default();
     cred.cred_id = pm.cred_id;
@@ -414,7 +486,14 @@ pub(crate) fn finish<S: Storage, P: Platform>(
     cred.sign_count = 0;
     cred.seq = auth.state.next_seq;
     cred.flags = (if pm.rk { CRED_FLAG_RK } else { 0 })
-        | ((pm.cred_protect & 0x03) << CRED_PROTECT_SHIFT);
+        | ((pm.cred_protect & 0x03) << CRED_PROTECT_SHIFT)
+        | (if pm.cred_blob_requested && pm.cred_blob_ok { CRED_FLAG_CRED_BLOB } else { 0 });
+    cred.cred_blob_len = if pm.cred_blob_requested && pm.cred_blob_ok {
+        pm.cred_blob_len
+    } else {
+        0
+    };
+    cred.cred_blob = pm.cred_blob;
     cred.user_id_len = pm.user_id_len;
     cred.user_id = pm.user_id;
     cred.user_name_len = pm.user_name_len;
@@ -429,27 +508,50 @@ pub(crate) fn finish<S: Storage, P: Platform>(
         auth.state.next_seq = auth.state.next_seq.wrapping_sub(1);
         return Err(e.as_ctap());
     }
+    if pm.token_used {
+        auth.pin_token_after_up();
+    }
 
-    // Response: { 1: fmt "none", 2: authData, 3: attStmt {} }
+    let min_pin_out = pm.min_pin_length
+        && auth.state.min_pin_length_allowed_for(&pm.rp_id_hash);
+    let ext_entries = usize::from(pm.hmac_secret)
+        + usize::from(pm.cred_blob_requested)
+        + usize::from(min_pin_out);
+    let entries = 3 + usize::from(pm.large_blob_key) + usize::from(ext_entries > 0);
+
+    // Response: { 1: fmt "packed", 2: authData, 3: attStmt,
+    //             5?: largeBlobKey, 6?: unsignedExtensionOutputs }
     let mut w = crate::cbor::Writer::new(out);
-    w.map(3).cbor()?;
+    w.map(entries).cbor()?;
     w.uint(1).cbor()?;
-    w.text("none").cbor()?;
+    w.text("packed").cbor()?;
     w.uint(2).cbor()?;
     w.bytes(auth_data).cbor()?;
     w.uint(3).cbor()?;
-    w.map(0).cbor()?;
+    w.map(2).cbor()?;
+    w.text("alg").cbor()?;
+    w.int(-7).cbor()?;
+    w.text("sig").cbor()?;
+    w.bytes(&att_sig[..att_sig_len]).cbor()?;
+    if pm.large_blob_key {
+        w.uint(5).cbor()?;
+        w.bytes(&crypto::large_blob_key(&pm.private_key)).cbor()?;
+    }
+    if ext_entries > 0 {
+        w.uint(6).cbor()?;
+        w.map(ext_entries).cbor()?;
+        if pm.cred_blob_requested {
+            w.text("credBlob").cbor()?;
+            w.bool(pm.cred_blob_ok).cbor()?;
+        }
+        if pm.hmac_secret {
+            w.text("hmac-secret").cbor()?;
+            w.bool(true).cbor()?;
+        }
+        if min_pin_out {
+            w.text("minPinLength").cbor()?;
+            w.uint(auth.state.min_pin_length as u64).cbor()?;
+        }
+    }
     Ok(w.len())
-}
-
-/// `pinUvAuth(protocol, key, msg)` (CTAP 2.1 §6.5.7): protocol 1 truncates the
-/// HMAC to 16 bytes, protocol 2 returns the full 32-byte HMAC.
-pub(crate) fn pin_uv_auth(_protocol: u8, key: &[u8], msg: &[u8]) -> [u8; 32] {
-    crypto::hmac_sha256(key, msg)
-}
-
-pub(crate) fn verify_pin_uv_auth(protocol: u8, key: &[u8], msg: &[u8], param: &[u8]) -> bool {
-    let expected = pin_uv_auth(protocol, key, msg);
-    let want = if protocol == 1 { 16 } else { 32 };
-    param.len() == want && crypto::ct_eq(&expected[..want], param)
 }

@@ -326,7 +326,7 @@ FidoFrameAssembler → CtapBleBridge ──(内部 64B CTAPHID 报告)──> Ro
 
 * 公共层 `librekey-ble::fido`（`no_std`、host 单测）提供 `FidoFrameAssembler` / `FidoFrameSplitter` 与 `CtapBleBridge`。两种 BLE 后端（伴生/内置）共用这套帧层，CH32V203 的伴生链路（§5.2）则把 GATT 层放到伴生 MCU，主控侧继续传 64 字节 CTAPHID 报告。
 * `CtapBleBridge` 不改 `librekey-core`：每次连接 `link_up()` 先向 `Router` 发一次合成 CTAPHID `INIT` 取回 CID；之后主机 `MSG` ↔ CTAPHID `CBOR(0x10)`、`CANCEL` ↔ CTAPHID `CANCEL(0x11)`、`KEEPALIVE` 状态映射（1=处理中，2=需要触摸）、`ERROR` 映射（`0x3F`→`0xBF`，CTAPHID `MSG_CANCELED 0x2D` 映射为载荷 `[0x2D]` 的 `MSG` 帧）；`PING` 由 bridge 本地回显。断连 `reset()` 清桥状态。
-* **已知疑点**：`librekey-core` 的 CTAPHID 内部约定（`CtapHidLink`：初始命令包用裸命令值，续包用 `0x80|seq`）与 CTAPHID 规范相反（规范初始命令包 bit7=1，续包 seq bit7=0）。BLE 主机看不到 CTAPHID，不受影响；但真实 USB 主机互操作可能受影响，待单独决策是否修 core。bridge 按 core 的内部约定适配。
+* **已修正**：`librekey-core` 的 CTAPHID 帧约定已与规范一致（初始包命令字节 bit7=1、续包 seq bit7=0、`INIT` 负载为 8 字节 nonce），`CtapBleBridge` 与 host 测试同步更新。
 * `maxMsgSize` 仍为 1024；keepalive 100 ms；BLE 连接间隔/MTU 由主机协商，分片大小取 `min(ATT_MTU-3, 512)`。
 
 ### 5.5 BLE 安全与隐私策略（公共策略层，两个后端都强制执行）

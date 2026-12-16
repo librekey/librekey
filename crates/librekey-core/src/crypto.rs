@@ -106,6 +106,20 @@ pub fn pin_protocol2_aes_key(ecdh_x: &[u8; 32]) -> [u8; 32] {
 }
 
 /// Constant-time comparison for secrets / MACs.
+/// Per-credential secret used by the hmac-secret extension. Derived from the
+/// credential key with a domain label so it needs no extra state; the UV and
+/// non-UV variants are independent (CTAP 2.1 §12.5).
+pub fn hmac_secret_random(private_key: &[u8; 32], uv: bool) -> [u8; 32] {
+    let label: &[u8] = if uv { b"librekey hmac-secret uv" } else { b"librekey hmac-secret" };
+    hmac_sha256(private_key, label)
+}
+
+/// largeBlobKey of a credential (CTAP 2.1 §12.6), derived from the key so it
+/// cannot be obtained through the hmac-secret extension with a fixed salt.
+pub fn large_blob_key(private_key: &[u8; 32]) -> [u8; 32] {
+    hmac_sha256(private_key, b"librekey largeBlobKey")
+}
+
 pub fn ct_eq(a: &[u8], b: &[u8]) -> bool {
     if a.len() != b.len() {
         return false;
@@ -187,13 +201,39 @@ pub fn public_key_xy(scalar: &[u8; 32]) -> Result<([u8; 32], [u8; 32]), CryptoEr
 pub fn sign_der(scalar: &[u8; 32], msg: &[u8], out: &mut [u8]) -> Result<usize, CryptoError> {
     let sk = SigningKey::from_slice(scalar).map_err(|_| CryptoError::InvalidKey)?;
     let sig: p256::ecdsa::Signature = sk.sign(msg);
-    let der = sig.to_der();
-    let bytes = der.as_bytes();
-    if bytes.len() > out.len() {
+    // Encode r || s as an ASN.1 DER SEQUENCE of two INTEGERs directly; this
+    // keeps the DER codec crates out of the firmware image.
+    let raw = sig.to_bytes();
+    if out.len() < 72 {
         return Err(CryptoError::BufferFull);
     }
-    out[..bytes.len()].copy_from_slice(bytes);
-    Ok(bytes.len())
+    out[0] = 0x30;
+    let r = der_integer(&raw[..32], &mut out[2..])?;
+    let s = der_integer(&raw[32..], &mut out[2 + r..])?;
+    out[1] = (r + s) as u8; // at most 70, fits in the short form
+    Ok(2 + r + s)
+}
+
+/// Write `v` (big-endian, may have leading zeros) as a DER INTEGER and return
+/// the number of bytes written.
+fn der_integer(v: &[u8], out: &mut [u8]) -> Result<usize, CryptoError> {
+    let mut i = 0;
+    while i + 1 < v.len() && v[i] == 0 {
+        i += 1;
+    }
+    let v = &v[i..];
+    let pad = usize::from(v[0] & 0x80 != 0);
+    let n = 2 + pad + v.len();
+    if out.len() < n {
+        return Err(CryptoError::BufferFull);
+    }
+    out[0] = 0x02;
+    out[1] = (pad + v.len()) as u8;
+    if pad != 0 {
+        out[2] = 0;
+    }
+    out[2 + pad..n].copy_from_slice(v);
+    Ok(n)
 }
 
 /// ECDH over P-256: returns the 32-byte x-coordinate of the shared point.

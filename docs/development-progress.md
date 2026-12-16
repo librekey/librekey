@@ -24,8 +24,9 @@
 | 手绘风格（sketch） | ✅ 已完成（架构图与 CH32 sketch 预览已渲染检查） | `fd8dd76` | 新主题 `sketch`（别名 `handdraw/handdrawn/hand/doodle/notebook`）：暖色纸张 + 点阵网格、手写字体栈、图形层 `feTurbulence`+`feDisplacementMap` 抖动滤镜、文字独立 labels 层不畸变；`just schematics-styles` 额外输出 `styles/ch32v203-ref-schematic-sketch.{svg,png}` |
 | 8-bit 像素风格（pixel） | ✅ 已完成（架构图与 CH32 pixel 预览已渲染检查） | `0a0adfc` | 新主题 `pixel`（别名 `8bit/8-bit/pixelart/pixel-art/nes/retro/arcade`）：NES 风深色调色板、像素棋盘格背景、阶梯缺角矩形、纯黑硬投影、方块端点/箭头、像素字体栈、粗描边街机边框；`just schematics-styles` 额外输出 `styles/ch32v203-ref-schematic-pixel.{svg,png}` |
 | 文档主图切换 8-bit 像素风 | ✅ 已完成（三张文档主图已按 pixel 重渲染检查） | `2a69a21` | 三份 `docs/schematics/*.kdl` 根节点写入 `style="pixel"`；`just schematics` 产出 pixel 版 `ch32v203-ref-schematic` / `esp32c3-devkit-schematic` / `architecture-overview` 主图；渲染器未写 style 时默认主题仍为 `paper`，其余样式对照仍在 `docs/schematics/styles/` |
+| CTAP 2.1 协议能力补全：权限令牌、扩展、largeBlobs、config、attestation | ✅ 已完成（host 测试全过；两固件编译链接通过） | 未提交（工作区） | `PinUvAuthToken` 权限模型（0x09 权限位/绑定/30 s 超时/UP 后降为 lbw）；hmac-secret / credBlob / largeBlobKey / minPinLength 扩展；`authenticatorLargeBlobs`（0x0C）；`authenticatorConfig`（0x0D：toggleAlwaysUv、setMinPINLength）；packed 自证明；常驻凭据全局签名计数；状态快照 LKS3；存储缩到 8 KiB、凭据槽 8 个、代码区 120 KiB 以容纳功能；新增 4 项 flows 集成测试 |
 
-最新测试计数：core 14、host 32（flows 11 + ui_pin 10 + router 5 + ble_frames 6）、ch32v203 10、librekey-store 10、librekey-ble 20（packet/policy/frame 11 + fido 9）、librekey-ui 17、librekey-board 17（button_platform 6 + keypad_oled_platform 11）、board-ch32v203-ref 1、board-esp32c3-devkit 1、librekey-schematic 16（KDL 解析 3 + 主题 2 + SVG 渲染/样式 10 + 仓库 KDL 7 样式回归 1），共 **128** 项，全部通过（`cargo test --workspace --offline --exclude librekey-fw-esp32c3`；ESP32-C3 固件为 RISC-V `no_main` 且 `esp-hal` 与 `ch32-hal` 的 `critical-section` restore-state feature 冲突，host 测试需排除）。
+最新测试计数：core 14、host 37（flows 16 + ui_pin 10 + router 5 + ble_frames 6）、ch32v203 10、librekey-store 10、librekey-ble 20（packet/policy/frame 11 + fido 9）、librekey-ui 17、librekey-board 17（button_platform 6 + keypad_oled_platform 11）、board-ch32v203-ref 1、board-esp32c3-devkit 1、librekey-schematic 17（KDL 解析 3 + 主题 2 + SVG 渲染/样式 11 + 仓库 KDL 7 样式回归 1），共 **133** 项，全部通过（`cargo test --workspace --offline --exclude librekey-fw-esp32c3`；ESP32-C3 固件为 RISC-V `no_main` 且 `esp-hal` 与 `ch32-hal` 的 `critical-section` restore-state feature 冲突，host 测试需排除）。
 
 ## 各阶段完成内容
 
@@ -93,7 +94,7 @@
   * 启动：`ClockConfig`（`CpuClock::max` + `BleLpClkConfig::Xtal`）、64 KiB `esp_alloc` 堆、`esp_rtos::start(timg0.timer0)`、`Flash` 放入 `StaticCell` 读取分区表找到 `storage` 分区、`UsbSerialJtag` 异步控制台（GPIO19/18）、`BleConnector::new(peripherals.BT, Config::default().with_modem_sleep(false))` + `ExternalController::<_,1>::new`、硬件 RNG 生成静态随机地址（最高两位置位）。
   * 构建：`firmware/esp32c3/build.rs` 给 bin 加 `-Tlinkall.x`（`esp-bootloader-esp-idf` 负责渲染 memory.x/链接脚本到 OUT_DIR）。依赖要点：`esp-backtrace` 需 `println`+`panic-handler`，`esp-println` 需 `jtag-serial`，`esp-bootloader-esp-idf` 需 `unstable-hal`。
 * **文档**：新增 [`esp32c3.md`](esp32c3.md)；更新 [`design-input-pin-ble.md`](design-input-pin-ble.md) §5.1/§5.3/§5.4/§8/§9；`architecture.md`、`roadmap.md`、`README.md`、`ch32v203.md` 同步。
-* **已知限制**：绑定只存 trouble-host 内存表（重启需重配对；`unbind_all` 清 RAM 表）；BLE 地址是每启动一次的静态随机地址而非 RPA；无屏/无键盘/无 LED（配对码走串口控制台，UV 走 clientPIN）；`librekey-core` CTAPHID 位约定与规范相反（既有问题，未改 core，BLE 不受影响）；尚未在真实 ESP32-C3 开发板上验证。
+* **已知限制**：绑定只存 trouble-host 内存表（重启需重配对；`unbind_all` 清 RAM 表）；BLE 地址是每启动一次的静态随机地址而非 RPA；无屏/无键盘/无 LED（配对码走串口控制台，UV 走 clientPIN）；CTAPHID 位约定已按规范修正；尚未在真实 ESP32-C3 开发板上验证。
 
 ### 板抽象重构：chip / storage / peripherals（2026-12-17，未上真实硬件）
 * 新 crate `crates/librekey-board`（`no_std`、无 alloc、host 可测）：
@@ -120,12 +121,13 @@
 | 区段 | 大小 (B) |
 | --- | --- |
 | `.vector_table` | 1356 |
-| `.text` | 107484 |
-| `.rodata` | 2904 |
+| `.text` | 114772 |
+| `.rodata` | 2864 |
 | `.data` | 32 |
-| 代码区合计 | **111776**（上限 114688，余量 ~2.8 KiB） |
-| `.bss` | 20984 |
+| 代码区合计 | **119 024**（上限 122880，余量 ~3.8 KiB） |
+| `.bss` | 23072 |
 
+> 本轮 CTAP 2.1 补全后：代码区从 112 KiB 上限改为 120 KiB、固化存储从 16 KiB 缩到 8 KiB（2 bank × 16 页，容量 3840 B ≥ `MAX_STATE_LEN` 3328），常驻凭据表 16 → 8 槽；`sign_der` 改为手写 DER 编码（省掉 `der` 编解码约 4.5 KiB 代码），`.bss` 因凭据表减半反而从 25256 降到 23072。
 板抽象重构后代码 +560 B（板级 crate 拆层与泛型平台 bring-up），`.bss` +4976 B（板对象/平台帧缓冲随 `Board` 移入主 future 布局变化）。相比板级 UI 前（98342 B / .bss 13400 B）：代码 +13.4 KiB（键盘/PIN/菜单状态机、字体与渲染器、SSD1306 驱动、I/O 映射），RAM +7.4 KiB。字体/渲染器若需进一步压缩，可把 `glyph` 改为更小的分段查表或去掉部分符号。C8T6（64 KiB flash）仍放不下。
 
 ## 资源占用（ESP32-C3，release）
@@ -134,14 +136,36 @@
 
 | 区段 | 大小 (B) |
 | --- | --- |
-| `.text` | 406962 |
-| `.rodata` | 58176 |
+| `.text` | 414386 |
+| `.rodata` | 58760 |
 | `.rwtext` | 5772 |
-| `.data` (+`.data.wifi`) | 7744 (+300) |
-| `.bss` | 102140 |
-| Total（llvm-size -A） | **935059**（factory 分区 2 MiB，含 Wi-Fi/BLE ROM blob；较重构前 -1304 B） |
+| `.data` (+`.data.wifi`) | 7784 (+300) |
+| `.bss` | 104220 |
+| Total（llvm-size -A） | **943237**（factory 分区 2 MiB，含 Wi-Fi/BLE ROM blob；本轮协议补全 +8.2 KiB） |
 
 `.bss` 含 64 KiB `esp_alloc` 堆与 trouble-host `HostResources`；ESP32-C3 有 400 KiB SRAM。
+
+## CTAP 2.1 协议能力补全（本轮）
+
+* **PinUvAuthToken 权限模型**（`authenticator.rs`、`ctap2/client_pin.rs`）：
+  * `authenticatorClientPIN` 0x09 `getPinUvAuthTokenUsingPinWithPermissions`：权限位 `mc=0x01/ga=0x02/cm=0x04/be=0x08/lbw=0x10/acfg=0x20`；`permissions==0` → `INVALID_PARAMETER`，`cm/be` → `UNAUTHORIZED_PERMISSION`，`mc/ga` 缺少 `rpId` → `MISSING_PARAMETER`，`forcePINChange` 时返回 `PIN_POLICY_VIOLATION`。
+  * 0x05 `getPINToken` 兼容旧行为（等价 MC|GA、不绑定 RP）；0x06/0x07（内置 UV 令牌/重试）返回 `UNSUPPORTED_OPTION`。
+  * 令牌绑定 RP ID 哈希（首次 mc/ga 使用时绑定），空闲 30 s 过期 → `PIN_TOKEN_EXPIRED`，权限不足/绑定不符 → `PIN_AUTH_INVALID`；一次用户在场（UP）操作后权限降为仅 `lbw`（0x10）。
+  * PIN 长度按 Unicode 码点校验（`min_pin_length`，默认 4）；setPIN/changePIN 记录 `pin_len_codepoints`，changePIN 清除 `force_pin_change`。
+* **扩展**（`make_credential.rs`、`get_assertion.rs`、`crypto.rs`）：
+  * `hmac-secret`：凭据私钥派生 HMAC 随机量（`"librekey hmac-secret"` / `"... uv"` 标签，无需额外存储）；支持 32/64 字节盐（两个独立 HMAC 拼接），PIN 协议 1/2 的 ECDH（复用 keyAgreement 私钥）+ AES-CBC + `saltAuth` 校验。
+  * `credBlob`：≤32 字节随凭据持久化；超长时输出 `false`；`getAssertion` 输出 `credBlob` 或 `false`。
+  * `largeBlobKey`：需要 `rk=true`（否则 `INVALID_OPTION`），makeCredential 响应 key 5 与 getAssertion 响应 key 7 输出由凭据私钥派生的 32 字节密钥。
+  * `minPinLength`：仅对 `setMinPINLength` 白名单 RP 输出（响应 key 6）。
+* **largeBlobs（0x0C）**：状态快照新增 1024 字节序列化数组（初始为 `0x80 || sha256(0x80)[..16]`），分片 get/set，请求需 `lbw` 权限的 `pinUvAuthParam`（消息 `32×0xff || 0x0C 0x00 || offset_le32 || length_le32` / `sha256(set)`）；分片顺序校验（`INVALID_SEQ`）、越界 `LARGE_BLOB_STORAGE_FULL`、最终 16 字节哈希不符 → `INTEGRITY_FAILURE` 且保留旧数组。
+* **authenticatorConfig（0x0D）**：签名消息 `32×0xff || 0x0D || subCommand || raw(params)`；`0x01 enableEnterpriseAttestation` → `INVALID_PARAMETER`；`0x02 toggleAlwaysUv`；`0x03 setMinPINLength`（`newMinPINLength`、`minPinLengthRPIDs` ≤2、`forceChangePin`；不可降低 → `PIN_POLICY_VIOLATION`，未设 PIN 时 force → `PIN_NOT_SET`，新最小值大于当前 PIN 码点数时置 `forcePINChange`）。
+* **attestation**：makeCredential 返回 `fmt: "packed"` 自证明（`attStmt = {alg: -7, sig}`，凭据私钥对 `authData || clientDataHash` 签名；无 x5c 设备证书）。
+* **签名计数**：常驻凭据（rk）使用并递增全局 `global_sign_count`，非驻留凭据用各自的 `sign_count`。
+* **getInfo**：版本 `[FIDO_2_1, FIDO_2_0]`，扩展 `[credProtect, hmac-secret, credBlob, largeBlobKey, minPinLength]`，选项新增 `alwaysUv/authnrCfg/largeBlobs`，新增字段 0x0B=1024、0x0C=minPINLength、0x0D=firmwareVersion、0x0E=forcePINChange、0x0F=32、0x10=2、0x13=剩余槽位。
+* **状态与存储**：快照 magic 升为 `LKS3`；`MAX_STATE_LEN` 6144 → 3328（凭据表 16→8 槽 + credBlob + 两个 RP 哈希 + 全局计数 + large blob）；`librekey-store` `BANK_PAGES` 32→16（`STORE_BYTES` 8 KiB，单 bank 恰好一个 4 KiB 扇区），CH32V203 代码区 112→120 KiB；板级 `StorageInfo.capacity` 相应改为 8 KiB。
+* **测试**：`flows.rs` 新增 4 项（hmac-secret/credBlob/largeBlobKey、权限令牌与超时、largeBlobs 存储、authenticatorConfig）；旧断言更新为 packed 自证明验签与 MAX_CREDENTIALS 相关数值。全部 133 项 host 测试通过；CH32V203 固件 119 024 B（余量 ~3.8 KiB）、ESP32-C3 固件 943 237 B 均构建链接通过。
+* **未做/限制**：设备唯一证明证书（basic/packed x5c）与 enterprise attestation；内置 UV 的 0x06/0x07 子命令；individually-attested credential ID（CTAP 2.1 可选，暂缓）。
+* **WebAuthn 互操作修正（续）**：`librekey-core` CTAPHID 分片改为规范约定——初始包命令字节 `cmd | 0x80`（如 `0x86` INIT、`0x90` CBOR、`0x81` PING），续包为 7 位 seq（bit7=0）；`CTAPHID_INIT` 请求负载改为规范的 8 字节 nonce（原来多带了 4 字节广播 CID，真实浏览器会得到 INVALID_LEN）；host 模拟器、`CtapBleBridge`（`pack_hid_message`/`device_report`/`link_up`/CANCEL 报告）及测试同步修正；新增 `ctaphid_wire_framing_follows_spec` 回归测试，断言线上字节为 `0x86` INIT 与 `0x81`/seq 续包。
 
 ## 原理图工具（`librekey-schematic`：KDL → SVG/PNG）
 
@@ -182,5 +206,5 @@ cargo build -p librekey-fw-esp32c3 --release --target riscv32imc-unknown-none-el
 2. **ESP32-C3 收尾**：trouble-host 绑定持久化（`BondInformation` 存 `storage` 分区或独立 `bond` 分区）、RPA/IRK 地址轮换、按需接 WS2812 LED / OLED 键盘板（DisplayYesNo Numeric Comparison）；验证 ESP32-C2/C6 只需换 chip feature 与引脚/target。
 3. **真实硬件验证 + 用户验收**（CH32V203 板级 UI）：按 `docs/ch32v203.md` 的接线与上板清单，确认 PC0–PC6 矩阵键位/极性、PB8/PB9 I2C1 重映射 OLED 地址（0x3C/0x3D 可选）、PA0/PA2 极性；走通 `getInfo`（`uv=true, clientPin=false`）→ 首次设 PIN → 触摸确认 → PIN 验证 → 菜单改 PIN。
 4. **P4a 伴生后端落地（硬件）**：在 CH582/CH592 上实现伴生固件（FIDO BLE GATT 服务 + LE Secure Connections + 绑定 Flash + `frame.rs` 协议与 `AckTracker`），主控侧在 `chips/ch32v203` 实现 `CompanionBle`（USART1 + `FrameDecoder` + `BleReportAssembler` + `BleBackend`），固件接入第二链路并把菜单 `Unpair BLE` 占位替换为真实 `unbind_all`。
-5. **CTAPHID 位约定疑点**：确认是否修正 `librekey-core` `CtapHidLink` 的初始/续包 bit7 约定（与规范相反，影响真实 USB 主机互操作），修正后同步更新 bridge 适配与测试。
+5. **WebAuthn 真实浏览器联调**：CTAPHID 位约定与 `INIT` 8 字节 nonce 已按规范修正；上真机后用 Chrome/Windows（USB HID）走一遍 WebAuthn 注册/登录（`none`/`packed` 自证明、clientPIN 设 PIN 与 0x09 权限令牌、常驻凭据），确认 `getInfo`/`makeCredential`/`getAssertion` 端到端可用。
 6. **P5 高级 UI**：触摸确认界面展示更多 WYSIWYS 信息（用户名、create/get 区分），菜单项可扩展（解绑 BLE 后端、重置提示），英文/中文切换或图标。

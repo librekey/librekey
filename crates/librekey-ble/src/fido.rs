@@ -241,8 +241,8 @@ pub const HID_REPORT_SIZE: usize = REPORT_SIZE;
 /// (init carries 57 bytes, each continuation 59: 57 + 17 * 59 >= 1024).
 pub const MAX_MSG_REPORTS: usize = 18;
 
-// Core CTAPHID command codes (internal convention of `librekey-core::router`:
-// init packets carry the bare command, continuations carry `0x80 | seq`).
+// CTAPHID command codes (per spec: initial packet = command | 0x80,
+// continuation packet = 7-bit sequence number).
 const HID_CMD_PING: u8 = 0x01;
 const HID_CMD_INIT: u8 = 0x06;
 const HID_CMD_CBOR: u8 = 0x10;
@@ -331,8 +331,8 @@ impl CtapBleBridge {
         self.init_nonce[7] = self.init_nonce[7].wrapping_add(1);
         out.fill(0);
         out[0..4].copy_from_slice(&CTAPHID_BROADCAST_CID.to_be_bytes());
-        out[4] = HID_CMD_INIT;
-        out[5..7].copy_from_slice(&12u16.to_be_bytes());
+        out[4] = 0x80 | HID_CMD_INIT;
+        out[5..7].copy_from_slice(&8u16.to_be_bytes());
         out[7..15].copy_from_slice(&self.init_nonce);
         out
     }
@@ -391,7 +391,7 @@ impl CtapBleBridge {
                 if let Some(cid) = self.cid {
                     out[0].fill(0);
                     out[0][0..4].copy_from_slice(&cid.to_be_bytes());
-                    out[0][4] = HID_CMD_CANCEL;
+                    out[0][4] = 0x80 | HID_CMD_CANCEL;
                     let len = 0u16.to_be_bytes();
                     out[0][5..7].copy_from_slice(&len);
                     HostOutcome::Reports(1)
@@ -410,9 +410,9 @@ impl CtapBleBridge {
         let cid = u32::from_be_bytes([report[0], report[1], report[2], report[3]]);
         let b4 = report[4];
         let mut complete: Option<(u32, u8, usize)> = None;
-        if b4 & 0x80 == 0 {
-            // Initial packet: CID | CMD | BCNT | DATA (57 bytes)
-            let cmd = b4;
+        if b4 & 0x80 != 0 {
+            // Initial packet: CID | CMD (bit 7 set) | BCNT | DATA (57 bytes)
+            let cmd = b4 & 0x7F;
             let bcnt = u16::from_be_bytes([report[5], report[6]]) as usize;
             if bcnt > MAX_FRAME_LEN {
                 self.tx_active = false;
@@ -431,7 +431,7 @@ impl CtapBleBridge {
                 self.tx_seq = 0;
             }
         } else {
-            // Continuation packet: CID | 0x80 | SEQ | DATA (59 bytes)
+            // Continuation packet: CID | SEQ (bit 7 clear) | DATA (59 bytes)
             let seq = b4 & 0x7F;
             if !self.tx_active || self.tx_cid != cid || seq != self.tx_seq {
                 self.tx_active = false;
@@ -538,7 +538,8 @@ fn map_hid_error(code: u8) -> u8 {
     }
 }
 
-/// Pack a CTAPHID message (core internal convention) into 64-byte reports.
+/// Pack a CTAPHID message into 64-byte reports (spec framing: initial packet
+/// command byte has bit 7 set, continuation packets carry the sequence number).
 fn pack_hid_message(
     cid: u32,
     cmd: u8,
@@ -548,7 +549,7 @@ fn pack_hid_message(
     let mut count = 0;
     out[0].fill(0);
     out[0][0..4].copy_from_slice(&cid.to_be_bytes());
-    out[0][4] = cmd;
+    out[0][4] = 0x80 | (cmd & 0x7F);
     out[0][5..7].copy_from_slice(&(data.len() as u16).to_be_bytes());
     let n = core::cmp::min(57, data.len());
     out[0][7..7 + n].copy_from_slice(&data[..n]);
@@ -559,7 +560,7 @@ fn pack_hid_message(
         let pkt = &mut out[count];
         pkt.fill(0);
         pkt[0..4].copy_from_slice(&cid.to_be_bytes());
-        pkt[4] = 0x80 | (seq & 0x7F);
+        pkt[4] = seq & 0x7F;
         let n = core::cmp::min(59, data.len() - off);
         pkt[5..5 + n].copy_from_slice(&data[off..off + n]);
         off += n;
@@ -689,8 +690,8 @@ mod tests {
             u32::from_be_bytes([r[0], r[1], r[2], r[3]]),
             CTAPHID_BROADCAST_CID
         );
-        assert_eq!(r[4], HID_CMD_INIT);
-        assert_eq!(u16::from_be_bytes([r[5], r[6]]), 12);
+        assert_eq!(r[4], 0x80 | HID_CMD_INIT);
+        assert_eq!(u16::from_be_bytes([r[5], r[6]]), 8);
         // Router answers with an INIT response carrying the allocated channel.
         let mut resp = [0u8; 17];
         resp[..8].copy_from_slice(&r[7..15]);
@@ -728,7 +729,7 @@ mod tests {
             u32::from_be_bytes([out[0][0], out[0][1], out[0][2], out[0][3]]),
             TEST_CID
         );
-        assert_eq!(out[0][4], HID_CMD_CBOR);
+        assert_eq!(out[0][4], 0x80 | HID_CMD_CBOR);
         assert_eq!(u16::from_be_bytes([out[0][5], out[0][6]]), 3);
         assert_eq!(&out[0][7..10], &req);
 
@@ -763,11 +764,11 @@ mod tests {
                 TEST_CID
             );
             if i == 0 {
-                assert_eq!(pkt[4], HID_CMD_CBOR);
+                assert_eq!(pkt[4], 0x80 | HID_CMD_CBOR);
                 total = u16::from_be_bytes([pkt[5], pkt[6]]) as usize;
                 got_req.extend_from_slice(&pkt[7..7 + 57.min(total)]);
             } else {
-                assert_eq!(pkt[4], 0x80 | ((i - 1) as u8));
+                assert_eq!(pkt[4], (i - 1) as u8);
                 let need = total - got_req.len();
                 let n = core::cmp::min(59, need);
                 got_req.extend_from_slice(&pkt[5..5 + n]);
@@ -856,7 +857,7 @@ mod tests {
             bridge.host_frame(CMD_CANCEL, &[], &mut out),
             HostOutcome::Reports(1)
         );
-        assert_eq!(out[0][4], HID_CMD_CANCEL);
+        assert_eq!(out[0][4], 0x80 | HID_CMD_CANCEL);
         assert_eq!(u16::from_be_bytes([out[0][5], out[0][6]]), 0);
     }
 

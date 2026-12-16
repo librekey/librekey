@@ -1,10 +1,9 @@
 //! authenticatorGetAssertion (0x02) and authenticatorGetNextAssertion (0x08).
 
-use super::make_credential::verify_pin_uv_auth;
 use super::*;
 use crate::authenticator::{
     AssertionSet, Authenticator, Operation, Origin, Outcome, Pending, PinStage, UP_TIMEOUT_MS,
-    UvResume,
+    UvResume, perm,
 };
 use crate::crypto;
 use crate::error::{CtapError, CtapResult};
@@ -13,6 +12,26 @@ use crate::state::{MAX_CREDENTIALS, State, StoredCredential};
 use crate::storage::Storage;
 
 const MAX_ALLOW_LIST: usize = 16;
+
+/// hmac-secret extension input (CTAP 2.1 §12.5).
+#[derive(Clone, Copy)]
+pub(crate) struct HmacSecretReq {
+    pub peer: ([u8; 32], [u8; 32]),
+    pub salt_enc: [u8; 64],
+    pub salt_len: u8,
+    pub salt_auth: [u8; 32],
+    pub salt_auth_len: u8,
+    pub protocol: u8,
+}
+
+#[derive(Clone, Copy, Default)]
+pub(crate) struct AssertionExtensions {
+    pub hmac_secret: Option<HmacSecretReq>,
+    pub cred_blob: bool,
+    pub large_blob_key: bool,
+    /// A pinUvAuthToken authenticated the assertion request.
+    pub token_used: bool,
+}
 
 #[derive(Clone)]
 pub(crate) struct PendingGetAssertion {
@@ -47,6 +66,7 @@ pub(crate) fn start<S: Storage, P: Platform>(
     let mut up_req = true;
     let mut pin_param: Option<&[u8]> = None;
     let mut pin_protocol: Option<u64> = None;
+    let mut ext = AssertionExtensions::default();
 
     while let Some(key) = it.next_key()? {
         match key {
@@ -107,8 +127,72 @@ pub(crate) fn start<S: Storage, P: Platform>(
                 }
             }
             Key::Int(4) => {
-                // extensions: none supported in M1; skip map contents.
-                it.skip_value()?;
+                // extensions: hmac-secret, credBlob, largeBlobKey
+                let mut sub = MapIter::new(it.r)?;
+                while let Some(k) = sub.next_key()? {
+                    match k {
+                        Key::Text("hmac-secret") => {
+                            let mut h = HmacSecretReq {
+                                peer: ([0; 32], [0; 32]),
+                                salt_enc: [0; 64],
+                                salt_len: 0,
+                                salt_auth: [0; 32],
+                                salt_auth_len: 0,
+                                protocol: 1,
+                            };
+                            let mut peer: Option<([u8; 32], [u8; 32])> = None;
+                            let mut pair = MapIter::new(sub.r)?;
+                            while let Some(pk) = pair.next_key()? {
+                                match pk {
+                                    Key::Int(1) => {
+                                        peer = Some(parse_cose_p256_public(&mut pair.r)?)
+                                    }
+                                    Key::Int(2) => {
+                                        let b = pair.r.read_bytes().cbor()?;
+                                        if b.len() != 32 && b.len() != 64 {
+                                            return Err(CtapError::InvalidParameter);
+                                        }
+                                        h.salt_len = b.len() as u8;
+                                        h.salt_enc[..b.len()].copy_from_slice(b);
+                                    }
+                                    Key::Int(3) => {
+                                        let b = pair.r.read_bytes().cbor()?;
+                                        if b.len() != 16 && b.len() != 32 {
+                                            return Err(CtapError::InvalidParameter);
+                                        }
+                                        h.salt_auth_len = b.len() as u8;
+                                        h.salt_auth[..b.len()].copy_from_slice(b);
+                                    }
+                                    Key::Int(4) => {
+                                        let p = pair.r.read_uint().cbor()?;
+                                        if p != 1 && p != 2 {
+                                            return Err(CtapError::InvalidParameter);
+                                        }
+                                        h.protocol = p as u8;
+                                    }
+                                    _ => pair.skip_value()?,
+                                }
+                            }
+                            sub.r = pair.finish()?;
+                            h.peer = peer.ok_or(CtapError::MissingParameter)?;
+                            if h.salt_len == 0 || h.salt_auth_len == 0 {
+                                return Err(CtapError::MissingParameter);
+                            }
+                            ext.hmac_secret = Some(h);
+                        }
+                        Key::Text("credBlob") => {
+                            ext.cred_blob = sub.r.peek_type().map(|t| t.is_simple()).unwrap_or(false)
+                                && sub.r.read_bool().cbor()?;
+                        }
+                        Key::Text("largeBlobKey") => {
+                            ext.large_blob_key =
+                                sub.r.peek_type().map(|t| t.is_simple()).unwrap_or(false)
+                                    && sub.r.read_bool().cbor()?;
+                        }
+                        _ => sub.skip_value()?,
+                    }
+                }
+                it.r = sub.finish()?;
             }
             Key::Int(5) => {
                 let mut sub = MapIter::new(it.r)?;
@@ -135,6 +219,7 @@ pub(crate) fn start<S: Storage, P: Platform>(
         return Err(CtapError::LimitExceeded);
     }
 
+    let uv_req = uv_req || auth.state.always_uv;
     let mut local_uv = false;
     let uv = match pin_param {
         Some(param) => {
@@ -145,10 +230,15 @@ pub(crate) fn start<S: Storage, P: Platform>(
             if !auth.state.pin_set {
                 return Err(CtapError::PinNotSet);
             }
-            let token = auth.pin_token.ok_or(CtapError::PinAuthInvalid)?;
-            if !verify_pin_uv_auth(proto as u8, &token, &client_data_hash, param) {
-                return Err(CtapError::PinAuthInvalid);
-            }
+            auth.verify_pin_uv_auth(
+                proto as u8,
+                &client_data_hash,
+                param,
+                perm::GA,
+                Some(&rp_id_hash),
+                now_ms,
+            )?;
+            ext.token_used = true;
             true
         }
         None if uv_req => {
@@ -238,6 +328,7 @@ pub(crate) fn start<S: Storage, P: Platform>(
         indices: filtered,
         count: fcount as u8,
         next: 0,
+        ext,
     };
 
     if local_uv {
@@ -317,17 +408,55 @@ fn build_next<S: Storage, P: Platform>(
     }
     let fresh = set.next == 0;
     let cred: StoredCredential = auth.state.creds[idx];
+    let resident = cred.is_resident();
 
-    // Increment and persist the signature counter (0 would mean "not supported").
-    let old_count = auth.state.creds[idx].sign_count;
-    let new_count = match old_count.wrapping_add(1) {
+    // Extension outputs are only produced for the first assertion.
+    let mut hmac_out = [0u8; 64];
+    let mut hmac_out_len = 0usize;
+    let mut cred_blob_out: Option<&[u8]> = None;
+    let mut cred_blob_asked = false;
+    if fresh {
+        if let Some(req) = set.ext.hmac_secret {
+            hmac_out_len = hmac_secret_response(
+                auth.key_agreement,
+                &cred.private_key,
+                set.uv,
+                &req,
+                &mut hmac_out,
+            )?;
+        }
+        if set.ext.cred_blob {
+            cred_blob_asked = true;
+            if cred.has_cred_blob() {
+                cred_blob_out = Some(cred.cred_blob());
+            }
+        }
+    }
+
+    // Signature counters (CTAP 2.1 §6.2): discoverable credentials report the
+    // authenticator's global counter, other credentials a per-credential one.
+    let old_cred_count = auth.state.creds[idx].sign_count;
+    let old_global = auth.state.global_sign_count;
+    let bump = |c: u32| match c.wrapping_add(1) {
         0 => 1,
         v => v,
     };
-    auth.state.creds[idx].sign_count = new_count;
+    let new_count = if resident {
+        let v = bump(old_global);
+        auth.state.global_sign_count = v;
+        v
+    } else {
+        let v = bump(old_cred_count);
+        auth.state.creds[idx].sign_count = v;
+        v
+    };
     if let Err(e) = auth.state.commit(&mut auth.storage) {
-        auth.state.creds[idx].sign_count = old_count;
+        auth.state.creds[idx].sign_count = old_cred_count;
+        auth.state.global_sign_count = old_global;
         return Err(e.as_ctap());
+    }
+    if fresh && set.ext.token_used && set.up {
+        auth.pin_token_after_up();
     }
 
     let mut auth_data = [0u8; 37];
@@ -351,14 +480,19 @@ fn build_next<S: Storage, P: Platform>(
 
     let include_user = cred.is_resident();
     let include_num = fresh && set.count > 1;
-    let user_entries = 1
-        + usize::from(cred.user_name_len > 0)
-        + usize::from(cred.user_display_len > 0);
+    let include_lbk = fresh && set.ext.large_blob_key;
+    let ext_entries = usize::from(hmac_out_len > 0) + usize::from(cred_blob_asked);
     let mut entries = 3;
     if include_user {
         entries += 1;
     }
     if include_num {
+        entries += 1;
+    }
+    if include_lbk {
+        entries += 1;
+    }
+    if ext_entries > 0 {
         entries += 1;
     }
 
@@ -383,7 +517,6 @@ fn build_next<S: Storage, P: Platform>(
 
     // 4: user handle (discoverable credentials only)
     if include_user {
-        let _ = user_entries;
         let u_entries = 1
             + usize::from(cred.user_name_len > 0)
             + usize::from(cred.user_display_len > 0);
@@ -411,8 +544,80 @@ fn build_next<S: Storage, P: Platform>(
         w.uint(set.count as u64).cbor()?;
     }
 
+    // 7: largeBlobKey
+    if include_lbk {
+        w.uint(7).cbor()?;
+        w.bytes(&crypto::large_blob_key(&cred.private_key)).cbor()?;
+    }
+
+    // 8: unsignedExtensionOutputs
+    if ext_entries > 0 {
+        w.uint(8).cbor()?;
+        w.map(ext_entries).cbor()?;
+        if cred_blob_asked {
+            w.text("credBlob").cbor()?;
+            match cred_blob_out {
+                Some(b) => {
+                    w.bytes(b).cbor()?;
+                }
+                None => {
+                    w.bool(false).cbor()?;
+                }
+            }
+        }
+        if hmac_out_len > 0 {
+            w.text("hmac-secret").cbor()?;
+            w.bytes(&hmac_out[..hmac_out_len]).cbor()?;
+        }
+    }
+
     set.next += 1;
     Ok(w.len())
+}
+
+/// Process an hmac-secret extension input and return the encrypted outputs:
+/// for one 32-byte salt HMAC-SHA-256(CredRandom, salt); for two salts the
+/// concatenation of two independent HMACs (CTAP 2.1 §12.5).
+fn hmac_secret_response(
+    key_agreement: Option<[u8; 32]>,
+    cred_key: &[u8; 32],
+    uv: bool,
+    req: &HmacSecretReq,
+    out: &mut [u8; 64],
+) -> CtapResult<usize> {
+    let priv_key = key_agreement.ok_or(CtapError::InvalidParameter)?;
+    let shared = crypto::ecdh(&priv_key, &req.peer.0, &req.peer.1)
+        .map_err(|_| CtapError::InvalidParameter)?;
+    let (enc_key, auth_key) = if req.protocol == 1 {
+        (shared, shared)
+    } else {
+        (crypto::pin_protocol2_aes_key(&shared), crypto::pin_protocol2_shared_secret(&shared))
+    };
+    let want_auth = if req.protocol == 1 { 16 } else { 32 };
+    if req.salt_auth_len as usize != want_auth {
+        return Err(CtapError::InvalidParameter);
+    }
+    let mac = crypto::hmac_sha256(&auth_key, &req.salt_enc[..req.salt_len as usize]);
+    if !crypto::ct_eq(&mac[..want_auth], &req.salt_auth[..want_auth]) {
+        return Err(CtapError::PinAuthInvalid);
+    }
+    let salt_len = req.salt_len as usize;
+    let mut salts = [0u8; 64];
+    salts[..salt_len].copy_from_slice(&req.salt_enc[..salt_len]);
+    crypto::aes256_cbc_decrypt_zero_iv(&enc_key, &mut salts[..salt_len])
+        .map_err(|_| CtapError::InvalidParameter)?;
+    let random = crypto::hmac_secret_random(cred_key, uv);
+    let out_len = if salt_len == 32 {
+        out[..32].copy_from_slice(&crypto::hmac_sha256(&random, &salts[..32]));
+        32
+    } else {
+        out[..32].copy_from_slice(&crypto::hmac_sha256(&random, &salts[..32]));
+        out[32..64].copy_from_slice(&crypto::hmac_sha256(&random, &salts[32..64]));
+        64
+    };
+    crypto::aes256_cbc_encrypt_zero_iv(&enc_key, &mut out[..out_len])
+        .map_err(|_| CtapError::Processing)?;
+    Ok(out_len)
 }
 
 /// Used by tests: count discoverable credentials for an RP hash.

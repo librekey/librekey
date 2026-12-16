@@ -121,7 +121,7 @@ fn provision_pin(va: &mut VirtualAuthenticator, pin: &str) {
     va.platform_mut().push_pin(pin);
     va.platform_mut().push_pin(pin);
     let resp = va.ctap2(0x01, &mc_uv(RP, 1)).unwrap();
-    assert_eq!(Value::parse(&resp).at(1).as_text(), Some("none"));
+    assert_eq!(Value::parse(&resp).at(1).as_text(), Some("packed"));
     assert!(va.inner().state().pin_set);
 }
 
@@ -220,7 +220,7 @@ fn internal_pin_first_set_verify_and_wrong_pin() {
     va.platform_mut().push_pin("1234");
     va.platform_mut().push_pin("1234");
     let resp = va.ctap2(0x01, &mc_uv(RP, 1)).unwrap();
-    assert_eq!(Value::parse(&resp).at(1).as_text(), Some("none"));
+    assert_eq!(Value::parse(&resp).at(1).as_text(), Some("packed"));
     assert!(va.inner().state().pin_set);
     assert_eq!(va.inner().state().pin_retries, 8);
 

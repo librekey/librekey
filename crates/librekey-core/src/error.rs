@@ -19,6 +19,7 @@ pub enum CtapError {
     MissingParameter = 0x14,
     LimitExceeded = 0x15,
     UnsupportedExtension = 0x16,
+    LargeBlobStorageFull = 0x18,
     CredentialExcluded = 0x19,
     Processing = 0x21,
     InvalidCredential = 0x22,

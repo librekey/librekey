@@ -46,13 +46,15 @@ trait PageFlash {
 }
 ```
 
-Constants to adapt: `BANK_PAGES` (32), `STORE_BYTES` (16 KiB), `FLASH_BYTES`
+Constants to adapt: `BANK_PAGES` (16), `STORE_BYTES` (8 KiB), `FLASH_BYTES`
 (chip flash size), `is_erased()` (erased word pattern: `0xFFFFFFFF`,
 `0xE339E339` for CH32V203), and the store offset inside flash. The store
 logic is host-testable with a fake flash; port its unit tests too.
 
-For very small flashes, reduce `BANK_PAGES` to 18 (4320 B capacity, 9 KiB
-region). Note that two banks are required for atomic bank switching.
+`BANK_PAGES * 240` is the snapshot capacity and must be ≥ `MAX_STATE_LEN`
+(3328); one bank must be aligned to the flash erase unit (4 KiB on ESP32-C3,
+so keep `BANK_PAGES` a multiple of 16). Two banks are required for atomic bank
+switching.
 
 ## 2. Board crate and Platform
 
@@ -125,7 +127,7 @@ loop {
 
 Keep the credential store out of the linker's code region. The CH32V203
 firmware renders `memory.x` in `build.rs` with the code region shortened by
-16 KiB; `chips/ch32v203` computes `STORE_OFFSET = FLASH_BYTES - STORE_BYTES`.
+8 KiB; `chips/ch32v203` computes `STORE_OFFSET = FLASH_BYTES - STORE_BYTES`.
 For a new chip:
 
 1. Set `FLASH_BYTES` for the variant (feature-gated).

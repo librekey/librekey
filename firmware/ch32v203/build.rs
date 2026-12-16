@@ -1,6 +1,6 @@
 //! Linker-script helper for the CH32V203 firmware.
 //!
-//! The credential store lives in the last 16 KiB of flash, so the linker must
+//! The credential store lives in the last 8 KiB of flash, so the linker must
 //! be told to leave that region alone (`CODE_LENGTH` depends on the chip
 //! variant selected through cargo features).
 
@@ -9,8 +9,8 @@ use std::path::PathBuf;
 fn main() {
     let rbt = std::env::var_os("CARGO_FEATURE_CH32V203RBT6").is_some();
     let (code_len, ram_len) = if rbt {
-        // 128 KiB flash: 112 KiB code + 16 KiB credential store, 64 KiB RAM.
-        ("112K", "64K")
+        // 128 KiB flash: 120 KiB code + 8 KiB credential store, 64 KiB RAM.
+        ("120K", "64K")
     } else {
         panic!("enable the ch32v203rbt6 feature (CH32V203C8T6 is not supported yet: image is ~100 KiB)");
     };

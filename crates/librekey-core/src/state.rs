@@ -3,13 +3,20 @@
 //! Serialized as a versioned snapshot with a small explicit layout (no serde):
 //!
 //! ```text
-//! magic "LKS2" | pin_set u8 | pin_retries u8 | uv_mode u8 | next_seq u32 | cred_count u8
+//! magic "LKS3" | pin_set u8 | pin_retries u8 | uv_mode u8 | next_seq u32 | cred_count u8
+//! | min_pin_length u8 | pin_len_codepoints u8 | flags u8 | global_sign_count u32
+//! | rp_count u8 | rp_hashes[32 x rp_count]
 //! [pin_hash 16 bytes if pin_set]
 //! cred_count x {
 //!     cred_id 32 | rp_id_hash 32 | private_key 32 | sign_count u32 | seq u32 | flags u8
 //!     user_id_len u8 | user_id | user_name_len u8 | user_name | user_display_len u8 | user_display
+//!     cred_blob_len u8 | cred_blob
 //! }
+//! large_blob_len u16 | large_blob
 //! ```
+//!
+//! `flags` bit 0 = forcePINChange, bit 1 = alwaysUv. `large_blob` holds the
+//! serialized large-blob array (magic byte + entries + 16-byte SHA-256 prefix).
 //!
 //! All integers are big-endian. The layout is internal to the firmware; a
 //! format change bumps the magic/version and wipes old state.
@@ -17,7 +24,7 @@
 use crate::error::StorageError;
 use crate::storage::{PAGE_SIZE, Storage};
 
-pub const MAX_CREDENTIALS: usize = 16;
+pub const MAX_CREDENTIALS: usize = 8;
 pub const MAX_USER_ID_LEN: usize = 64;
 pub const MAX_USER_NAME_LEN: usize = 32;
 pub const MAX_USER_DISPLAY_NAME_LEN: usize = 32;
@@ -25,9 +32,23 @@ pub const MAX_CRED_ID_LEN: usize = 32;
 pub const PIN_HASH_LEN: usize = 16;
 pub const MAX_PIN_RETRIES: u8 = 8;
 /// Largest snapshot the core will ever produce with [`MAX_CREDENTIALS`].
-pub const MAX_STATE_LEN: usize = 4096;
+pub const MAX_STATE_LEN: usize = 3328;
 
-pub const STATE_MAGIC: [u8; 4] = *b"LKS2";
+pub const STATE_MAGIC: [u8; 4] = *b"LKS3";
+
+/// Maximum size of the credBlob extension value stored with a credential.
+pub const MAX_CRED_BLOB_LEN: usize = 32;
+/// Size of the persisted serialized large-blob array (CTAP 2.1 §6.10:
+/// `maxSerializedLargeBlobArray` MUST be at least 1024 bytes).
+pub const LARGE_BLOB_MAX_LEN: usize = 1024;
+/// Minimum serialized large-blob array: magic byte + 16-byte hash prefix.
+pub const LARGE_BLOB_MIN_LEN: usize = 17;
+/// How many relying parties may be given the minPINLength extension output.
+pub const MAX_MIN_PIN_LENGTH_RP_IDS: usize = 2;
+/// Default minimum PIN length before `setMinPINLength` raises it.
+pub const INITIAL_MIN_PIN_LENGTH: u8 = 4;
+/// Maximum PIN length in Unicode code points.
+pub const MAX_PIN_LENGTH: u8 = 63;
 
 /// UV entry mode (persisted configuration).
 pub const UV_MODE_CLIENT_PIN: u8 = 0;
@@ -39,6 +60,8 @@ pub const CRED_FLAG_RK: u8 = 0x01;
 /// 3 = userVerificationRequired.
 pub const CRED_PROTECT_SHIFT: u8 = 1;
 pub const CRED_PROTECT_MASK: u8 = 0x06;
+/// A credBlob is stored with this credential.
+pub const CRED_FLAG_CRED_BLOB: u8 = 0x08;
 
 #[derive(Clone, Copy)]
 pub struct StoredCredential {
@@ -55,6 +78,8 @@ pub struct StoredCredential {
     pub user_name: [u8; MAX_USER_NAME_LEN],
     pub user_display_len: u8,
     pub user_display: [u8; MAX_USER_DISPLAY_NAME_LEN],
+    pub cred_blob_len: u8,
+    pub cred_blob: [u8; MAX_CRED_BLOB_LEN],
 }
 
 impl Default for StoredCredential {
@@ -72,6 +97,8 @@ impl Default for StoredCredential {
             user_name: [0; MAX_USER_NAME_LEN],
             user_display_len: 0,
             user_display: [0; MAX_USER_DISPLAY_NAME_LEN],
+            cred_blob_len: 0,
+            cred_blob: [0; MAX_CRED_BLOB_LEN],
         }
     }
 }
@@ -100,11 +127,20 @@ impl StoredCredential {
         &self.user_display[..self.user_display_len as usize]
     }
 
+    pub fn has_cred_blob(&self) -> bool {
+        self.flags & CRED_FLAG_CRED_BLOB != 0
+    }
+
+    pub fn cred_blob(&self) -> &[u8] {
+        &self.cred_blob[..self.cred_blob_len as usize]
+    }
+
     fn serialized_len(&self) -> usize {
         32 + 32 + 32 + 4 + 4 + 1
             + 1 + self.user_id_len as usize
             + 1 + self.user_name_len as usize
             + 1 + self.user_display_len as usize
+            + 1 + self.cred_blob_len as usize
     }
 }
 
@@ -120,11 +156,27 @@ pub struct State {
     pub next_seq: u32,
     pub creds: [StoredCredential; MAX_CREDENTIALS],
     pub cred_count: usize,
+    /// Minimum PIN length (raised by `authenticatorConfig setMinPINLength`).
+    pub min_pin_length: u8,
+    /// Length of the current PIN in Unicode code points (0 when unset).
+    pub pin_len_codepoints: u8,
+    /// `setMinPINLength` requested a PIN change before the next UV operation.
+    pub force_pin_change: bool,
+    /// Every makeCredential/getAssertion requires user verification.
+    pub always_uv: bool,
+    /// Global signature counter used by discoverable credentials.
+    pub global_sign_count: u32,
+    pub min_pin_length_rp_count: u8,
+    /// SHA-256 hashes of RP IDs allowed to receive the minPINLength output.
+    pub min_pin_length_rp_hashes: [[u8; 32]; MAX_MIN_PIN_LENGTH_RP_IDS],
+    pub large_blob_len: u16,
+    /// Serialized large-blob array (see CTAP 2.1 §6.10.3).
+    pub large_blob: [u8; LARGE_BLOB_MAX_LEN],
 }
 
 impl State {
-    pub const fn fresh() -> Self {
-        Self {
+    pub fn fresh() -> Self {
+        let mut s = Self {
             pin_set: false,
             pin_hash: [0; PIN_HASH_LEN],
             pin_retries: MAX_PIN_RETRIES,
@@ -132,20 +184,50 @@ impl State {
             next_seq: 1,
             creds: [StoredCredential::default_const(); MAX_CREDENTIALS],
             cred_count: 0,
-        }
+            min_pin_length: INITIAL_MIN_PIN_LENGTH,
+            pin_len_codepoints: 0,
+            force_pin_change: false,
+            always_uv: false,
+            global_sign_count: 0,
+            min_pin_length_rp_count: 0,
+            min_pin_length_rp_hashes: [[0; 32]; MAX_MIN_PIN_LENGTH_RP_IDS],
+            large_blob_len: LARGE_BLOB_MIN_LEN as u16,
+            large_blob: [0; LARGE_BLOB_MAX_LEN],
+        };
+        // Empty large-blob array: magic byte 0x80 followed by the 16-byte
+        // SHA-256 prefix of the preceding bytes.
+        s.large_blob[0] = 0x80;
+        s.large_blob[1..LARGE_BLOB_MIN_LEN]
+            .copy_from_slice(&crate::crypto::sha256(&[0x80])[..16]);
+        s
     }
 
     pub fn uv_internal(&self) -> bool {
         self.uv_mode == UV_MODE_INTERNAL_PIN
     }
 
+    pub fn min_pin_length_rp_hashes(&self) -> &[[u8; 32]] {
+        &self.min_pin_length_rp_hashes[..self.min_pin_length_rp_count as usize]
+    }
+
+    pub fn min_pin_length_allowed_for(&self, rp_id_hash: &[u8; 32]) -> bool {
+        self.min_pin_length_rp_hashes().iter().any(|h| h == rp_id_hash)
+    }
+
+    pub fn large_blob(&self) -> &[u8] {
+        &self.large_blob[..self.large_blob_len as usize]
+    }
+
     pub fn serialized_len(&self) -> usize {
         4 + 1 + 1 + 1 + 4 + 1
+            + 1 + 1 + 1 + 4
+            + 1 + 32 * self.min_pin_length_rp_count as usize
             + if self.pin_set { PIN_HASH_LEN } else { 0 }
             + self.creds[..self.cred_count]
                 .iter()
                 .map(StoredCredential::serialized_len)
                 .sum::<usize>()
+            + 2 + self.large_blob_len as usize
     }
 
     pub fn find_by_cred_id(&self, cred_id: &[u8]) -> Option<usize> {
@@ -191,6 +273,13 @@ impl State {
             sink.push(&[u8::from(self.pin_set), self.pin_retries, self.uv_mode])?;
             sink.push(&self.next_seq.to_be_bytes())?;
             sink.push(&[self.cred_count as u8])?;
+            let cfg = (u8::from(self.force_pin_change)) | (u8::from(self.always_uv) << 1);
+            sink.push(&[self.min_pin_length, self.pin_len_codepoints, cfg])?;
+            sink.push(&self.global_sign_count.to_be_bytes())?;
+            sink.push(&[self.min_pin_length_rp_count])?;
+            for h in self.min_pin_length_rp_hashes() {
+                sink.push(h)?;
+            }
             if self.pin_set {
                 sink.push(&self.pin_hash)?;
             }
@@ -207,7 +296,11 @@ impl State {
                 sink.push(c.user_name())?;
                 sink.push(&[c.user_display_len])?;
                 sink.push(c.user_display())?;
+                sink.push(&[c.cred_blob_len])?;
+                sink.push(c.cred_blob())?;
             }
+            sink.push(&self.large_blob_len.to_be_bytes())?;
+            sink.push(self.large_blob())?;
             sink.finish()
         })();
         match r {
@@ -266,6 +359,29 @@ impl State {
         state.pin_retries = pin_retries;
         state.uv_mode = uv_mode;
         state.next_seq = next_seq.max(1);
+        rd.read_exact(&mut tmp3)?;
+        state.min_pin_length = tmp3[0];
+        if state.min_pin_length < INITIAL_MIN_PIN_LENGTH || state.min_pin_length > MAX_PIN_LENGTH {
+            return Err(StorageError::Corrupt);
+        }
+        rd.read_exact(&mut tmp3)?;
+        state.pin_len_codepoints = tmp3[0];
+        if state.pin_len_codepoints > MAX_PIN_LENGTH {
+            return Err(StorageError::Corrupt);
+        }
+        rd.read_exact(&mut tmp3)?;
+        state.force_pin_change = tmp3[0] & 1 != 0;
+        state.always_uv = tmp3[0] & 2 != 0;
+        rd.read_exact(&mut tmp4)?;
+        state.global_sign_count = u32::from_be_bytes(tmp4);
+        rd.read_exact(&mut tmp1)?;
+        state.min_pin_length_rp_count = tmp1[0];
+        if state.min_pin_length_rp_count as usize > MAX_MIN_PIN_LENGTH_RP_IDS {
+            return Err(StorageError::Corrupt);
+        }
+        for i in 0..state.min_pin_length_rp_count as usize {
+            rd.read_exact(&mut state.min_pin_length_rp_hashes[i])?;
+        }
         if pin_set {
             rd.read_exact(&mut state.pin_hash)?;
         }
@@ -298,9 +414,24 @@ impl State {
                 return Err(StorageError::Corrupt);
             }
             rd.read_exact(&mut c.user_display[..c.user_display_len as usize])?;
+            rd.read_exact(&mut tmp1)?;
+            c.cred_blob_len = tmp1[0];
+            if c.cred_blob_len as usize > MAX_CRED_BLOB_LEN {
+                return Err(StorageError::Corrupt);
+            }
+            rd.read_exact(&mut c.cred_blob[..c.cred_blob_len as usize])?;
             state.creds[i] = c;
             state.cred_count = i + 1;
         }
+        let mut tmp2 = [0u8; 2];
+        rd.read_exact(&mut tmp2)?;
+        state.large_blob_len = u16::from_be_bytes(tmp2);
+        if (state.large_blob_len as usize) < LARGE_BLOB_MIN_LEN
+            || state.large_blob_len as usize > LARGE_BLOB_MAX_LEN
+        {
+            return Err(StorageError::Corrupt);
+        }
+        rd.read_exact(&mut state.large_blob[..state.large_blob_len as usize])?;
         rd.finish()?;
         Ok(state)
     }
@@ -321,6 +452,8 @@ impl StoredCredential {
             user_name: [0; MAX_USER_NAME_LEN],
             user_display_len: 0,
             user_display: [0; MAX_USER_DISPLAY_NAME_LEN],
+            cred_blob_len: 0,
+            cred_blob: [0; MAX_CRED_BLOB_LEN],
         }
     }
 }
@@ -502,7 +635,7 @@ mod tests {
             committed: Vec::new(),
             pending: Vec::new(),
             in_progress: false,
-            capacity: 4096,
+            capacity: 8192,
         }
     }
 
@@ -535,9 +668,22 @@ mod tests {
             c.user_name[..5].copy_from_slice(b"alice");
             c.user_display_len = 5;
             c.user_display[..5].copy_from_slice(b"Alice");
+            c.cred_blob_len = 4;
+            c.cred_blob[..4].copy_from_slice(b"blob");
+            c.flags |= CRED_FLAG_CRED_BLOB;
             st.add_credential(c).unwrap();
         }
         st.next_seq = 10;
+        st.min_pin_length = 6;
+        st.pin_len_codepoints = 8;
+        st.force_pin_change = true;
+        st.always_uv = true;
+        st.global_sign_count = 42;
+        st.min_pin_length_rp_count = 2;
+        st.min_pin_length_rp_hashes[0] = [0x11; 32];
+        st.min_pin_length_rp_hashes[1] = [0x22; 32];
+        st.large_blob_len = 20;
+        st.large_blob[..20].copy_from_slice(&[0x80; 20]);
 
         let mut s = storage();
         st.commit(&mut s).unwrap();
@@ -550,6 +696,15 @@ mod tests {
         assert_eq!(loaded.pin_retries, 5);
         assert_eq!(loaded.next_seq, 10);
         assert_eq!(loaded.cred_count, 3);
+        assert_eq!(loaded.min_pin_length, 6);
+        assert_eq!(loaded.pin_len_codepoints, 8);
+        assert!(loaded.force_pin_change);
+        assert!(loaded.always_uv);
+        assert_eq!(loaded.global_sign_count, 42);
+        assert_eq!(loaded.min_pin_length_rp_count, 2);
+        assert_eq!(loaded.min_pin_length_rp_hashes[0], [0x11; 32]);
+        assert_eq!(loaded.min_pin_length_rp_hashes[1], [0x22; 32]);
+        assert_eq!(loaded.large_blob(), &[0x80u8; 20][..]);
         for i in 0..3 {
             let a = &st.creds[i];
             let b = &loaded.creds[i];
@@ -562,6 +717,8 @@ mod tests {
             assert_eq!(a.user_id(), b.user_id());
             assert_eq!(a.user_name(), b.user_name());
             assert_eq!(a.user_display(), b.user_display());
+            assert_eq!(a.cred_blob(), b.cred_blob());
+            assert!(b.has_cred_blob());
             assert_eq!(b.cred_protect(), 3);
             assert!(b.is_resident());
         }
@@ -570,7 +727,7 @@ mod tests {
     #[test]
     fn multi_page_snapshot_and_corruption_detection() {
         let mut st = State::fresh();
-        for i in 0..16u8 {
+        for i in 0..MAX_CREDENTIALS as u8 {
             let mut c = StoredCredential::default();
             c.cred_id = [i; 32];
             c.rp_id_hash = [0xAA; 32];
@@ -589,8 +746,8 @@ mod tests {
         let mut s = storage();
         st.commit(&mut s).unwrap();
         let loaded = State::load(&mut s).unwrap();
-        assert_eq!(loaded.cred_count, 16);
-        assert_eq!(loaded.creds[15].user_id[63], 16);
+        assert_eq!(loaded.cred_count, MAX_CREDENTIALS);
+        assert_eq!(loaded.creds[MAX_CREDENTIALS - 1].user_id[63], MAX_CREDENTIALS as u8);
 
         // Truncation is detected.
         s.committed.truncate(s.committed.len() - 1);

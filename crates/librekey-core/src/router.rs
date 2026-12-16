@@ -99,7 +99,8 @@ impl CtapHidLink {
         let t = &mut self.tx;
         out[0..4].copy_from_slice(&t.cid.to_be_bytes());
         if t.offset == 0 {
-            out[4] = t.cmd;
+            // CTAPHID: the initial packet carries the command with bit 7 set.
+            out[4] = 0x80 | (t.cmd & 0x7f);
             out[5..7].copy_from_slice(&(t.len as u16).to_be_bytes());
             let n = core::cmp::min(57, t.len);
             out[7..7 + n].copy_from_slice(&self.tx_buf[..n]);
@@ -108,7 +109,8 @@ impl CtapHidLink {
                 t.active = false;
             }
         } else {
-            out[4] = 0x80 | (t.seq & 0x7f);
+            // Continuation packets carry a 7-bit sequence number (bit 7 clear).
+            out[4] = t.seq & 0x7f;
             let n = core::cmp::min(59, t.len - t.offset);
             out[5..5 + n].copy_from_slice(&self.tx_buf[t.offset..t.offset + n]);
             t.offset += n;
@@ -129,13 +131,15 @@ impl CtapHidLink {
         }
         let report = &report[..HID_PACKET_SIZE];
         let cid = u32::from_be_bytes([report[0], report[1], report[2], report[3]]);
-        if report[4] & 0x80 == 0 {
-            let cmd = report[4];
+        if report[4] & 0x80 != 0 {
+            // Initialization packet: CMD (bit 7 set) | BCNT | payload.
+            let cmd = report[4] & 0x7f;
             let bcnt = u16::from_be_bytes([report[5], report[6]]) as usize;
             let payload = &report[7..];
             self.rx.active = false;
             self.handle_init_packet(cid, cmd, bcnt, payload)
         } else {
+            // Continuation packet: SEQ (0..=0x7f) | payload.
             let seq = report[4] & 0x7f;
             let payload = &report[5..];
             self.handle_cont_packet(cid, seq, payload)
@@ -154,7 +158,8 @@ impl CtapHidLink {
         payload: &[u8],
     ) -> Option<Inbound> {
         if cmd == hid_cmd::INIT {
-            if bcnt != 12 {
+            // CTAPHID_INIT payload is the 8-byte nonce.
+            if bcnt != 8 {
                 self.queue_error(cid, hid_err::INVALID_LEN);
                 return None;
             }

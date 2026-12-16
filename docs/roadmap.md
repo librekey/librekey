@@ -2,6 +2,36 @@
 
 ## Done
 
+* CTAP 2.1 protocol completion (this milestone): `PinUvAuthToken` permission
+  model (`authenticatorClientPIN` 0x09
+  `getPinUvAuthTokenUsingPinWithPermissions`: permission bits mc/ga/cm/be/lbw/acfg,
+  RP-ID binding, 30 s idle expiry → `PIN_TOKEN_EXPIRED`, permissions reduced to
+  `lbw` after a user-presence operation); `hmac-secret` (PIN protocols 1/2,
+  one or two 32-byte salts, ECDH with the client’s key agreement key),
+  `credBlob` (≤32 bytes stored with the credential), `largeBlobKey`,
+  `minPinLength` extension output for whitelisted RP IDs;
+  `authenticatorLargeBlobs` (0x0C, chunked get/set, 1024-byte persisted array
+  with 16-byte SHA-256 prefix check, `LARGE_BLOB_STORAGE_FULL`/`INTEGRITY_FAILURE`);
+  `authenticatorConfig` (0x0D: `toggleAlwaysUv`, `setMinPINLength` with RP
+  whitelist and `forceChangePin`; `enableEnterpriseAttestation` rejected);
+  packed self-attestation (`fmt: "packed"`, ES256 signature by the credential
+  key over authData‖clientDataHash); resident credentials share the global
+  signature counter while non-resident ones keep per-credential counters;
+  `getInfo` reports FIDO_2_1 first, the new extensions/options (`alwaysUv`,
+  `authnrCfg`, `largeBlobs`) and fields `maxSerializedLargeBlobArray`,
+  `minPINLength`, `firmwareVersion`, `forcePINChange`, `maxCredBlobLength`,
+  `maxRPIDsForSetMinPINLength`, `remainingDiscoverableCredentials`.
+  State snapshot is now `LKS3` (`MAX_STATE_LEN` 3328); to keep the image in
+  the CH32V203RBT6’s 128 KiB flash the credential table is 8 resident slots,
+  the flash store is 8 KiB (2 banks × 16 pages), the code region is 120 KiB
+  and `sign_der` encodes ASN.1 DER manually (dropping the `der` codec from the
+  image); CTAPHID framing now follows the spec (initial packet `cmd|0x80`,
+  continuation 7-bit seq, `INIT` 8-byte nonce). Host tests now 133 total,
+  flows 16 (new: extensions, permission tokens,
+  largeBlobs, authenticatorConfig) — see `docs/development-progress.md`.
+  Not done: device-unique attestation certificates (`x5c`), enterprise
+  attestation, built-in-UV PIN token subcommands (0x06/0x07 →
+  `UNSUPPORTED_OPTION`), individually-attested credential IDs (optional).
 * Board abstraction layer (`librekey-board` + `boards/*`, this milestone):
   hardware-independent `BoardInfo` metadata, `RandomSource`, peripheral traits
   (`Buttons`, `KeyMatrix`, `Display`, `Led`, `Fingerprint`), generic
@@ -39,10 +69,10 @@
   menu with Change PIN and Unpair BLE placeholder). 17 new host tests.
   See [`development-progress.md`](development-progress.md) for details.
 * Portable `no_std` CTAPHID + CTAP2 core (`librekey-core`) with:
-  getInfo, makeCredential (`none` attestation, ES256), getAssertion /
+  getInfo, makeCredential (ES256, `packed` self-attestation), getAssertion /
   getNextAssertion (allowList and discoverable credentials), clientPIN
   protocol 1 and 2 (8 retries, PIN blocking), reset, credProtect levels 1–3,
-  resident credentials (16 slots), snapshot state persistence.
+  resident credentials (8 slots), snapshot state persistence.
 * Host test harness (`librekey-host`: `VirtualAuthenticator`, `HostPlatform`,
   CBOR value tree), 26 integration tests (flows 11, ui_pin 10, router 5) and
   14 core unit tests, crypto known-answer tests. The user-facing desktop
@@ -52,7 +82,7 @@
   timer jitter → SHA-256 DRBG), USB identity + FIDO HID report descriptor.
 * CH32V203RBT6 firmware: embassy-executor + embassy-usb HID over `ch32-hal`,
   5 ms ticker, button/LED/keypad/OLED platform, 96 MHz HSI clock. Release
-  image ~108.6 KiB (fits the 112 KiB code region with ~3.4 KiB spare).
+  image 119 024 B (fits the 120 KiB code region with ~3.8 KiB spare).
 
 ## Next
 
@@ -96,12 +126,10 @@
 * Sign-counter handling for resident credentials per CTAP2 requirements.
 
 ### Protocol features
-* `hmac-secret` extension (HMAC-Secret outputs wrapped with PIN token).
-* `largeBlobs` (serialized large-blob array in flash) + `credBlob`.
-* `minPinLength` extension and `getPinUvAuthTokenUsingPinWithPermissions`
-  (permissions, `pinUvAuthToken` usage limits per command).
-* Attestation: basic/packed attestation with a device-unique attestation key.
-* `authenticatorConfig` (change PIN via PIN token, force PIN change, etc.).
+* Attestation: basic/packed attestation with a device-unique attestation
+  certificate (x5c) and enterprise attestation.
+* Built-in-UV PIN token subcommands (`getPinUvAuthTokenUsingUvWithPermissions`
+  0x06, `getUvRetries` 0x07) once a built-in UV indicator exists.
 * Individually-attested credential IDs / ephemeral secrets (CTAP 2.1) as
   optional refinements.
 

@@ -4,7 +4,9 @@
 use librekey_core::cbor::{Error as CborError, Writer};
 use librekey_core::crypto;
 use librekey_core::error::CtapError;
+use librekey_core::authenticator::hid_cmd;
 use librekey_core::platform::TransportId;
+use librekey_core::state::MAX_CREDENTIALS;
 use librekey_host::value::Value;
 use librekey_host::{encode, HostError, HostPlatform, VirtualAuthenticator};
 
@@ -51,6 +53,10 @@ struct McReq {
     exclude: Vec<Vec<u8>>,
     pin: Option<(u8, Vec<u8>)>,
     alg: i64,
+    cred_blob: Option<Vec<u8>>,
+    hmac_secret: bool,
+    large_blob_key: bool,
+    min_pin_length: bool,
 }
 
 impl McReq {
@@ -67,17 +73,25 @@ impl McReq {
             exclude: Vec::new(),
             pin: None,
             alg: -7,
+            cred_blob: None,
+            hmac_secret: false,
+            large_blob_key: false,
+            min_pin_length: false,
         }
     }
 
     fn to_cbor(&self) -> Vec<u8> {
         encode(|w| {
-            // 10 entries when everything is present; count dynamically.
+            let ext_n = usize::from(self.cred_protect.is_some())
+                + usize::from(self.cred_blob.is_some())
+                + usize::from(self.hmac_secret)
+                + usize::from(self.large_blob_key)
+                + usize::from(self.min_pin_length);
             let mut n = 4; // 1,2,3,4
             if !self.exclude.is_empty() {
                 n += 1;
             }
-            if self.cred_protect.is_some() {
+            if ext_n > 0 {
                 n += 1;
             }
             n += 1; // options
@@ -117,11 +131,29 @@ impl McReq {
                     cred_desc(w, id)?;
                 }
             }
-            if let Some(level) = self.cred_protect {
+            if ext_n > 0 {
                 w.uint(6)?;
-                w.map(1)?;
-                w.text("credProtect")?;
-                w.uint(level)?;
+                w.map(ext_n)?;
+                if let Some(blob) = &self.cred_blob {
+                    w.text("credBlob")?;
+                    w.bytes(blob)?;
+                }
+                if let Some(level) = self.cred_protect {
+                    w.text("credProtect")?;
+                    w.uint(level)?;
+                }
+                if self.hmac_secret {
+                    w.text("hmac-secret")?;
+                    w.bool(true)?;
+                }
+                if self.large_blob_key {
+                    w.text("largeBlobKey")?;
+                    w.bool(true)?;
+                }
+                if self.min_pin_length {
+                    w.text("minPinLength")?;
+                    w.bool(true)?;
+                }
             }
             w.uint(7)?;
             w.map(2)?;
@@ -148,6 +180,7 @@ struct GaReq {
     uv: bool,
     up: bool,
     pin: Option<(u8, Vec<u8>)>,
+    ext_raw: Option<Vec<u8>>,
 }
 
 impl GaReq {
@@ -159,13 +192,17 @@ impl GaReq {
             uv: false,
             up: true,
             pin: None,
+            ext_raw: None,
         }
     }
 
     fn to_cbor(&self) -> Vec<u8> {
         encode(|w| {
-            let mut n = 3; // 1,2,5,(3 allowList),(6,7 pin auth)
+            let mut n = 3; // 1,2,5,(3 allowList),(4 extensions),(6,7 pin auth)
             if self.allow.is_some() {
+                n += 1;
+            }
+            if self.ext_raw.is_some() {
                 n += 1;
             }
             if self.pin.is_some() {
@@ -182,6 +219,10 @@ impl GaReq {
                 for id in allow {
                     cred_desc(w, id)?;
                 }
+            }
+            if let Some(raw) = &self.ext_raw {
+                w.uint(4)?;
+                w.raw(raw)?;
             }
             w.uint(5)?;
             w.map(2)?;
@@ -434,6 +475,48 @@ impl PinClient {
         Ok(())
     }
 
+    /// 0x09 getPinUvAuthTokenUsingPinWithPermissions.
+    fn get_token_with_permissions(
+        &mut self,
+        va: &mut VirtualAuthenticator,
+        pin: &str,
+        permissions: u32,
+        rp_id: Option<&str>,
+    ) -> Result<(), HostError> {
+        let hash_enc = self.hash_enc(pin);
+        let param = crypto::hmac_sha256(&self.auth_key, &hash_enc);
+        let (x, y) = crypto::public_key_xy(&self.priv_key).unwrap();
+        let req = encode(|w| {
+            let n = 6 + usize::from(rp_id.is_some()); // 1,2,3,4,6,9 (+10 rpId)
+            w.map(n)?;
+            w.uint(1)?;
+            w.uint(self.proto as u64)?;
+            w.uint(2)?;
+            w.uint(0x09)?;
+            w.uint(3)?;
+            cose_p256(w, -25, &x, &y)?;
+            w.uint(4)?;
+            w.bytes(&self.trunc(&param))?;
+            w.uint(6)?;
+            w.bytes(&hash_enc)?;
+            w.uint(9)?;
+            w.uint(permissions as u64)?;
+            if let Some(rp) = rp_id {
+                w.uint(10)?;
+                w.text(rp)?;
+            }
+            Ok(())
+        });
+        let resp = va.ctap2(0x06, &req)?;
+        let v = Value::parse(&resp);
+        let mut enc = v.at(2).as_bytes().unwrap().to_vec();
+        crypto::aes256_cbc_decrypt_zero_iv(&self.enc_key, &mut enc).unwrap();
+        let mut token = [0u8; 32];
+        token.copy_from_slice(&enc);
+        self.token = Some(token);
+        Ok(())
+    }
+
     fn pin_auth(&self, msg: &[u8]) -> (u8, Vec<u8>) {
         let token = self.token.expect("token acquired");
         let mac = crypto::hmac_sha256(&token, msg);
@@ -459,8 +542,12 @@ fn get_info_reports_expected_capabilities() {
     let info = Value::parse(&va.get_info().unwrap());
 
     let versions = info.at(1).as_array().unwrap();
-    assert_eq!(versions[0].as_text(), Some("FIDO_2_0"));
-    assert_eq!(info.at(2).as_array().unwrap()[0].as_text(), Some("credProtect"));
+    assert_eq!(versions[0].as_text(), Some("FIDO_2_1"));
+    assert_eq!(versions[1].as_text(), Some("FIDO_2_0"));
+    let exts: Vec<_> = info.at(2).as_array().unwrap().iter().filter_map(|v| v.as_text()).collect();
+    for e in ["credProtect", "hmac-secret", "credBlob", "largeBlobKey", "minPinLength"] {
+        assert!(exts.contains(&e), "missing extension {e}");
+    }
     assert_eq!(info.at(3).as_bytes().unwrap().len(), 16);
 
     let opts = info.at(4);
@@ -468,6 +555,14 @@ fn get_info_reports_expected_capabilities() {
     assert_eq!(opts.get_text("up").unwrap().as_bool(), Some(true));
     assert_eq!(opts.get_text("plat").unwrap().as_bool(), Some(false));
     assert_eq!(opts.get_text("clientPin").unwrap().as_bool(), Some(false));
+    assert_eq!(opts.get_text("alwaysUv").unwrap().as_bool(), Some(false));
+    assert_eq!(opts.get_text("authnrCfg").unwrap().as_bool(), Some(true));
+    assert_eq!(opts.get_text("largeBlobs").unwrap().as_bool(), Some(true));
+    assert_eq!(info.at(0x0B).as_u64(), Some(1024));
+    assert_eq!(info.at(0x0C).as_u64(), Some(4));
+    assert_eq!(info.at(0x0E).as_bool(), Some(false));
+    assert_eq!(info.at(0x0F).as_u64(), Some(32));
+    assert_eq!(info.at(0x10).as_u64(), Some(2));
 
     assert_eq!(info.at(5).as_u64(), Some(1024));
     let protos = info.at(6).as_array().unwrap();
@@ -476,7 +571,7 @@ fn get_info_reports_expected_capabilities() {
     assert_eq!(info.at(9).as_array().unwrap()[0].as_text(), Some("usb"));
     let alg = &info.at(10).as_array().unwrap()[0];
     assert_eq!(alg.get_text("alg").unwrap().as_i64(), Some(-7));
-    assert_eq!(info.at(0x13).as_u64(), Some(16));
+    assert_eq!(info.at(0x13).as_u64(), Some(MAX_CREDENTIALS as u64));
 }
 
 #[test]
@@ -488,8 +583,9 @@ fn make_credential_and_assertion_non_resident() {
     mc.user_name = "alice".into();
     mc.user_display = "Alice".into();
     let resp = Value::parse(&va.ctap2(0x01, &mc.to_cbor()).unwrap());
-    assert_eq!(resp.at(1).as_text(), Some("none"));
-    assert_eq!(resp.at(3), &Value::Map(vec![])); // attStmt = {}
+    assert_eq!(resp.at(1).as_text(), Some("packed"));
+    let att_stmt = resp.at(3);
+    assert_eq!(att_stmt.get_text("alg").unwrap().as_i64(), Some(-7));
     let auth_data = resp.at(2).as_bytes().unwrap();
     let ad = parse_auth_data(auth_data);
     assert_eq!(ad.rp_id_hash, crypto::sha256(RP.as_bytes()));
@@ -499,6 +595,15 @@ fn make_credential_and_assertion_non_resident() {
     assert_eq!(cred.alg, -7);
     assert_eq!(cred.cred_id.len(), 32);
     assert_eq!(&cred.aaguid, b"librekey passkey");
+    // Packed self-attestation signs authData || clientDataHash with the credential key.
+    let mut att_signed = auth_data.to_vec();
+    att_signed.extend_from_slice(&mc.cdh);
+    assert!(crypto::verify_der(
+        &cred.x,
+        &cred.y,
+        &att_signed,
+        att_stmt.get_text("sig").unwrap().as_bytes().unwrap()
+    ));
 
     // Assertion with allowList.
     let mut ga = GaReq::new(RP, cdh(0x20));
@@ -585,7 +690,7 @@ fn resident_credentials_discoverable_and_ordered() {
 
     // getInfo shows remaining discoverable slots = 16 - 2.
     let info = Value::parse(&va.get_info().unwrap());
-    assert_eq!(info.at(0x13).as_u64(), Some(14));
+    assert_eq!(info.at(0x13).as_u64(), Some((MAX_CREDENTIALS - 2) as u64));
 }
 
 #[test]
@@ -657,6 +762,8 @@ fn client_pin_protocol2_full_flow() {
     expect_err(va.ctap2(0x01, &mc_nouv.to_cbor()), CtapError::PinRequired);
 
     // getAssertion with UV: signature must verify and UV flag must be set.
+    // (The makeCredential token lost its permissions after UP.)
+    client.get_token(&mut va, "12345678").unwrap();
     let mut ga = GaReq::new(RP, cdh(0x41));
     ga.allow = Some(vec![cred.cred_id.clone()]);
     ga.uv = true;
@@ -729,7 +836,7 @@ fn client_pin_protocol1_flow_and_blocking() {
 #[test]
 fn cred_protect_levels_flow() {
     let mut va = VirtualAuthenticator::new(b"cp-seed", 4096);
-    let client = setup_pin(&mut va, 2, "123456");
+    let mut client = setup_pin(&mut va, 2, "123456");
 
     // Level 3: requires UV.
     let mut mc3 = McReq::new(RP, b"cp3");
@@ -749,6 +856,7 @@ fn cred_protect_levels_flow() {
     expect_err(va.ctap2(0x02, &ga_allow_plain.to_cbor()), CtapError::PinRequired);
 
     // With UV it works (allowList and discoverable).
+    client.get_token(&mut va, "123456").unwrap();
     let mut ga_uv = GaReq::new(RP, cdh(0x52));
     ga_uv.uv = true;
     ga_uv.pin = Some(client.pin_auth(&ga_uv.cdh));
@@ -758,6 +866,7 @@ fn cred_protect_levels_flow() {
     assert_eq!(resp.at(1).get_text("id").unwrap().as_bytes(), Some(cred3.cred_id.as_slice()));
 
     // Level 2: only accessible when the credential ID is in allowList.
+    client.get_token(&mut va, "123456").unwrap();
     let mut mc2 = McReq::new(RP, b"cp2");
     mc2.rk = true;
     mc2.cred_protect = Some(2);
@@ -767,12 +876,14 @@ fn cred_protect_levels_flow() {
     let r = va.ctap2(0x01, &mc2.to_cbor()).unwrap();
     let cred2 = parse_auth_data(Value::parse(&r).at(2).as_bytes().unwrap()).cred.unwrap();
     // (level-3 cred hides discoverable lookup without UV anyway; check via allowList)
+    client.get_token(&mut va, "123456").unwrap();
     let mut ga_l2_no_list = GaReq::new(RP, cdh(0x54));
     ga_l2_no_list.uv = true;
     ga_l2_no_list.pin = Some(client.pin_auth(&ga_l2_no_list.cdh));
     let resp = Value::parse(&va.ctap2(0x02, &ga_l2_no_list.to_cbor()).unwrap());
     assert_eq!(resp.at(1).get_text("id").unwrap().as_bytes(), Some(cred3.cred_id.as_slice()));
 
+    client.get_token(&mut va, "123456").unwrap();
     let mut ga_l2_list = GaReq::new(RP, cdh(0x55));
     ga_l2_list.allow = Some(vec![cred2.cred_id.clone()]);
     ga_l2_list.uv = true;
@@ -860,7 +971,7 @@ fn reset_clears_pin_and_credentials() {
 
     let info = Value::parse(&va.get_info().unwrap());
     assert_eq!(info.at(4).get_text("clientPin").unwrap().as_bool(), Some(false));
-    assert_eq!(info.at(0x13).as_u64(), Some(16));
+    assert_eq!(info.at(0x13).as_u64(), Some(MAX_CREDENTIALS as u64));
 
     let ga = GaReq::new(RP, cdh(0x60));
     expect_err(va.ctap2(0x02, &ga.to_cbor()), CtapError::NoCredentials);
@@ -875,7 +986,7 @@ fn reset_clears_pin_and_credentials() {
 #[test]
 fn state_persists_across_reboot() {
     let mut va = VirtualAuthenticator::new(b"persist-seed", 4096);
-    let client = setup_pin(&mut va, 2, "123456");
+    let mut client = setup_pin(&mut va, 2, "123456");
     let mut mc = McReq::new(RP, b"persist-user");
     mc.rk = true;
     mc.uv = true;
@@ -884,6 +995,7 @@ fn state_persists_across_reboot() {
     let r = va.ctap2(0x01, &mc.to_cbor()).unwrap();
     let cred = parse_auth_data(Value::parse(&r).at(2).as_bytes().unwrap()).cred.unwrap();
     // One assertion so the signature counter is non-zero.
+    client.get_token(&mut va, "123456").unwrap();
     let mut ga = GaReq::new(RP, cdh(0x70));
     ga.uv = true;
     ga.pin = Some(client.pin_auth(&ga.cdh));
@@ -894,7 +1006,7 @@ fn state_persists_across_reboot() {
     let mut va2 = VirtualAuthenticator::with_parts(storage, HostPlatform::new(b"persist-seed-2"));
     let info = Value::parse(&va2.get_info().unwrap());
     assert_eq!(info.at(4).get_text("clientPin").unwrap().as_bool(), Some(true));
-    assert_eq!(info.at(0x13).as_u64(), Some(15));
+    assert_eq!(info.at(0x13).as_u64(), Some((MAX_CREDENTIALS - 1) as u64));
 
     // PIN token is RAM-only: the old one must not work after reboot.
     let mut ga2 = GaReq::new(RP, cdh(0x71));
@@ -942,6 +1054,38 @@ fn silent_assertion_without_up() {
     let ad = parse_auth_data(resp.at(2).as_bytes().unwrap());
     assert!(!ad.up());
     assert_eq!(ad.sign_count, 1);
+}
+
+
+#[test]
+fn ctaphid_wire_framing_follows_spec() {
+    let mut va = VirtualAuthenticator::new(b"framing-seed", 4096);
+
+    // INIT: broadcast CID, command byte 0x86 (CTAPHID_INIT | 0x80), nonce.
+    let mut pkt = [0u8; 64];
+    pkt[..4].copy_from_slice(&0xFFFF_FFFFu32.to_be_bytes());
+    pkt[4] = 0x86;
+    pkt[5..7].copy_from_slice(&8u16.to_be_bytes());
+    pkt[7..15].copy_from_slice(b"nonce-01");
+    let now = va.now_ms;
+    va.router_mut().on_report(TransportId::Usb, &pkt, now);
+    let mut out = [0u8; 64];
+    assert!(va.router_mut().next_packet(TransportId::Usb, &mut out));
+    assert_eq!(out[4], 0x86, "INIT response must have bit 7 set");
+    assert_eq!(&out[7..15], b"nonce-01");
+    let cid = u32::from_be_bytes([out[15], out[16], out[17], out[18]]);
+
+    // Multi-packet PING response: initial packet 0x81, continuation seq 0 with
+    // bit 7 clear.
+    let payload: Vec<u8> = (0..100u8).collect();
+    va.send_message(cid, hid_cmd::PING, &payload);
+    assert!(va.router_mut().next_packet(TransportId::Usb, &mut out));
+    assert_eq!(out[4], 0x81, "PING response must have bit 7 set ");
+    assert_eq!(u16::from_be_bytes([out[5], out[6]]), 100);
+    assert_eq!(&out[7..64], &payload[..57]);
+    assert!(va.router_mut().next_packet(TransportId::Usb, &mut out));
+    assert_eq!(out[4], 0x00, "continuation sequence must be 0 with bit 7 clear");
+    assert_eq!(&out[5..48], &payload[57..]);
 }
 
 #[test]
@@ -994,17 +1138,448 @@ fn ctaphid_framing_errors() {
     // A continuation packet with the wrong sequence aborts with INVALID_SEQ.
     let mut pkt = [0u8; 64];
     pkt[..4].copy_from_slice(&cid.to_be_bytes());
-    pkt[4] = 0x10;
+    pkt[4] = 0x90; // CTAPHID_CBOR (0x10) with bit 7 set
     pkt[5..7].copy_from_slice(&100u16.to_be_bytes());
     pkt[7..11].copy_from_slice(&[0x04, 0xa0, 0xaa, 0xbb]);
     let now = va.now_ms;
     va.router_mut().on_report(TransportId::Usb, &pkt, now);
     let mut cont = [0u8; 64];
     cont[..4].copy_from_slice(&cid.to_be_bytes());
-    cont[4] = 0x80 | 5; // wrong seq, expected 0
+    cont[4] = 5; // continuation seq, wrong (expected 0)
     va.router_mut().on_report(TransportId::Usb, &cont, now);
     match va.pump(cid, 5) {
         Err(HostError::Device(c)) => assert_eq!(c, 0x04),
         other => panic!("unexpected {other:?}"),
     }
+}
+// ---------------------------------------------------------------------------
+// CTAP 2.1 features: extensions, permission tokens, largeBlobs, config
+// ---------------------------------------------------------------------------
+
+fn hmac_extension_raw(client: &PinClient, salts: &[u8]) -> Vec<u8> {
+    let (px, py) = crypto::public_key_xy(&client.priv_key).unwrap();
+    let mut salt_enc = salts.to_vec();
+    crypto::aes256_cbc_encrypt_zero_iv(&client.enc_key, &mut salt_enc).unwrap();
+    let salt_auth = crypto::hmac_sha256(&client.auth_key, &salt_enc);
+    encode(|w| {
+        w.map(4)?;
+        w.uint(1)?;
+        cose_p256(w, -25, &px, &py)?;
+        w.uint(2)?;
+        w.bytes(&salt_enc)?;
+        w.uint(3)?;
+        w.bytes(&salt_auth)?;
+        w.uint(4)?;
+        w.uint(2)?;
+        Ok(())
+    })
+}
+
+#[test]
+fn hmac_secret_cred_blob_and_large_blob_key_flow() {
+    let mut va = VirtualAuthenticator::new(b"ext-seed", 4096);
+    let mut client = setup_pin(&mut va, 2, "123456");
+
+    let mut mc = McReq::new(RP, b"ext-user");
+    mc.rk = true;
+    mc.uv = true;
+    mc.cdh = cdh(0x60);
+    mc.hmac_secret = true;
+    mc.cred_blob = Some(b"secret-blob".to_vec());
+    mc.large_blob_key = true;
+    mc.pin = Some(client.pin_auth(&mc.cdh));
+    let resp = Value::parse(&va.ctap2(0x01, &mc.to_cbor()).unwrap());
+    let lbk_mc = resp.at(5).as_bytes().unwrap().to_vec();
+    assert_eq!(lbk_mc.len(), 32);
+    let ext_out = resp.at(6);
+    assert_eq!(ext_out.get_text("hmac-secret").and_then(|v| v.as_bool()), Some(true));
+    assert_eq!(ext_out.get_text("credBlob").and_then(|v| v.as_bool()), Some(true));
+    // minPinLength was not requested.
+    assert!(ext_out.get_text("minPinLength").is_none());
+    let cred = parse_auth_data(resp.at(2).as_bytes().unwrap()).cred.unwrap();
+
+    // hmac-secret output with a single 32-byte salt (pinUvAuthProtocol omitted -> 1?
+    // no: protocol 2 is passed explicitly; also test the default = 1 below).
+    let salt = [0x5Au8; 32];
+    let req_ext = encode(|w| {
+        w.map(3)?;
+        w.text("credBlob")?;
+        w.bool(true)?;
+        w.text("hmac-secret")?;
+        w.raw(&hmac_extension_raw(&client, &salt))?;
+        w.text("largeBlobKey")?;
+        w.bool(true)?;
+        Ok(())
+    });
+    client.get_token_with_permissions(&mut va, "123456", 0x02, Some(RP)).unwrap();
+    let mut ga = GaReq::new(RP, cdh(0x61));
+    ga.allow = Some(vec![cred.cred_id.clone()]);
+    ga.uv = true;
+    ga.pin = Some(client.pin_auth(&ga.cdh));
+    ga.ext_raw = Some(req_ext);
+    let resp = Value::parse(&va.ctap2(0x02, &ga.to_cbor()).unwrap());
+    assert_eq!(resp.at(7).as_bytes(), Some(lbk_mc.as_slice()));
+    let out_ext = resp.at(8);
+    assert_eq!(out_ext.get_text("credBlob").and_then(|v| v.as_bytes()), Some(&b"secret-blob"[..]));
+    let mut out1 = out_ext.get_text("hmac-secret").unwrap().as_bytes().unwrap().to_vec();
+    assert_eq!(out1.len(), 32);
+    crypto::aes256_cbc_decrypt_zero_iv(&client.enc_key, &mut out1).unwrap();
+
+    // Two equal salts -> output = HMAC(salt) || HMAC(salt).
+    let mut sagain = [0x5Au8; 64];
+    sagain[..32].copy_from_slice(&salt);
+    let req_ext2 = encode(|w| {
+        w.map(2)?;
+        w.text("hmac-secret")?;
+        w.raw(&hmac_extension_raw(&client, &sagain))?;
+        w.text("largeBlobKey")?;
+        w.bool(true)?;
+        Ok(())
+    });
+    client.get_token_with_permissions(&mut va, "123456", 0x02, Some(RP)).unwrap();
+    let mut ga2 = GaReq::new(RP, cdh(0x62));
+    ga2.allow = Some(vec![cred.cred_id.clone()]);
+    ga2.uv = true;
+    ga2.pin = Some(client.pin_auth(&ga2.cdh));
+    ga2.ext_raw = Some(req_ext2);
+    let resp = Value::parse(&va.ctap2(0x02, &ga2.to_cbor()).unwrap());
+    let mut out2 = resp.at(8).get_text("hmac-secret").unwrap().as_bytes().unwrap().to_vec();
+    assert_eq!(out2.len(), 64);
+    crypto::aes256_cbc_decrypt_zero_iv(&client.enc_key, &mut out2).unwrap();
+    assert_eq!(&out2[..32], &out1[..]);
+    assert_eq!(&out2[32..], &out1[..]);
+    // credBlob was not requested this time.
+    assert!(resp.at(8).get_text("credBlob").is_none());
+
+    // credBlob longer than maxCredBlobLength (32) is reported as false.
+    let mut mc_big = McReq::new(RP, b"ext-big");
+    mc_big.rk = true;
+    mc_big.cred_blob = Some(vec![0xAB; 33]);
+    let resp = Value::parse(&va.ctap2(0x01, &mc_big.to_cbor()).unwrap());
+    assert_eq!(resp.at(6).get_text("credBlob").and_then(|v| v.as_bool()), Some(false));
+
+    // largeBlobKey requires a discoverable credential.
+    let mut mc_nork = McReq::new(RP, b"ext-nork");
+    mc_nork.large_blob_key = true;
+    expect_err(va.ctap2(0x01, &mc_nork.to_cbor()), CtapError::InvalidOption);
+}
+
+#[test]
+fn pin_uv_auth_token_permissions_and_expiry() {
+    let mut va = VirtualAuthenticator::new(b"perm-seed", 5000);
+    let mut client = setup_pin(&mut va, 2, "123456");
+
+    let mut mc0 = McReq::new(RP, b"perm-user");
+    mc0.cdh = cdh(0x62);
+    let r = Value::parse(&va.ctap2(0x01, &mc0.to_cbor()).unwrap());
+    let cred = parse_auth_data(r.at(2).as_bytes().unwrap()).cred.unwrap();
+
+    // GA-only token bound to RP: makeCredential is refused.
+    client.get_token_with_permissions(&mut va, "123456", 0x02, Some(RP)).unwrap();
+    let mut mc = McReq::new(RP, b"perm-user2");
+    mc.cdh = cdh(0x61);
+    mc.uv = true;
+    mc.pin = Some(client.pin_auth(&mc.cdh));
+    expect_err(va.ctap2(0x01, &mc.to_cbor()), CtapError::PinAuthInvalid);
+
+    // Token bound to another RP is refused.
+    let mut ga_wrong_rp = GaReq::new("other.example", cdh(0x63));
+    ga_wrong_rp.allow = Some(vec![cred.cred_id.clone()]);
+    ga_wrong_rp.uv = true;
+    ga_wrong_rp.pin = Some(client.pin_auth(&ga_wrong_rp.cdh));
+    expect_err(va.ctap2(0x02, &ga_wrong_rp.to_cbor()), CtapError::PinAuthInvalid);
+
+    // Matching RP works; after UP the token lost its permissions.
+    let mut ga = GaReq::new(RP, cdh(0x64));
+    ga.allow = Some(vec![cred.cred_id.clone()]);
+    ga.uv = true;
+    ga.pin = Some(client.pin_auth(&ga.cdh));
+    va.ctap2(0x02, &ga.to_cbor()).unwrap();
+    let mut ga_reuse = GaReq::new(RP, cdh(0x65));
+    ga_reuse.allow = Some(vec![cred.cred_id.clone()]);
+    ga_reuse.uv = true;
+    ga_reuse.pin = Some(client.pin_auth(&ga_reuse.cdh));
+    expect_err(va.ctap2(0x02, &ga_reuse.to_cbor()), CtapError::PinAuthInvalid);
+
+    // Idle timeout (30 s) expires the token.
+    client.get_token_with_permissions(&mut va, "123456", 0x02, Some(RP)).unwrap();
+    va.now_ms += 31_000;
+    let mut ga_exp = GaReq::new(RP, cdh(0x66));
+    ga_exp.allow = Some(vec![cred.cred_id.clone()]);
+    ga_exp.uv = true;
+    ga_exp.pin = Some(client.pin_auth(&ga_exp.cdh));
+    expect_err(va.ctap2(0x02, &ga_exp.to_cbor()), CtapError::PinTokenExpired);
+
+    // 0x09 parameter validation (checked before PIN verification).
+    let probe = |perms: u64, rp: Option<&str>| {
+        encode(|w| {
+            w.map(if rp.is_some() { 5 } else { 4 })?;
+            w.uint(1)?;
+            w.uint(2)?;
+            w.uint(2)?;
+            w.uint(0x09)?;
+            w.uint(3)?;
+            cose_p256(w, -25, &[1u8; 32], &[2u8; 32])?;
+            w.uint(9)?;
+            w.uint(perms)?;
+            if let Some(r) = rp {
+                w.uint(10)?;
+                w.text(r)?;
+            }
+            Ok(())
+        })
+    };
+    expect_err(va.ctap2(0x06, &probe(0, Some(RP))), CtapError::InvalidParameter);
+    expect_err(va.ctap2(0x06, &probe(0x01, None)), CtapError::MissingParameter);
+    expect_err(va.ctap2(0x06, &probe(0x04, Some(RP))), CtapError::UnauthorizedPermission);
+    expect_err(va.ctap2(0x06, &probe(0x08, Some(RP))), CtapError::UnauthorizedPermission);
+
+    // 0x06 / 0x07 need built-in UV.
+    let sub_probe = |sub: u64| {
+        encode(|w| {
+            w.map(2)?;
+            w.uint(1)?;
+            w.uint(2)?;
+            w.uint(2)?;
+            w.uint(sub)?;
+            Ok(())
+        })
+    };
+    expect_err(va.ctap2(0x06, &sub_probe(0x06)), CtapError::UnsupportedOption);
+    expect_err(va.ctap2(0x06, &sub_probe(0x07)), CtapError::UnsupportedOption);
+}
+
+fn large_blobs_get(
+    va: &mut VirtualAuthenticator,
+    client: &PinClient,
+    offset: u32,
+    length: u32,
+) -> Result<Vec<u8>, HostError> {
+    let mut msg = vec![0xffu8; 32];
+    msg.extend_from_slice(&[0x0c, 0x00]);
+    msg.extend_from_slice(&offset.to_le_bytes());
+    msg.extend_from_slice(&length.to_le_bytes());
+    let (proto, param) = client.pin_auth(&msg);
+    let req = encode(|w| {
+        w.map(4)?;
+        w.uint(1)?;
+        w.uint(offset as u64)?;
+        w.uint(4)?;
+        w.uint(length as u64)?;
+        w.uint(5)?;
+        w.bytes(&param)?;
+        w.uint(6)?;
+        w.uint(proto as u64)?;
+        Ok(())
+    });
+    let resp = va.ctap2(0x0c, &req)?;
+    Ok(Value::parse(&resp).at(1).as_bytes().unwrap().to_vec())
+}
+
+fn large_blobs_set(
+    va: &mut VirtualAuthenticator,
+    client: &PinClient,
+    offset: u32,
+    length: u32,
+    fragment: &[u8],
+) -> Result<Vec<u8>, HostError> {
+    let mut msg = vec![0xffu8; 32];
+    msg.extend_from_slice(&[0x0c, 0x00]);
+    msg.extend_from_slice(&offset.to_le_bytes());
+    msg.extend_from_slice(&length.to_le_bytes());
+    msg.extend_from_slice(&crypto::sha256(fragment));
+    let (proto, param) = client.pin_auth(&msg);
+    let req = encode(|w| {
+        w.map(5)?;
+        w.uint(2)?;
+        w.bytes(fragment)?;
+        w.uint(3)?;
+        w.uint(offset as u64)?;
+        w.uint(4)?;
+        w.uint(length as u64)?;
+        w.uint(5)?;
+        w.bytes(&param)?;
+        w.uint(6)?;
+        w.uint(proto as u64)?;
+        Ok(())
+    });
+    va.ctap2(0x0c, &req)
+}
+
+#[test]
+fn large_blobs_storage_flow() {
+    let mut va = VirtualAuthenticator::new(b"lb-seed", 5000);
+    let mut client = setup_pin(&mut va, 2, "123456");
+    client.get_token_with_permissions(&mut va, "123456", 0x10, None).unwrap();
+
+    // Initial empty array.
+    let empty = large_blobs_get(&mut va, &client, 0, 960).unwrap();
+    assert_eq!(empty.len(), 17);
+    assert_eq!(empty[0], 0x80);
+    assert_eq!(&empty[1..17], &crypto::sha256(&[0x80])[..16]);
+
+    // Two-fragment write of a 1016-byte array (1000-byte body + 16-byte hash).
+    let body: Vec<u8> = (0..1000u32).map(|i| (i % 251) as u8).collect();
+    let mut array = body.clone();
+    array.extend_from_slice(&crypto::sha256(&body)[..16]);
+    large_blobs_set(&mut va, &client, 0, 1016, &array[..960]).unwrap();
+    large_blobs_set(&mut va, &client, 960, 1016, &array[960..]).unwrap();
+    assert_eq!(va.inner().state().large_blob(), array.as_slice());
+
+    let mut readback = large_blobs_get(&mut va, &client, 0, 960).unwrap();
+    readback.extend_from_slice(&large_blobs_get(&mut va, &client, 960, 960).unwrap());
+    assert_eq!(readback, array);
+
+    // Bad hash prefix: integrity failure, previous array retained.
+    let mut bad = body[..100].to_vec();
+    bad.extend_from_slice(&[0xEE; 16]);
+    let req = {
+        let mut msg = vec![0xffu8; 32];
+        msg.extend_from_slice(&[0x0c, 0x00, 0, 0, 0, 0, 116, 0, 0, 0]);
+        msg.extend_from_slice(&crypto::sha256(&bad));
+        let (proto, param) = client.pin_auth(&msg);
+        encode(|w| {
+            w.map(5)?;
+            w.uint(2)?;
+            w.bytes(&bad)?;
+            w.uint(3)?;
+            w.uint(0)?;
+            w.uint(4)?;
+            w.uint(116)?;
+            w.uint(5)?;
+            w.bytes(&param)?;
+            w.uint(6)?;
+            w.uint(proto as u64)?;
+            Ok(())
+        })
+    };
+    expect_err(va.ctap2(0x0c, &req), CtapError::IntegrityFailure);
+    assert_eq!(va.inner().state().large_blob(), array.as_slice());
+
+    // Insufficient permission (ask for ACFG instead of LBW) is rejected.
+    client.get_token_with_permissions(&mut va, "123456", 0x20, None).unwrap();
+    expect_err(large_blobs_get(&mut va, &client, 0, 960), CtapError::PinAuthInvalid);
+
+    // Out-of-sequence fragment is rejected.
+    client.get_token_with_permissions(&mut va, "123456", 0x10, None).unwrap();
+    let r = large_blobs_set(&mut va, &client, 0, 200, &array[..100]);
+    r.unwrap();
+    expect_err(
+        large_blobs_set(&mut va, &client, 150, 200, &array[150..200]),
+        CtapError::InvalidSeq,
+    );
+    // Oversized array is rejected with LARGE_BLOB_STORAGE_FULL.
+    expect_err(
+        large_blobs_set(&mut va, &client, 0, 1025, &array[..100]),
+        CtapError::LargeBlobStorageFull,
+    );
+}
+
+fn config_cmd(client: &PinClient, sub: u64, params: Option<&[u8]>) -> Vec<u8> {
+    let mut msg = vec![0xffu8; 32];
+    msg.extend_from_slice(&[0x0d, sub as u8]);
+    if let Some(p) = params {
+        msg.extend_from_slice(p);
+    }
+    let (proto, param) = client.pin_auth(&msg);
+    encode(|w| {
+        w.map(if params.is_some() { 4 } else { 3 })?;
+        w.uint(1)?;
+        w.uint(sub)?;
+        if let Some(p) = params {
+            w.uint(2)?;
+            w.raw(p)?;
+        }
+        w.uint(3)?;
+        w.uint(proto as u64)?;
+        w.uint(4)?;
+        w.bytes(&param)?;
+        Ok(())
+    })
+}
+
+#[test]
+fn authenticator_config_min_pin_length_and_always_uv() {
+    let mut va = VirtualAuthenticator::new(b"cfg-seed", 5000);
+    let mut client = setup_pin(&mut va, 2, "123456");
+
+    // setMinPINLength: 8, authorize "example.com", force a PIN change.
+    let params = encode(|w| {
+        w.map(3)?;
+        w.uint(1)?;
+        w.uint(8)?;
+        w.uint(2)?;
+        w.array(1)?;
+        w.text(RP)?;
+        w.uint(3)?;
+        w.bool(true)?;
+        Ok(())
+    });
+    client.get_token_with_permissions(&mut va, "123456", 0x20, None).unwrap();
+    let resp = va.ctap2(0x0d, &config_cmd(&client, 0x03, Some(&params))).unwrap();
+    assert_eq!(Value::parse(&resp), Value::Map(vec![]));
+
+    let info = Value::parse(&va.get_info().unwrap());
+    assert_eq!(info.at(0x0C).as_u64(), Some(8));
+    assert_eq!(info.at(0x0E).as_bool(), Some(true));
+
+    // makeCredential minPinLength extension: returned for the authorized RP only.
+    let mut mc = McReq::new(RP, b"minpin-user");
+    mc.rk = true;
+    mc.cdh = cdh(0x70);
+    mc.min_pin_length = true;
+    let resp = Value::parse(&va.ctap2(0x01, &mc.to_cbor()).unwrap());
+    assert_eq!(resp.at(6).get_text("minPinLength").and_then(|v| v.as_u64()), Some(8));
+
+    let mut mc_other = McReq::new("other.example", b"minpin-user");
+    mc_other.cdh = cdh(0x71);
+    mc_other.min_pin_length = true;
+    let resp = Value::parse(&va.ctap2(0x01, &mc_other.to_cbor()).unwrap());
+    assert!(resp.get(6).is_none());
+
+    // forcePINChange: getPinToken fails until the PIN is changed.
+    expect_err(client.get_token(&mut va, "123456"), CtapError::PinPolicyViolation);
+    expect_err(client.change_pin(&mut va, "123456", "1234567"), CtapError::PinPolicyViolation);
+    client.change_pin(&mut va, "123456", "12345678").unwrap();
+    let info = Value::parse(&va.get_info().unwrap());
+    assert_eq!(info.at(0x0E).as_bool(), Some(false));
+
+    // toggleAlwaysUv (changePIN invalidated the earlier token: fetch a new ACFG token).
+    client.get_token_with_permissions(&mut va, "12345678", 0x20, None).unwrap();
+    let resp = va.ctap2(0x0d, &config_cmd(&client, 0x02, None)).unwrap();
+    assert_eq!(Value::parse(&resp), Value::Map(vec![]));
+    let info = Value::parse(&va.get_info().unwrap());
+    assert_eq!(info.at(4).get_text("alwaysUv").unwrap().as_bool(), Some(true));
+
+    // Without UV, makeCredential is now refused (clientPIN mode).
+    let mut mc_nouv = McReq::new(RP, b"always-uv");
+    mc_nouv.cdh = cdh(0x72);
+    expect_err(va.ctap2(0x01, &mc_nouv.to_cbor()), CtapError::PinRequired);
+    // With a permission token + UV it works.
+    client
+        .get_token_with_permissions(&mut va, "12345678", 0x03, Some(RP))
+        .unwrap();
+    let mut mc_uv = McReq::new(RP, b"always-uv");
+    mc_uv.cdh = cdh(0x73);
+    mc_uv.uv = true;
+    mc_uv.pin = Some(client.pin_auth(&mc_uv.cdh));
+    va.ctap2(0x01, &mc_uv.to_cbor()).unwrap();
+
+    // Reducing the minimum PIN length is refused.
+    client.get_token_with_permissions(&mut va, "12345678", 0x20, None).unwrap();
+    let lower = encode(|w| {
+        w.map(1)?;
+        w.uint(1)?;
+        w.uint(6)?;
+        Ok(())
+    });
+    expect_err(
+        va.ctap2(0x0d, &config_cmd(&client, 0x03, Some(&lower))),
+        CtapError::PinPolicyViolation,
+    );
+    // Enterprise attestation is not supported.
+    expect_err(
+        va.ctap2(0x0d, &config_cmd(&client, 0x01, None)),
+        CtapError::InvalidParameter,
+    );
 }

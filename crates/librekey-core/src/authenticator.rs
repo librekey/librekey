@@ -26,7 +26,9 @@ pub const HID_PACKET_SIZE: usize = 64;
 /// Advertised as `maxMsgSize` in getInfo.
 pub const MAX_MSG: usize = 1024;
 /// Largest CTAPHID response payload produced by the core (status + CBOR).
-pub const MAX_TX: usize = 768;
+pub const MAX_TX: usize = 1024;
+/// Largest largeBlobs fragment: `maxMsgSize - 64` (CTAP 2.1 §6.10).
+pub const MAX_FRAGMENT_LENGTH: usize = MAX_MSG - 64;
 /// Number of simultaneously allocated CTAPHID channels.
 pub const MAX_CHANNELS: usize = 4;
 /// How long the authenticator waits for a touch or PIN entry before timing out.
@@ -88,6 +90,34 @@ pub enum Activity {
     Wink,
 }
 
+/// pinUvAuthToken permission bits (CTAP 2.1 §6.5.5.7).
+pub mod perm {
+    pub const MC: u32 = 0x01;
+    pub const GA: u32 = 0x02;
+    pub const CM: u32 = 0x04;
+    pub const BE: u32 = 0x08;
+    pub const LBW: u32 = 0x10;
+    pub const ACFG: u32 = 0x20;
+    /// Permissions this authenticator implements; CM/BE are not supported.
+    pub const SUPPORTED: u32 = MC | GA | LBW | ACFG;
+    /// Permissions granted by the legacy getPINToken (0x05) subcommand.
+    pub const LEGACY_DEFAULT: u32 = MC | GA;
+}
+
+/// Idle timeout of a pinUvAuthToken (CTAP 2.1 §6.5.5.7: initial usage time
+/// limit is 30 s; the timer restarts with every accepted use).
+pub const PIN_TOKEN_TIMEOUT_MS: u64 = 30_000;
+
+/// A permission-scoped pinUvAuthToken (CTAP 2.1 §6.5.5.7).
+#[derive(Clone, Copy)]
+pub(crate) struct PinToken {
+    pub value: [u8; 32],
+    pub permissions: u32,
+    /// RP the token is bound to (set at issuance or on first mc/ga use).
+    pub rp_id_hash: Option<[u8; 32]>,
+    pub last_used_ms: u64,
+}
+
 /// Result of one CTAP2 command: either a response was written or the
 /// operation is waiting for the user.
 pub(crate) enum Outcome {
@@ -107,6 +137,7 @@ pub(crate) struct AssertionSet {
     pub indices: [u8; MAX_CREDENTIALS],
     pub count: u8,
     pub next: u8,
+    pub ext: crate::ctap2::get_assertion::AssertionExtensions,
 }
 
 /// Where a pending operation came from so the response goes back to the same
@@ -203,9 +234,14 @@ pub struct Authenticator<S: Storage, P: Platform> {
 
     // CTAP2 runtime state (cleared on power cycle / reset)
     pub(crate) key_agreement: Option<[u8; 32]>,
-    pub(crate) pin_token: Option<[u8; 32]>,
+    pub(crate) pin_token: Option<PinToken>,
     pub(crate) pending: Option<Pending>,
     pub(crate) last_assertion: Option<AssertionSet>,
+
+    // Volatile state of a multi-fragment largeBlobs write (CTAP 2.1 §6.10).
+    pub(crate) large_blob_next_offset: u16,
+    pub(crate) large_blob_expected_len: u16,
+    pub(crate) large_blob_pending: [u8; crate::state::LARGE_BLOB_MAX_LEN],
 
     /// Result of a local-menu PIN change once it finishes.
     local_change_result: Option<CtapResult<()>>,
@@ -240,6 +276,9 @@ impl<S: Storage, P: Platform> Authenticator<S, P> {
             pin_token: None,
             pending: None,
             last_assertion: None,
+            large_blob_next_offset: 0,
+            large_blob_expected_len: 0,
+            large_blob_pending: [0; crate::state::LARGE_BLOB_MAX_LEN],
             local_change_result: None,
             deny_streak: [0; 3],
             cooldown_until_ms: [0; 3],
@@ -289,8 +328,109 @@ impl<S: Storage, P: Platform> Authenticator<S, P> {
             return Err(e.as_ctap());
         }
         // Switching modes invalidates protocol-issued PIN tokens.
-        self.pin_token = None;
+        self.clear_pin_token();
         Ok(())
+    }
+
+    // -- pinUvAuthToken -----------------------------------------------------
+
+    pub(crate) fn clear_pin_token(&mut self) {
+        self.pin_token = None;
+    }
+
+    /// Issue a fresh permission-scoped token (called after PIN verification).
+    pub(crate) fn issue_pin_token(
+        &mut self,
+        permissions: u32,
+        rp_id_hash: Option<[u8; 32]>,
+        now_ms: u64,
+    ) -> [u8; 32] {
+        let mut value = [0u8; 32];
+        self.platform.fill_random(&mut value);
+        self.pin_token = Some(PinToken {
+            value,
+            permissions: permissions & perm::SUPPORTED,
+            rp_id_hash,
+            last_used_ms: now_ms,
+        });
+        value
+    }
+
+    /// Verify `pinUvAuthParam` for `msg` and require `permission`.
+    ///
+    /// Also enforces the idle timeout and the RP binding: a token issued
+    /// without `rpId` (getPINToken / getPinUvAuthTokenUsingPinWithPermissions)
+    /// is bound to the RP of its first makeCredential/getAssertion use.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn verify_pin_uv_auth(
+        &mut self,
+        protocol: u8,
+        msg: &[u8],
+        param: &[u8],
+        permission: u32,
+        rp_id_hash: Option<&[u8; 32]>,
+        now_ms: u64,
+    ) -> CtapResult<()> {
+        self.verify_pin_uv_auth_parts(
+            protocol,
+            &[msg],
+            param,
+            permission,
+            rp_id_hash,
+            now_ms,
+        )
+    }
+
+    /// Like [`Self::verify_pin_uv_auth`] but the authenticated message is
+    /// the concatenation of `parts` (avoids a scratch copy for large
+    /// subCommandParams).
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn verify_pin_uv_auth_parts(
+        &mut self,
+        protocol: u8,
+        parts: &[&[u8]],
+        param: &[u8],
+        permission: u32,
+        rp_id_hash: Option<&[u8; 32]>,
+        now_ms: u64,
+    ) -> CtapResult<()> {
+        let Some(t) = self.pin_token.as_mut() else {
+            return Err(CtapError::PinAuthInvalid);
+        };
+        if now_ms < t.last_used_ms || now_ms - t.last_used_ms > PIN_TOKEN_TIMEOUT_MS {
+            self.pin_token = None;
+            return Err(CtapError::PinTokenExpired);
+        }
+        let mut mac = crate::crypto::HmacCtx::new(&t.value);
+        for p in parts {
+            mac.update(p);
+        }
+        let expected = mac.finalize();
+        let want = if protocol == 1 { 16 } else { 32 };
+        if param.len() != want || !crate::crypto::ct_eq(&expected[..want], param) {
+            return Err(CtapError::PinAuthInvalid);
+        }
+        if permission != 0 && t.permissions & permission == 0 {
+            return Err(CtapError::PinAuthInvalid);
+        }
+        if matches!(permission, perm::MC | perm::GA) {
+            let h = rp_id_hash.ok_or(CtapError::MissingParameter)?;
+            match t.rp_id_hash {
+                Some(bound) if bound != *h => return Err(CtapError::PinAuthInvalid),
+                Some(_) => {}
+                None => t.rp_id_hash = Some(*h),
+            }
+        }
+        t.last_used_ms = now_ms;
+        Ok(())
+    }
+
+    /// After an operation that tested user presence, remove every permission
+    /// except largeBlobWrite (CTAP 2.1 §6.5.5.7).
+    pub(crate) fn pin_token_after_up(&mut self) {
+        if let Some(t) = self.pin_token.as_mut() {
+            t.permissions &= perm::LBW;
+        }
     }
 
     /// Start the local-menu "change PIN" workflow. Progress is reported via
@@ -768,16 +908,22 @@ impl<S: Storage, P: Platform> Authenticator<S, P> {
         let old_hash = self.state.pin_hash;
         let old_set = self.state.pin_set;
         let old_retries = self.state.pin_retries;
+        let old_len = self.state.pin_len_codepoints;
+        let old_force = self.state.force_pin_change;
         self.state.pin_hash = crate::ctap2::client_pin::pin_hash(pin.as_bytes());
         self.state.pin_set = true;
         self.state.pin_retries = MAX_PIN_RETRIES;
+        self.state.pin_len_codepoints = pin.char_count();
+        self.state.force_pin_change = false;
         if let Err(e) = self.state.commit(&mut self.storage) {
             self.state.pin_hash = old_hash;
             self.state.pin_set = old_set;
             self.state.pin_retries = old_retries;
+            self.state.pin_len_codepoints = old_len;
+            self.state.force_pin_change = old_force;
             return Err(e.as_ctap());
         }
-        self.pin_token = None;
+        self.clear_pin_token();
         Ok(())
     }
 
@@ -888,6 +1034,8 @@ impl<S: Storage, P: Platform> Authenticator<S, P> {
         self.key_agreement = None;
         self.pin_token = None;
         self.last_assertion = None;
+        self.large_blob_next_offset = 0;
+        self.large_blob_expected_len = 0;
         self.deny_streak = [0; 3];
         Ok(())
     }
