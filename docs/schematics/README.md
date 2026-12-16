@@ -21,7 +21,7 @@ cargo run -q -p librekey-schematic -- render docs/schematics/*.kdl --out-dir doc
 ```
 
 * 每个 `<name>.kdl` 产出 `<name>.svg` 与 `<name>.png`（`--no-png` 可只出 SVG）。
-* `--style NAME` 临时覆盖 KDL 里的 `style`；`--themes paper,blueprint,dark,mono,pinout,sketch`（或 `all`）
+* `--style NAME` 临时覆盖 KDL 里的 `style`；`--themes paper,blueprint,dark,mono,pinout,sketch,pixel`（或 `all`）
   用多种样式各出一份，文件名为 `<stem>-<style>.<ext>`。
 * `librekey-schematic styles` 列出内置主题；`librekey-schematic check [--style NAME] <file.kdl>...`
   只做解析/渲染校验，不写文件。
@@ -32,7 +32,7 @@ cargo run -q -p librekey-schematic -- render docs/schematics/*.kdl --out-dir doc
 
 ## 视觉样式（themes）
 
-渲染器内置 6 种主题，KDL 里用 `style="…"`（或 `theme="…"`）选择，默认 `paper`：
+渲染器内置 7 种主题，KDL 里用 `style="…"`（或 `theme="…"`）选择，默认 `paper`：
 
 | 样式 | 别名 | 特点 |
 | --- | --- | --- |
@@ -42,6 +42,7 @@ cargo run -q -p librekey-schematic -- render docs/schematics/*.kdl --out-dir doc
 | `mono` | `print`、`monochrome`、`bw` | 纯黑白打印 / 线稿风格，无阴影 |
 | `pinout` | `poster`、`colorful`、`tag`、`sipeed` | Pinout 海报风：橙色标题横幅 + 描边 badge、淡蓝引脚名 chip、粉彩功能标签、红/黑实心电源与 GND 胶囊（参考 Sipeed Longan Nano pinout 版式） |
 | `sketch` | `handdraw`、`handdrawn`、`hand`、`doodle`、`notebook` | 手绘 / 手账风：暖色纸张 + 点阵网格、手写字体栈、图形层经 SVG turbulence 位移滤镜产生手绘抖动（文字层独立不畸变）、无图框 |
+| `pixel` | `8bit`、`8-bit`、`pixelart`、`pixel-art`、`nes`、`retro`、`arcade` | 8-bit 像素风：NES 风深色调色板、像素棋盘格背景、缺角阶梯形面板（无圆角）、纯黑硬投影、方块端点/箭头、像素字体栈、粗描边街机边框 |
 
 同一份 KDL 可在命令行切换样式或批量出图：
 
@@ -51,10 +52,10 @@ cargo run -q -p librekey-schematic -- render docs/schematics/architecture-overvi
 just schematics-styles                              # 全部样式输出到 docs/schematics/styles/
 ```
 
-`just schematics-styles` 生成架构图在 6 种样式下的对照
-`styles/architecture-overview-{paper,blueprint,dark,mono,pinout,sketch}.{svg,png}`，以及
-CH32V203 参考板的 pinout / sketch 样式示例
-`styles/ch32v203-ref-schematic-{pinout,sketch}.{svg,png}`。
+`just schematics-styles` 生成架构图在 7 种样式下的对照
+`styles/architecture-overview-{paper,blueprint,dark,mono,pinout,sketch,pixel}.{svg,png}`，以及
+CH32V203 参考板的 pinout / sketch / pixel 样式示例
+`styles/ch32v203-ref-schematic-{pinout,sketch,pixel}.{svg,png}`。
 深色主题（`blueprint`/`dark`）会把 `*-50/100` 映射为深色底纹、把
 `*-800/900/950` 映射为浅色前景文字，因此同一份 KDL 不用改颜色也能保持对比度。
 
@@ -72,6 +73,14 @@ CH32V203 参考板的 pinout / sketch 样式示例
 * 渲染器把图形与文字拆成两层：图形层包裹 `filter="url(#rough)"`（`feTurbulence` + `feDisplacementMap`，scale 3.6）让线框/走线/圆点呈手绘抖动；文字层 `class="labels"` 不经过滤镜，保持清晰。
 * 暖色卡片描边、赭色强调条与双线分隔线，无外图框；投影更柔和，叠在抖动滤镜下呈手绘双重边效果。
 
+`pixel` 8-bit 像素样式（`Theme::pixel`）：
+
+* 深靛蓝底色 `#0f1020` + NES 风高饱和强调色（黄 `#fcd800`、天蓝 `#3cbcfc`、亮绿 `#3ad964`、红 `#ff5c4a` 等），`grid=#true` 时绘制 16 px 的像素棋盘格 `<pattern id="pixel-checker">`。
+* 面板 / 矩形在保留 `radius` 语义下渲染为 4 px 阶梯缺角的 `<path>`（无圆弧）；图形层 `shape-rendering="crispEdges"`，连线方头、折线斜接。
+* 面板投影改为偏移 5 px 的纯黑硬阴影块；圆点 / 端子改用方块；pill 改为方角粗描边标签；箭头改为方块阶梯三角。
+* 页眉为描边标题牌 + 硬投影 + 黄色侧条，右上角为硬投影 badge，分隔线为 4 px 粗条；外框为 3 px 粗描边 + 四角黄色角标。
+* 文字使用像素字体栈 `'Press Start 2P' / 'Silkscreen' / 'Pixelify Sans' / 'Courier New' / Menlo / 'PingFang SC'`（系统未安装像素字体时按栈回退，仍保持等宽 / 硬朗观感）。
+
 统一版式元素（版式共用，配色随主题变化）：
 
 * 页眉左侧强调条 + 标题/副标题，分隔线带加粗强调段；右上胶囊 badge；页脚居中说明。
@@ -83,7 +92,7 @@ CH32V203 参考板的 pinout / sketch 样式示例
 
 ## KDL 格式速查
 
-根节点是 `schematic width=… height=… [style="paper|blueprint|dark|mono|pinout|sketch"] [bg="…"]
+根节点是 `schematic width=… height=… [style="paper|blueprint|dark|mono|pinout|sketch|pixel"] [bg="…"]
 [grid=#true|#false] [terminals=#true|#false]`，属性字符串必须加引号（KDL v2），
 布尔值写作 `#true` / `#false`（`grid`、`terminals`、`mono`、`italic`）。
 
@@ -130,4 +139,4 @@ schematic style="blueprint" width=480 height=320 {
 
 `crates/librekey-schematic` 的单测覆盖官方 `kdl` 解析适配、SVG 渲染、pin/wire 解析、
 主题切换/样式错误/chrome 开关与错误处理；集成测试 `tests/repo_schematics.rs` 会把本目录
-全部 `.kdl` 在 6 种样式下逐一渲染，防止源文件或主题损坏。（`just test` 会一并运行。）
+全部 `.kdl` 在 7 种样式下逐一渲染，防止源文件或主题损坏。（`just test` 会一并运行。）

@@ -7,7 +7,7 @@
 //! orthogonal polyline between two pins (optionally through `via` points).
 //!
 //! Visual appearance is driven by a [`Theme`] (see `theme.rs`); select one with
-//! `<schematic style="paper|blueprint|dark|mono" …>` or the CLI `--style` flag.
+//! `<schematic style="paper|blueprint|dark|mono|pinout|sketch|pixel" …>` or the CLI `--style` flag.
 
 use crate::kdl::{parse, KNode};
 use crate::theme::{self, Theme};
@@ -18,6 +18,7 @@ use std::fmt::Write as _;
 const FONT: &str = "-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif";
 const MONO: &str = "'SF Mono', 'JetBrains Mono', Menlo, Consolas, 'Liberation Mono', monospace";
 const HAND_FONT: &str = "'Hannotate SC', 'HanziPen SC', 'Kaiti SC', 'STKaiti', 'Bradley Hand', 'Segoe Print', 'Comic Sans MS', 'PingFang SC', cursive";
+const PIXEL_FONT: &str = "'Press Start 2P', 'Silkscreen', 'Pixelify Sans', 'Courier New', Menlo, 'PingFang SC', monospace";
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct SchematicError {
@@ -198,6 +199,36 @@ impl Renderer {
         if let Some(d) = dash {
             let _ = write!(extra, " stroke-dasharray=\"{}\"", esc(d));
         }
+        if self.theme.pixel {
+            // 8-bit style: square corners, with stepped/notched corners on larger boxes.
+            if w >= 10.0 && h >= 10.0 && radius > 0.0 {
+                let c = 4.0_f64.min(w / 2.0).min(h / 2.0);
+                let d = format!(
+                    "M{} {}H{}V{}H{}V{}H{}V{}H{}V{}H{}V{}H{}Z",
+                    num(x + c), num(y),
+                    num(x + w - c),
+                    num(y + c), num(x + w),
+                    num(y + h - c),
+                    num(x + w - c), num(y + h),
+                    num(x + c),
+                    num(y + h - c), num(x),
+                    num(y + c),
+                    num(x + c)
+                );
+                let _ = writeln!(
+                    self.body,
+                    "<path d=\"{}\" fill=\"{}\" stroke=\"{}\" stroke-width=\"{}\" stroke-linejoin=\"miter\"{}/>",
+                    d, fill, stroke, num(sw), extra
+                );
+            } else {
+                let _ = writeln!(
+                    self.body,
+                    "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" fill=\"{}\" stroke=\"{}\" stroke-width=\"{}\"{}/>",
+                    num(x), num(y), num(w), num(h), fill, stroke, num(sw), extra
+                );
+            }
+            return;
+        }
         let _ = writeln!(
             self.body,
             "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" rx=\"{}\" fill=\"{}\" stroke=\"{}\" stroke-width=\"{}\"{}/>",
@@ -224,7 +255,9 @@ impl Renderer {
 
     #[allow(clippy::too_many_arguments)]
     fn text(&mut self, x: f64, y: f64, s: &str, size: f64, fill: &str, anchor: &str, weight: &str, mono: bool, italic: bool) {
-        let fam = if mono {
+        let fam = if self.theme.pixel {
+            PIXEL_FONT
+        } else if mono {
             MONO
         } else if self.theme.sketch {
             HAND_FONT
@@ -244,10 +277,11 @@ impl Renderer {
         if let Some(d) = dash {
             let _ = write!(extra, " stroke-dasharray=\"{}\"", esc(d));
         }
+        let cap = if self.theme.pixel { "square" } else { "round" };
         let _ = writeln!(
             self.body,
-            "<line x1=\"{}\" y1=\"{}\" x2=\"{}\" y2=\"{}\" stroke=\"{}\" stroke-width=\"{}\" stroke-linecap=\"round\"{}/>",
-            num(x1), num(y1), num(x2), num(y2), stroke, num(sw), extra
+            "<line x1=\"{}\" y1=\"{}\" x2=\"{}\" y2=\"{}\" stroke=\"{}\" stroke-width=\"{}\" stroke-linecap=\"{}\"{}/>",
+            num(x1), num(y1), num(x2), num(y2), stroke, num(sw), cap, extra
         );
     }
 
@@ -257,14 +291,19 @@ impl Renderer {
         if let Some(d) = dash {
             let _ = write!(extra, " stroke-dasharray=\"{}\"", esc(d));
         }
+        let (cap, join) = if self.theme.pixel { ("square", "miter") } else { ("round", "round") };
         let _ = writeln!(
             self.body,
-            "<polyline points=\"{}\" fill=\"none\" stroke=\"{}\" stroke-width=\"{}\" stroke-linecap=\"round\" stroke-linejoin=\"round\"{}/>",
-            p, stroke, num(sw), extra
+            "<polyline points=\"{}\" fill=\"none\" stroke=\"{}\" stroke-width=\"{}\" stroke-linecap=\"{}\" stroke-linejoin=\"{}\"{}/>",
+            p, stroke, num(sw), cap, join, extra
         );
     }
 
     fn circle(&mut self, x: f64, y: f64, r: f64, fill: &str, stroke: &str, sw: f64) {
+        if self.theme.pixel {
+            self.rect(x - r, y - r, 2.0 * r, 2.0 * r, fill, stroke, sw, 0.0, None);
+            return;
+        }
         let _ = writeln!(
             self.body,
             "<circle cx=\"{}\" cy=\"{}\" r=\"{}\" fill=\"{}\" stroke=\"{}\" stroke-width=\"{}\"/>",
@@ -273,6 +312,11 @@ impl Renderer {
     }
 
     fn dot(&mut self, x: f64, y: f64, r: f64, fill: &str) {
+        if self.theme.pixel {
+            let s = r * 1.7;
+            self.rect(x - s / 2.0, y - s / 2.0, s, s, fill, "none", 0.0, 0.0, None);
+            return;
+        }
         let _ = writeln!(self.body, "<circle cx=\"{}\" cy=\"{}\" r=\"{}\" fill=\"{}\"/>", num(x), num(y), num(r), fill);
     }
 
@@ -314,11 +358,15 @@ impl Renderer {
             return;
         }
         let fill = self.theme.surface();
-        let _ = writeln!(
-            self.body,
-            "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" rx=\"{}\" fill=\"{}\" stroke=\"{}\" stroke-width=\"1.7\"/>",
-            num(x0), num(cy - h / 2.0), num(w), num(h), num(h / 2.0), fill, color_hex
-        );
+        if self.theme.pixel {
+            self.rect(x0, cy - h / 2.0, w, h, fill, color_hex, 2.4, 0.0, None);
+        } else {
+            let _ = writeln!(
+                self.body,
+                "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" rx=\"{}\" fill=\"{}\" stroke=\"{}\" stroke-width=\"1.7\"/>",
+                num(x0), num(cy - h / 2.0), num(w), num(h), num(h / 2.0), fill, color_hex
+            );
+        }
         self.text(x0 + w / 2.0, cy + size * 0.36, label, size, color_hex, "middle", "700", mono, false);
     }
 
@@ -372,6 +420,14 @@ impl Renderer {
         let (minor, major, opacity) = self.theme.grid();
         let step = 20.0;
         let major_step = 100.0;
+        if self.theme.pixel {
+            let _ = writeln!(
+                self.body,
+                "<rect x=\"0\" y=\"0\" width=\"{}\" height=\"{}\" fill=\"url(#pixel-checker)\"/>",
+                num(w), num(h)
+            );
+            return;
+        }
         if self.theme.dots {
             let mut minor_d = String::new();
             let mut major_d = String::new();
@@ -437,6 +493,20 @@ impl Renderer {
 
     fn frame(&mut self, w: f64, h: f64) {
         let c = self.theme.rule();
+        if self.theme.pixel {
+            // Chunky arcade screen border with solid corner brackets.
+            self.rect(10.0, 10.0, w - 20.0, h - 20.0, "none", c, 3.0, 4.0, None);
+            let a = self.theme.header_accent();
+            for (x, y, bw, bh) in [
+                (10.0, 10.0, 22.0, 5.0), (10.0, 10.0, 5.0, 22.0),
+                (w - 32.0, 10.0, 22.0, 5.0), (w - 15.0, 10.0, 5.0, 22.0),
+                (10.0, h - 15.0, 22.0, 5.0), (10.0, h - 32.0, 5.0, 22.0),
+                (w - 32.0, h - 15.0, 22.0, 5.0), (w - 15.0, h - 32.0, 5.0, 22.0),
+            ] {
+                self.rect(x, y, bw, bh, a, "none", 0.0, 0.0, None);
+            }
+            return;
+        }
         self.rect(12.0, 12.0, w - 24.0, h - 24.0, "none", c, 1.0, 2.5, None);
         let t = 12.0;
         for (cx, cy, sx, sy) in [(12.0, 12.0, 1.0, 1.0), (w - 12.0, 12.0, -1.0, 1.0), (12.0, h - 12.0, 1.0, -1.0), (w - 12.0, h - 12.0, -1.0, -1.0)] {
@@ -471,7 +541,10 @@ impl Renderer {
                 let stroke = self.prop_col(n, "stroke", "ink");
                 let sw = prop_f64(n, "sw", 2.0);
                 let radius = prop_f64(n, "radius", 10.0);
-                if self.theme.box_shadow_enabled() {
+                if self.theme.pixel {
+                    // Hard offset drop shadow block (no blur/opacity), classic 8-bit depth.
+                    self.rect(x + 5.0, y + 5.0, w, h, "#000000", "none", 0.0, radius, None);
+                } else if self.theme.box_shadow_enabled() {
                     let (sc, so) = self.theme.shadow();
                     self.rect_opacity(x + 3.0, y + 4.0, w, h, sc, radius + 1.0, so);
                 }
@@ -704,8 +777,8 @@ pub fn render_svg(src: &str) -> Result<String, SchematicError> {
 }
 
 /// Render a KDL schematic document into an SVG string, optionally overriding
-/// the document's `style` property (`paper`, `blueprint`, `dark`, `mono`, or an
-/// alias).
+/// the document's `style` property (`paper`, `blueprint`, `dark`, `mono`, `pinout`,
+/// `sketch`, `pixel`, or an alias).
 pub fn render_svg_with_style(src: &str, style_override: Option<&str>) -> Result<String, SchematicError> {
     let nodes = parse(src).map_err(|e| SchematicError::new(e.to_string()))?;
     let root = nodes
@@ -759,7 +832,35 @@ pub fn render_svg_with_style(src: &str, style_override: Option<&str>) -> Result<
     }
     let accent = theme.header_accent();
     let rule = theme.rule();
-    if theme.poster {
+    if theme.pixel {
+        // 8-bit HUD header: boxed title plate with hard shadow, boxed badge, thick divider.
+        let ink = theme.resolve("ink");
+        let muted = theme.resolve("muted");
+        if let Some(t) = &title {
+            let tw = est_width(t, 24.0, false) + 58.0;
+            let (hx, hy) = (36.0, 18.0);
+            r.rect(hx + 5.0, hy + 5.0, tw, 46.0, "#000000", "none", 0.0, 0.0, None);
+            r.rect(hx, hy, tw, 46.0, theme.resolve("slate100").as_str(), accent, 3.0, 0.0, None);
+            r.rect(hx + 10.0, hy + 11.0, 8.0, 24.0, accent, "none", 0.0, 0.0, None);
+            r.text(hx + 28.0, hy + 31.0, t, 24.0, &ink, "start", "800", false, false);
+        }
+        if let Some(s) = &subtitle {
+            r.text(40.0, 90.0, s, 13.5, &muted, "start", "400", false, false);
+        }
+        if let Some(b) = &badge {
+            let bw = est_width(b, 13.0, false) + 44.0;
+            let bx = w - 36.0 - bw;
+            let by = 18.0;
+            r.rect(bx + 4.0, by + 4.0, bw, 38.0, "#000000", "none", 0.0, 0.0, None);
+            r.rect(bx, by, bw, 38.0, theme.surface(), accent, 3.0, 0.0, None);
+            r.text(bx + bw / 2.0, by + 25.0, b, 13.0, accent, "middle", "700", false, false);
+        }
+        r.rect(36.0, 100.0, w - 72.0, 4.0, rule, "none", 0.0, 0.0, None);
+        r.rect(36.0, 100.0, 72.0, 4.0, accent, "none", 0.0, 0.0, None);
+        if let Some(f) = &footer {
+            r.text(w / 2.0, h - 20.0, f, 11.5, theme.resolve("faint").as_str(), "middle", "400", false, false);
+        }
+    } else if theme.poster {
         // Pinout-poster header: solid orange title banner + outlined badge box.
         let title_text = title.as_deref().unwrap_or("");
         if !title_text.is_empty() {
@@ -812,6 +913,13 @@ pub fn render_svg_with_style(src: &str, style_override: Option<&str>) -> Result<
         num(w), num(h), num(w), num(h)
     );
     let _ = writeln!(out, "<defs>");
+    if theme.pixel {
+        let (minor, _, _) = theme.grid();
+        let _ = writeln!(out, "  <pattern id=\"pixel-checker\" width=\"16\" height=\"16\" patternUnits=\"userSpaceOnUse\">");
+        let _ = writeln!(out, "    <rect width=\"8\" height=\"8\" fill=\"{minor}\" fill-opacity=\"0.55\"/>");
+        let _ = writeln!(out, "    <rect x=\"8\" y=\"8\" width=\"8\" height=\"8\" fill=\"{minor}\" fill-opacity=\"0.55\"/>");
+        let _ = writeln!(out, "  </pattern>");
+    }
     if theme.sketch {
         // Wobble strokes/rects slightly so they read as hand-drawn ink.
         let _ = writeln!(
@@ -828,11 +936,13 @@ pub fn render_svg_with_style(src: &str, style_override: Option<&str>) -> Result<
         );
         let _ = writeln!(out, "  </filter>");
     }
+    let marker_path = if theme.pixel { "M0,0 L0,8 L8,4 z" } else { "M0,0 L0,6 L9,3 z" };
+    let (marker_refx, marker_refy) = if theme.pixel { ("7", "4") } else { ("8", "3") };
     for c in &r.markers {
         let id = marker_id(c);
         let _ = writeln!(
             out,
-            "  <marker id=\"{id}\" markerWidth=\"10\" markerHeight=\"10\" refX=\"8\" refY=\"3\" orient=\"auto\" markerUnits=\"strokeWidth\"><path d=\"M0,0 L0,6 L9,3 z\" fill=\"{c}\"/></marker>"
+            "  <marker id=\"{id}\" markerWidth=\"10\" markerHeight=\"10\" refX=\"{marker_refx}\" refY=\"{marker_refy}\" orient=\"auto\" markerUnits=\"strokeWidth\"><path d=\"{marker_path}\" fill=\"{c}\"/></marker>"
         );
     }
     let _ = writeln!(out, "</defs>");
@@ -843,6 +953,8 @@ pub fn render_svg_with_style(src: &str, style_override: Option<&str>) -> Result<
     );
     if theme.sketch {
         let _ = writeln!(out, "<g filter=\"url(#rough)\">");
+    } else if theme.pixel {
+        let _ = writeln!(out, "<g class=\"shapes\" shape-rendering=\"crispEdges\">");
     } else {
         let _ = writeln!(out, "<g class=\"shapes\">");
     }
@@ -955,6 +1067,27 @@ schematic width=400 height=300 {
         assert!(svg.contains("fill=\"#fbf8ef\""));
         // no page frame in sketch theme
         assert!(!svg.contains("x=\"12\" y=\"12\""));
+    }
+
+    #[test]
+    fn pixel_theme_uses_notched_paths_checker_grid_pixel_font_and_hard_shadow() {
+        let svg = render_svg_with_style(MINI, Some("pixel")).unwrap();
+        assert!(svg.contains("style=pixel"));
+        // checkerboard pixel grid pattern + crisp shape rendering
+        assert!(svg.contains("id=\"pixel-checker\""));
+        assert!(svg.contains("fill=\"url(#pixel-checker)\""));
+        assert!(svg.contains("shape-rendering=\"crispEdges\""));
+        // pixel font stack + bolded weights
+        assert!(svg.contains("'Press Start 2P'"));
+        // panels/rects become stepped-corner paths instead of rounded rects
+        assert!(svg.contains("stroke-linejoin=\"miter\""));
+        assert!(!svg.contains("rx=\"10\""));
+        // hard black offset shadow block + square pin terminals (no round circles)
+        assert!(svg.contains("fill=\"#000000\""));
+        assert!(!svg.contains("<circle "));
+        // arcade frame + no rough/sketch filter
+        assert!(!svg.contains("id=\"rough\""));
+        assert!(svg.contains("fill=\"#0f1020\""));
     }
 
     #[test]

@@ -18,7 +18,7 @@ USAGE:
 OPTIONS:
     --out-dir DIR   write <stem>.svg / <stem>.png here (default: input dir)
     --no-png        only emit SVG (skip headless Chrome rasterization)
-    --style NAME    override the document's style (paper, blueprint, dark, mono + aliases)
+    --style NAME    override the document's style (paper, blueprint, dark, mono, pinout, sketch, pixel + aliases)
     --themes LIST   render every listed style (comma separated, or `all`) as <stem>-<style>
     -h, --help      show this help
 
@@ -159,7 +159,7 @@ fn print_styles() {
     for t in themes() {
         println!("{:<10} {:<10} {}", t.name, t.label, t.description);
     }
-    println!("\naliases: datasheet/default -> paper, blue -> blueprint, slate/night -> dark, print/monochrome/bw -> mono, poster/colorful/tag/sipeed -> pinout, handdraw/handdrawn/hand/doodle/notebook -> sketch");
+    println!("\naliases: datasheet/default -> paper, blue -> blueprint, slate/night -> dark, print/monochrome/bw -> mono, poster/colorful/tag/sipeed -> pinout, handdraw/handdrawn/hand/doodle/notebook -> sketch, 8bit/8-bit/nes/retro/arcade/pixelart -> pixel");
 }
 
 fn resolve_theme_list(raw: &str) -> Result<Vec<&'static str>, String> {
