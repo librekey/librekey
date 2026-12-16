@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 # Build a distributable LibreKey firmware bundle from already-built ELFs.
 #
-# Usage: scripts/package.sh <dist-dir> <package-name> <ch32-elf> <esp32-elf> <partitions-csv> [<stm32-elf> <rp-elf>]
+# Usage: scripts/package.sh <dist-dir> <package-name> <ch32-elf> <esp32-c3-elf> <partitions-csv> [<stm32-elf> <rp-elf>] [<esp32-chip>=<elf> ...]
+#   e.g. ... "esp32c2=target/.../librekey-esp32c2" "esp32c6=target/.../librekey-esp32c6"
 # Output: <dist-dir>/<package-name>/... and <dist-dir>/<package-name>.tar.gz
 set -euo pipefail
 
-if [[ $# -lt 5 || $# -gt 7 ]]; then
-    echo "usage: $0 <dist-dir> <package-name> <ch32-elf> <esp32-elf> <partitions-csv> [<stm32-elf> <rp-elf>]" >&2
+if [[ $# -lt 5 ]]; then
+    echo "usage: $0 <dist-dir> <package-name> <ch32-elf> <esp32-c3-elf> <partitions-csv> [<stm32-elf> <rp-elf>] [<esp32-chip>=<elf> ...]" >&2
     exit 2
 fi
 
@@ -17,6 +18,23 @@ esp32_elf="$4"
 partitions="$5"
 stm32_elf="${6:-}"
 rp_elf="${7:-}"
+shift $(( $# < 7 ? $# : 7 ))
+extra_chips=()
+extra_elfs=()
+for spec in "$@"; do
+    chip="${spec%%=*}"
+    elf="${spec#*=}"
+    if [[ "$spec" != *=* || -z "$elf" ]]; then
+        echo "error: expected <esp32-chip>=<elf>, got: $spec" >&2
+        exit 2
+    fi
+    case "$chip" in
+        esp32c2|esp32c5|esp32c6|esp32c61|esp32h2) ;;
+        *) echo "error: unsupported ESP32 chip in package args: $chip" >&2; exit 2 ;;
+    esac
+    extra_chips+=("$chip")
+    extra_elfs+=("$elf")
+done
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$root"
@@ -24,6 +42,7 @@ cd "$root"
 inputs=("$ch32_elf" "$esp32_elf" "$partitions")
 [[ -n "$stm32_elf" ]] && inputs+=("$stm32_elf")
 [[ -n "$rp_elf" ]] && inputs+=("$rp_elf")
+inputs+=("${extra_elfs[@]}")
 for f in "${inputs[@]}"; do
     if [[ ! -f "$f" ]]; then
         echo "error: missing input file: $f (run 'just build' first)" >&2
@@ -40,8 +59,11 @@ cp "$esp32_elf" "$stage/librekey-esp32c3.elf"
 cp "$partitions" "$stage/partitions.csv"
 [[ -n "$stm32_elf" ]] && cp "$stm32_elf" "$stage/librekey-stm32f411.elf"
 [[ -n "$rp_elf" ]] && cp "$rp_elf" "$stage/librekey-rp2040.elf"
+for i in "${!extra_chips[@]}"; do
+    cp "${extra_elfs[$i]}" "$stage/librekey-${extra_chips[$i]}.elf"
+done
 cp README.md "$stage/README.md"
-for doc in architecture.md ch32v203.md esp32c3.md stm32f411.md rp2040.md; do
+for doc in architecture.md ch32v203.md esp32.md stm32f411.md rp2040.md; do
     [[ -f "docs/$doc" ]] && cp "docs/$doc" "$stage/docs/$doc"
 done
 
@@ -77,17 +99,28 @@ else
     echo "warning: no objcopy found; skipping CH32 .bin/.hex (ELF is still included)" >&2
 fi
 
-# --- ESP32-C3: merged flash image (bootloader + partitions + app) via espflash
+# --- ESP32 RISC-V family: merged flash image (bootloader + partitions + app)
+# via espflash, one merged image per built chip (ESP32-C3 is the default,
+# other chips come from the optional <chip>=<elf> pairs).
+esp32_chips=(esp32c3)
+esp32_elfs=("$esp32_elf")
+esp32_chips+=("${extra_chips[@]}")
+esp32_elfs+=("${extra_elfs[@]}")
 if command -v espflash >/dev/null 2>&1; then
-    if espflash save-image --chip esp32c3 --merge --partition-table "$partitions" \
-        "$esp32_elf" "$stage/librekey-esp32c3-merged.bin"; then
-        echo "esp32c3: wrote librekey-esp32c3-merged.bin via espflash"
-    else
-        rm -f "$stage/librekey-esp32c3-merged.bin"
-        echo "warning: espflash save-image failed; skipping merged ESP32-C3 image" >&2
-    fi
+    for i in "${!esp32_chips[@]}"; do
+        chip="${esp32_chips[$i]}"
+        elf="${esp32_elfs[$i]}"
+        merged="$stage/librekey-$chip-merged.bin"
+        if espflash save-image --chip "$chip" --merge --partition-table "$partitions" \
+            "$elf" "$merged"; then
+            echo "$chip: wrote $(basename "$merged") via espflash"
+        else
+            rm -f "$merged"
+            echo "warning: espflash save-image failed for $chip; skipping merged $chip image" >&2
+        fi
+    done
 else
-    echo "note: espflash not found; skipping merged ESP32-C3 image (ELF is still included)" >&2
+    echo "note: espflash not found; skipping merged ESP32 images (ELFs are still included)" >&2
     echo "      install with: cargo install espflash"
 fi
 
@@ -105,26 +138,22 @@ fi
     echo "commit: $(git rev-parse HEAD 2>/dev/null || echo unknown)"
     echo "dirty: $(if git diff --quiet --ignore-submodules HEAD 2>/dev/null; then echo no; else echo yes; fi)"
     echo "rustc: $(rustc --version)"
-    echo "target: riscv32imc-unknown-none-elf"
+    echo "target: riscv32imc-unknown-none-elf (CH32V203, ESP32-C2/C3)"
+    echo "target: riscv32imac-unknown-none-elf (ESP32-C5/C6/C61/H2)"
     [[ -n "$stm32_elf" ]] && echo "target: thumbv7em-none-eabihf (STM32F411)"
     [[ -n "$rp_elf" ]] && echo "target: thumbv6m-none-eabi (RP2040)"
     echo
     echo "files:"
-    for f in librekey-ch32v203.elf librekey-ch32v203.bin librekey-ch32v203.hex \
-             librekey-esp32c3.elf librekey-esp32c3-merged.bin \
-             librekey-stm32f411.elf librekey-rp2040.elf; do
-        if [[ -f "$stage/$f" ]]; then
-            printf "  %-32s %s bytes\n" "$f" "$(wc -c < "$stage/$f" | tr -d ' ')"
-        fi
-    done
+    while IFS= read -r f; do
+        printf "  %-36s %s bytes\n" "$f" "$(wc -c < "$stage/$f" | tr -d ' ')"
+    done < <(cd "$stage" && find . -maxdepth 1 -type f \( -name '*.elf' -o -name '*.bin' -o -name '*.hex' \) | sed 's|^\./||' | LC_ALL=C sort)
     if [[ -n "$size_bin" ]]; then
-        for elf in "$stage/librekey-ch32v203.elf" "$stage/librekey-esp32c3.elf" \
-                   "$stage/librekey-stm32f411.elf" "$stage/librekey-rp2040.elf"; do
-            [[ -f "$elf" ]] || continue
+        while IFS= read -r rel; do
+            elf="$stage/$rel"
             echo
-            echo "== $(basename "$elf") (llvm-size -A)"
+            echo "== $rel (llvm-size -A)"
             "$size_bin" -A "$elf"
-        done
+        done < <(cd "$stage" && find . -maxdepth 1 -type f -name '*.elf' | sed 's|^\./||' | LC_ALL=C sort)
     fi
 } > "$stage/BUILD-INFO.txt"
 

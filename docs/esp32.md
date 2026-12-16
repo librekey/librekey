@@ -1,0 +1,439 @@
+# ESP32 RISC-V family port — native BLE authenticator
+
+LibreKey's BLE-only port family: a passkey authenticator for the Espressif
+**ESP32 RISC-V** MCUs using `esp-hal` 1.3 + `esp-radio`'s BLE controller +
+[`trouble-host`](https://github.com/embassy-rs/trouble) for the BLE host stack
+(GATT server, SMP with LE Secure Connections and bonding).
+
+None of these RISC-V parts has a USB-OTG controller (only a fixed-function
+**USB Serial/JTAG** controller on C3/C5/C6/C61/H2, and none on C2), so a
+USB-HID CTAPHID transport is impossible; the host transport is **BLE**
+(CTAP2 over BLE) and USB/UART is only a console for logs and pairing codes.
+
+## Supported chips
+
+One chip crate (`chips/esp32`), one board crate (`boards/esp32-devkit`), one
+firmware crate (`firmware/esp32`); the chip is selected by a Cargo feature
+(exactly one must be enabled, default `esp32c3`).
+
+| Feature | Chip | Core / target | SRAM | BLE | Reference devkit flash | Console | BOOT | BLE name |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `esp32c2` | ESP32-C2 (ESP8684) | RV32IMC · `riscv32imc-unknown-none-elf` | 272 KiB | 5.0 | 4 MiB | UART0 TX GPIO20 / RX GPIO19 | GPIO9 | `LibreKey-C2` |
+| `esp32c3` (default) | ESP32-C3 | RV32IMC · `riscv32imc-unknown-none-elf` | 400 KiB | 5.0 | 4 MiB | USB Serial/JTAG D+ GPIO19 / D− GPIO18 | GPIO9 | `LibreKey-C3` |
+| `esp32c5` | ESP32-C5 | RV32IMAC · `riscv32imac-unknown-none-elf` | 400 KiB | 5.0 | 4 MiB | USB Serial/JTAG D+ GPIO14 / D− GPIO13 | GPIO28 | `LibreKey-C5` |
+| `esp32c6` | ESP32-C6 | RV32IMAC · `riscv32imac-unknown-none-elf` | 512 KiB | 5.3 | 8 MiB | USB Serial/JTAG D+ GPIO13 / D− GPIO12 | GPIO9 | `LibreKey-C6` |
+| `esp32c61` | ESP32-C61 | RV32IMAC · `riscv32imac-unknown-none-elf` | 400 KiB | 5.0 | 4 MiB | USB Serial/JTAG D+ GPIO13 / D− GPIO12 | GPIO9 | `LibreKey-C61` |
+| `esp32h2` | ESP32-H2 | RV32IMAC · `riscv32imac-unknown-none-elf` | 320 KiB | 5.0 | 4 MiB | USB Serial/JTAG D+ GPIO27 / D− GPIO26 | GPIO9 | `LibreKey-H2` |
+
+Notes:
+
+* All six chips are compiled and linked for `release` in this repository (see
+  [Resource usage](#resource-usage-release)); on-hardware validation is still
+  a per-chip bring-up task.
+* **ESP32-C5** is the only variant whose BOOT button is **GPIO28** (every
+  other chip uses GPIO9). Its console is on GPIO14/13, so it cannot share a
+  C3 devkit image.
+* **ESP32-C2** has no USB Serial/JTAG; the console is UART0 on GPIO20 (TX) /
+  GPIO19 (RX) at 115200 8N1 (an external USB-UART bridge is needed on a bare
+  module; C2 devkits include one). `esp-println/jtag-serial` is therefore not
+  enabled for `esp32c2`.
+* `esp-hal`, `esp-radio`, `esp-rtos`, `esp-alloc`, `esp-backtrace`,
+  `esp-println` and `esp-bootloader-esp-idf` all take the same chip feature;
+  see `chips/esp32/Cargo.toml`, `boards/esp32-devkit/Cargo.toml` and
+  `firmware/esp32/Cargo.toml`.
+* Not covered: **ESP32-H4** (preview part, `riscv32imafc` plus a USB OTG FS
+  peripheral) and **ESP32-P4** (RISC-V with USB 2.0 OTG but **no BLE radio**;
+  it would need a USB-HID CTAPHID port instead of this BLE stack). The
+  Xtensa ESP32/S2/S3 are outside this RISC-V family.
+
+## Stack
+
+| Layer | Choice |
+| --- | --- |
+| HAL | `esp-hal` 1.3.0 (`unstable`) |
+| BLE controller (HCI + ROM blobs) | `esp-radio` 1.0.0-rc.0 (`ble`, `unstable`), `BleConnector::new(peripherals.BT, cfg)` |
+| RTOS / timers | `esp-rtos` 0.5.0 (`esp-radio`, `embassy`), `esp_rtos::start(timg0.timer0)` |
+| Executor / time | `embassy-executor` 0.10, `embassy-time` 0.5.1, `embassy-futures` 0.1.2, `embassy-sync` 0.8.0 |
+| BLE host (GATT + SMP) | `trouble-host` 0.8.0 (`security`, `default-packet-pool-mtu-255`) |
+| Allocator | `esp-alloc` 0.12.0, 64 KiB heap for trouble packet pools / crypto |
+| Panic / prints | `esp-backtrace` 0.21 (`println`, `panic-handler`), `esp-println` 0.19 (`jtag-serial` on C3/C5/C6/C61/H2; default UART on C2) |
+| Target | `riscv32imc-unknown-none-elf` (C2/C3), `riscv32imac-unknown-none-elf` (C5/C6/C61/H2) |
+
+Version notes that matter when updating:
+
+* `trouble-host` 0.8 uses `embassy-sync` **0.8** and `embassy-time` 0.5; the
+  `embassy-sync` channels in our code must be the same 0.8 version that
+  trouble's GATT macros expect (`CriticalSectionRawMutex`).
+* `esp-bootloader-esp-idf` 0.7's `partitions` module needs `unstable-hal`, and
+  its chip feature must match the firmware's chip feature.
+* The linker script belongs to `esp-bootloader-esp-idf` (rendered into its
+  `OUT_DIR`); `firmware/esp32/build.rs` only adds `-Tlinkall.x` for the
+  firmware binary. Host builds do not use it.
+* `esp-hal` pulls `critical-section` with `restore-state-u32`; `ch32-hal`
+  expects a different restore-state feature, so host tests must exclude the
+  ESP firmware:
+
+  ```sh
+  cargo test --workspace --offline --exclude librekey-fw-esp32
+  ```
+
+* **ESP32-C5/C61 linker quirk:** esp-hal marks the flash-driver cache-suspend
+  path `.rwtext.checked`, and with the workspace `opt-level = "z"` LLVM
+  leaves `core::mem::drop::<CacheGuard>` as an out-of-line `.text` call on
+  these two chips, which the checked linker fragment rejects
+  (`prohibited cross reference from '.rwtext.checked' to ... in '.text'`).
+  `Cargo.toml` therefore builds `esp-hal` at `opt-level = 2`
+  (`[profile.release.package.esp-hal]`); keep that override.
+* **ESP32-C2 BLE clock:** C2's `BleLpClkConfig` has no `Xtal` constant (it
+  takes a computed divider); `firmware/esp32/src/main.rs` leaves
+  `clock.ble_lp_clk` unset on C2, and esp-hal derives the crystal divider
+  automatically. C3/C5/C6/C61/H2 set `BleLpClkConfig::Xtal` explicitly.
+
+## Repository layout (ESP32 family)
+
+```
+crates/
+  librekey-store/    Shared two-bank snapshot flash store (no_std, host-tested).
+                     Used by CH32V203 (256 B pages) and every ESP32 chip
+                     (4 KiB sectors).
+  librekey-ble/      Adds `fido`: FIDO over BLE frame assembler/splitter and
+                     the `CtapBleBridge` (FIDO frames <-> internal CTAPHID
+                     reports), plus `BleBackend::pairing_passkey`.
+chips/
+  esp32/             librekey-esp32 (features: esp32c2/c3/c5/c6/c61/h2):
+                     lib.rs     CHIP_NAME per chip + compile-time guard that
+                                exactly one chip feature is enabled
+                     store.rs   re-exports librekey-store with the shared
+                                geometry (SECTOR_SIZE 4096, STORE_BYTES 8 KiB)
+                     hw.rs      Entropy (hardware RNG) + HwFlash (FlashRegion
+                                -> PageFlash, 4 KiB sector erase)
+                     ble.rs     FidoService/FidoServer GATT + NativeBle
+                                (BleBackend) + trouble-host runner task +
+                                DEVICE_NAME per chip
+boards/
+  esp32-devkit/      librekey-board-esp32-devkit (same chip features):
+                     Esp32DevkitBoard::new(peripherals) owns FLASH, reads the
+                     partition table, locates `storage`, builds the
+                     ButtonPlatform (per-chip BOOT pin) and Console (USB
+                     Serial/JTAG, or UART0 on C2), and returns BoardHandles
+                     { bt, timg0 } so firmware main is chip-independent.
+                     Exposes BOARD_INFO, BOARD_NAME, READY_BANNER,
+                     BOARD_INIT errors, BootButton, Console.
+firmware/
+  esp32/             librekey-fw-esp32 binary `librekey-esp32` (built +
+                     copied per chip by justfile):
+                     partitions.csv  nvs / phy_init / factory 1.8125 MiB /
+                                     storage (fits 2 MiB, 4 MiB and 8 MiB flash)
+                     main.rs         chip-agnostic: HAL init, board bring-up,
+                                     BLE controller setup, Router + NativeBle
+                                     + policy loop
+```
+
+## Architecture
+
+```
+                    ┌──────────── librekey-core (unchanged) ────────────┐
+                    │  Router (TransportId::Ble)  ──  CTAP2 engine      │
+                    └───────▲──────────────────────────────┬────────────┘
+       CTAPHID reports (64 B)│                              │ CTAPHID reports (64 B)
+                    RX_REPORTS (embassy channel)   TX_REPORTS (embassy channel)
+                    ┌───────┴──────────────────────────────▼────────────┐
+                    │ chips/esp32/ble.rs  (async, trouble-host task)    │
+                    │  FidoFrameAssembler -> CtapBleBridge              │
+                    │  CtapBleBridge -> FidoFrameSplitter -> notify     │
+                    │  FidoService GATT (0xFFFD), SMP event handling    │
+                    └───────────────────────▲──────────────────────────┘
+                                            │ ATT write / notify
+                                       BLE link (LE Secure Connections)
+```
+
+* `NativeBle` implements `librekey_ble::BleBackend` synchronously for the
+  firmware's 10 ms `Router` loop: `send_report` pushes to `TX_REPORTS`
+  (capacity 16), `poll_report` pops from `RX_REPORTS` (capacity 4),
+  `poll_control` pops from `CONTROLS`; `set_discoverable` / `pairing_io` /
+  `pairing_passkey` / `unbind_all` raise the corresponding `Signal`s consumed
+  by the BLE task.
+* `ble::run(controller, resources, address)` builds the trouble-host stack
+  (`KeyboardOnly` IO capabilities, static random address) and joins the stack
+  runner with `peripheral_task`. `peripheral_task` waits for the discovery
+  request, advertises (`0xFFFD` 16-bit service UUID + the chip's
+  `DEVICE_NAME`, e.g. `LibreKey-C3`) as connectable undirected, accepts a
+  connection, attaches the GATT server and runs `connected_loop` until
+  disconnect or unbind.
+* No changes to `librekey-core`: the bridge keeps the `Router`'s
+  `TransportId::Ble` CTAPHID path untouched.
+
+## GATT service (FIDO CTAP2 over BLE)
+
+Service `0000fffd-0000-1000-8000-00805f9b34fb` (`0xFFFD`):
+
+| Characteristic | UUID | Properties | Permissions | Value |
+| --- | --- | --- | --- | --- |
+| `fidoControlPoint` | `f1d0fff1-deaa-ecee-b42f-c9ba7ed623bb` | write, write without response | authenticated | `[u8; 512]` |
+| `fidoStatus` | `f1d0fff2-deaa-ecee-b42f-c9ba7ed623bb` | notify | authenticated | `[u8; 64]` (notification payload buffer; chunk size = min(ATT MTU − 3, 512)) |
+| `fidoControlPointLength` | `f1d0fff3-deaa-ecee-b42f-c9ba7ed623bb` | read | open | `[0x00, 0x02]` = 512 (u16 LE) |
+| `fidoServiceRevisionBitfield` | `f1d0fff4-deaa-ecee-b42f-c9ba7ed623bb` | read, write | read open, write authenticated | `0x20` (FIDO2) |
+
+* GATT table: `attribute_table_size = 32`, `connections_max = 1`,
+  `L2CAP_CHANNELS_MAX = 2` (ATT + SMP), `CONNECTIONS_MAX = 1`.
+* `control_point` and `status` are protected with
+  `permissions(authenticated)`; in addition the write path checks
+  `link_security()` (`SecurityLevel::encrypted() && authenticated()`) before
+  forwarding anything, so unencrypted or Just-Works links never reach the
+  application layer.
+* On connection, if the link is not encrypted the firmware calls
+  `raw.request_security()` to trigger pairing.
+
+### Wire format: FIDO over BLE frames, not CTAPHID reports
+
+On the BLE link the host speaks the FIDO CTAP2-over-BLE framing
+(`librekey-ble::fido`):
+
+* Initial fragment: `CMD (bit 7 set) | HLEN | LLEN | data` (total message
+  length big-endian) — commands `PING 0x81`, `KEEPALIVE 0x82`, `MSG 0x83`,
+  `CANCEL 0xBE`, `ERROR 0xBF`; continuation: `SEQ (0x00..0x7F, high bit 0) |
+  data`.
+* `FidoFrameAssembler` reassembles host writes (rejects bad sequence/length
+  and resets); `FidoFrameSplitter` fragments responses to
+  `min(ATT_MTU − 3, 512)` bytes per notification.
+
+`CtapBleBridge` adapts this to the existing `Router` without touching core:
+
+1. On every new connection `link_up()` runs a **synthetic CTAPHID INIT**
+   through the router (broadcast CID `0xFFFFFFFF`) and remembers the `CID`
+   the router allocates. The INIT report is injected into `RX_REPORTS`
+   alongside `BleControl::Connected`.
+2. Host `MSG` → CTAPHID `CBOR` (`0x10`) reports (one message up to 1024 B =
+   up to 18 reports) sent to the router.
+3. Host `CANCEL` → CTAPHID `CANCEL` (`0x11`); host `PING` is echoed locally
+   as a FIDO `PING` frame without involving the router.
+4. Router `KEEPALIVE` (`0x3B`, payload `1` processing / `2` up-needed) → FIDO
+   `KEEPALIVE` (`0x82`); router `ERROR` (`0x3F`) → FIDO `ERROR` (`0xBF`)
+   (CTAPHID `MSG_CANCELED 0x2D` is mapped to a `MSG` frame carrying the single
+   CTAP error byte `0x2D`).
+5. `reset()` clears the bridge state on disconnect.
+
+> **CTAPHID framing:** `librekey-core` follows the CTAPHID spec (initial packet
+> command byte has bit 7 set, continuation packets carry the 7-bit sequence
+> number, `INIT` payload is the 8-byte nonce). `CtapBleBridge` uses the same
+> framing end to end, so the 64-byte reports passed between the bridge and
+> `Router` are spec-shaped.
+
+## Security and pairing
+
+* Pairing uses **LE Secure Connections** from trouble-host's SMP with
+  `IoCapabilities::KeyboardOnly` → **Passkey Entry**: the host displays a
+  6-digit code, the device keyboard (here: the serial console) enters it.
+* No just-works fallback: trouble is configured with `KeyboardOnly`, and the
+  `BleSecurityPolicy` answers `Reject` when the capability does not match.
+* Passkey Entry flow on these headless boards:
+  1. Host initiates pairing; trouble emits `PassKeyInput`.
+  2. The BLE task sends `BleControl::PairingPasskeyInput` to the main loop;
+     the policy answers `PairingIo::KeyboardOnly`.
+  3. The firmware prints `LibreKey: enter 6-digit pairing passkey:` on the
+     serial console (USB Serial/JTAG on C3/C5/C6/C61/H2 at its default
+     115200 8N1; UART0 GPIO20/19 on C2) and reads 6 digits + Enter
+     (backspace supported). 30 s timeout → `PairingIo::Reject` →
+     `pass_key_cancel()`.
+  4. `ble.pairing_passkey(code)` delivers the code (`PairingIo`
+     `pairing_passkey` default method added to `BleBackend`).
+* Numeric Comparison (`PassKeyConfirm`/`PassKeyDisplay`) is only possible if
+  the backend answers `DisplayYesNo`; these boards have no display, so the
+  policy rejects it. `BleSecurityPolicy::new(PairingIo::KeyboardOnly)`.
+* `reset` / `unbind_all` (`UNBIND` signal) clears trouble-host's in-RAM bond
+  table and drops the current connection; the stack then returns to waiting
+  for the next discovery window.
+* Advertising is **off by default**: a press of the BOOT button (active low)
+  while idle opens a 60 s discovery window (`policy.open_discoverable`);
+  connection or timeout stops advertising. During a CTAP2 touch prompt, a
+  BOOT press is `UserEvent::Confirm` (edge triggered). BOOT is GPIO9 on
+  C2/C3/C6/C61/H2 and **GPIO28 on C5**.
+
+### Known security/functional limitations
+
+1. **Bonds are RAM-only.** trouble-host 0.8 exposes bond storage only in
+   memory (`with_bond_information` / `add_bond_information` /
+   `remove_bond_information`); no persistent `BondStore` trait exists yet.
+   Every reset/reflash/brown-out loses bonds and requires re-pairing.
+   Persisting `BondInformation` into the `storage` partition (next to the
+   credential store) is follow-up work.
+2. **Address privacy.** The stack uses a static random address generated from
+   the hardware RNG (`address[0] |= 0xC0`) per boot, not a Resolvable Private
+   Address (RPA) with IRK rotation. Design §5.5 asks for RPA; trouble-host's
+   RPA support is follow-up work.
+3. **No local PIN keypad / display.** The boards run in `clientPIN` mode
+   (`uv_mode = false`, default): user verification is the host-entered PIN
+   over CTAP2, user presence is the BOOT button, internal-PIN prompts get no
+   answer. Pairing codes are typed on the serial console. Numeric Comparison,
+   OLED/keypad UI (`librekey-ui`) and a status LED (the DevKit RGB LEDs are
+   WS2812 parts needing an RMT driver) are not wired.
+4. **No on-hardware validation in this repo yet.** All six firmwares compile
+   and link; flashing/scan/pair/WebAuthn flows still need to be verified on
+   real devkits (see checklist below).
+5. `esp-radio` is `1.0.0-rc.0`; APIs may change. `trouble-host` security is
+   opt-in via the `security` feature (enabled).
+
+## Board wiring
+
+Reference devkits (only these pins are used; no external parts required
+except a USB-UART bridge on bare C2 modules):
+
+| Chip | Console | BOOT / confirm | BLE antenna | On-board RGB LED (unused) |
+| --- | --- | --- | --- | --- |
+| ESP32-C2 | UART0 TX GPIO20 / RX GPIO19 | GPIO9 (active low, pull-up) | on-chip | GPIO8 (WS2812) |
+| ESP32-C3 | USB Serial/JTAG D+ GPIO19 / D− GPIO18 | GPIO9 | on-chip | GPIO8 (WS2812) |
+| ESP32-C5 | USB Serial/JTAG D+ GPIO14 / D− GPIO13 | **GPIO28** | on-chip | GPIO27 (WS2812) |
+| ESP32-C6 | USB Serial/JTAG D+ GPIO13 / D− GPIO12 | GPIO9 | on-chip | GPIO8 (WS2812) |
+| ESP32-C61 | USB Serial/JTAG D+ GPIO13 / D− GPIO12 | GPIO9 | on-chip | GPIO8 (WS2812) |
+| ESP32-H2 | USB Serial/JTAG D+ GPIO27 / D− GPIO26 | GPIO9 | on-chip | GPIO8 (WS2812) |
+
+Console serial settings: 115200 8N1. USB Serial/JTAG also carries the ROM
+bootloader/espflash link; UART0 on C2 is a plain UART.
+
+## Flash layout (`firmware/esp32/partitions.csv`)
+
+One ESP-IDF partition table works for every chip and fits 2 MiB, 4 MiB and
+8 MiB flash modules:
+
+| Name | Type / subtype | Offset | Size | Purpose |
+| --- | --- | --- | --- | --- |
+| `nvs` | data / nvs | 0x9000 | 0x4000 | unused |
+| `phy_init` | data / phy | 0xd000 | 0x1000 | RF calibration |
+| `factory` | app / factory | 0x10000 | 0x1D0000 (1.8125 MiB) | firmware |
+| `storage` | custom `0x40`/`0x00` | next free (0x1E0000) | 0x4000 (16 KiB, 8 KiB used) | credential store |
+
+The credential store uses the shared `librekey-store` two-bank format: 2 banks
+× 16 pages × 256 B = 8 KiB; each bank is exactly one 4 KiB sector, so `HwFlash`
+erases the inactive bank's sector per page-erase request (only the inactive
+bank is ever erased, so the active snapshot stays intact). The partition is
+still sized 16 KiB. The largest image (C5/C61) is ~700 KiB, well inside the
+1.8125 MiB `factory` slot.
+
+## Build and flash
+
+Prerequisites:
+
+```sh
+rustup target add riscv32imc-unknown-none-elf riscv32imac-unknown-none-elf
+cargo install espflash
+```
+
+Per-chip build commands (from the workspace root):
+
+```sh
+# ESP32-C2 (RV32IMC, UART0 console)
+cargo build -p librekey-fw-esp32 --release --target riscv32imc-unknown-none-elf \
+    --no-default-features --features esp32c2
+# ESP32-C3 (RV32IMC, USB Serial/JTAG) — default feature
+cargo build -p librekey-fw-esp32 --release --target riscv32imc-unknown-none-elf \
+    --no-default-features --features esp32c3
+# ESP32-C5 / C6 / C61 / H2 (RV32IMAC, USB Serial/JTAG)
+cargo build -p librekey-fw-esp32 --release --target riscv32imac-unknown-none-elf \
+    --no-default-features --features esp32c6
+```
+
+Cargo always writes `target/<target>/release/librekey-esp32`; the justfile
+builds a chip and copies it to a chip-named artifact:
+
+| Recipe | Output |
+| --- | --- |
+| `just build-esp32` / `build-esp32c3` | `target/riscv32imc-unknown-none-elf/release/librekey-esp32c3` |
+| `just build-esp32c2` | `target/riscv32imc-unknown-none-elf/release/librekey-esp32c2` |
+| `just build-esp32c5` | `target/riscv32imac-unknown-none-elf/release/librekey-esp32c5` |
+| `just build-esp32c6` | `target/riscv32imac-unknown-none-elf/release/librekey-esp32c6` |
+| `just build-esp32c61` | `target/riscv32imac-unknown-none-elf/release/librekey-esp32c61` |
+| `just build-esp32h2` | `target/riscv32imac-unknown-none-elf/release/librekey-esp32h2` |
+| `just build-esp32-all` | all six |
+
+Flashing with `espflash` needs `--chip <chip>` matching the image and the
+shared partition table:
+
+```sh
+# ESP32-C3 via justfile (optional port argument)
+just flash-esp32
+just flash-esp32 /dev/tty.usbmodem1101
+# any other chip: just flash-esp32-chip <chip> [port]
+just flash-esp32-chip esp32c6
+just flash-esp32-chip esp32c5 /dev/tty.usbmodem1101
+
+# Plain espflash equivalent
+espflash flash --monitor --chip esp32c6 --partition-table firmware/esp32/partitions.csv \
+    target/riscv32imac-unknown-none-elf/release/librekey-esp32c6
+```
+
+`just package` builds all chips and, when `espflash` is installed, writes a
+merged image `librekey-<chip>-merged.bin` for each chip (bootloader +
+partitions + app), alongside the ELFs and `docs/esp32.md`.
+
+Console after boot (banner is per chip, e.g.):
+
+```
+LibreKey ESP32-C6 ready. Press BOOT (GPIO9) to open the 60 s BLE discovery window.
+```
+
+Press BOOT → `LibreKey: discovery window open for 60 s` → BLE advertising
+starts (`BLE advertising`). Pair from the host (e.g. `bluetoothctl` or a
+FIDO2 BLE client); the console prompts for the 6-digit passkey shown by the
+host.
+
+### Host-side build/tests
+
+```sh
+# Protocol/core/BLE/store/board tests (ESP firmware excluded, see above)
+cargo test --workspace --offline --exclude librekey-fw-esp32
+# ESP32 chip layer for all six variants
+just check-esp32-all
+# CH32V203 firmware regression
+cargo build -p librekey-fw-ch32v203 --release --target riscv32imc-unknown-none-elf --offline
+```
+
+`librekey-fw-esp32` must be excluded from host tests: its `esp-hal`
+dependency enables `critical-section/restore-state-u32`, which conflicts with
+`ch32-hal`'s feature on the host target, and the firmware is `no_main` RISC-V
+only.
+
+## Resource usage (release)
+
+Built with the workspace release profile (`opt-level = "z"`, LTO, `strip =
+true`, `esp-hal` at `opt-level = 2`). Sections are in bytes from
+`llvm-size -A`; `.bss` includes the 64 KiB heap, trouble-host `HostResources`
+and the BLE controller state.
+
+| Chip | ELF file | `.text` | `.rodata` | `.rwtext*` | `.data` | `.bss` |
+| --- | --- | --- | --- | --- | --- | --- |
+| ESP32-C2 | 559 220 | 397 422 | 59 056 | 29 132 | 7 592 | 103 232 |
+| ESP32-C3 | 581 584 | 416 690 | 58 416 | 34 484 | 7 896 | 104 104 |
+| ESP32-C5 | 725 020 | 535 284 | 59 760 | 34 860 | 8 264 | 103 732 |
+| ESP32-C6 | 708 980 | 521 026 | 59 408 | 32 140 | 7 468 | 103 892 |
+| ESP32-C61 | 718 968 | 525 642 | 59 344 | 32 932 | 7 624 | 103 704 |
+| ESP32-H2 | 695 220 | 515 738 | 58 784 | 26 952 | 7 372 | 103 728 |
+
+Most of `.text` is the precompiled Wi-Fi/BLE ROM blobs linked by `esp-radio`.
+Every image fits the 1.8125 MiB `factory` partition with wide margin. Static
+RAM (~101 KiB) fits all chips, including the smallest SRAM parts: ESP32-C2
+(272 KiB) and ESP32-H2 (320 KiB); the linker script for each chip rejects an
+overflow at build time.
+
+## Hardware bring-up checklist
+
+For each chip (replace `<chip>` and the BOOT GPIO from the table above):
+
+1. Flash with the command above; confirm the console banner appears
+   (USB Serial/JTAG on C3/C5/C6/C61/H2, UART0 GPIO20/19 on C2; 115200 8N1).
+2. Press BOOT; a BLE scanner should see the chip's name (`LibreKey-C3`,
+   `LibreKey-C2`, `LibreKey-C5`, `LibreKey-C6`, `LibreKey-C61`,
+   `LibreKey-H2`) advertising service `0xFFFD`.
+3. Pair from a host: confirm the console asks for the 6-digit passkey, enter
+   the code shown on the host, and that the link reaches encrypted +
+   authenticated (`BLE host connected (bonded, encrypted)`).
+4. Use a FIDO2-over-BLE client to call `authenticatorGetInfo` (expect
+   `versions: ["FIDO_2_0"]`, `pinUvAuthProtocols: [2, 1]`, `maxMsgSize: 1024`),
+   then `makeCredential` (touch BOOT to confirm) and `getAssertion`.
+5. Verify `authenticatorReset` / unbind clears bonds and the next connection
+   must re-pair.
+6. Check timing/keepalive behaviour during the 30 s touch prompt and the
+   100 ms `KEEPALIVE` notifications.
+7. Chip-specific checks: C5 — BOOT is GPIO28 and console is GPIO14/13;
+   C2 — UART0 console on GPIO20/19 with an external USB-UART bridge, no USB
+   Serial/JTAG; C6 — 8 MiB flash module (partition table still starts at
+   0x8000/0x10000); H2 — BLE-only (no Wi-Fi) controller path.

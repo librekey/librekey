@@ -1297,6 +1297,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6713bc004d57f9bf3151b5ec39d0cd2388c3d5ef5432629dcdc5432dbe46f607"
 dependencies = [
  "document-features",
+ "object",
  "proc-macro-crate",
  "proc-macro2",
  "quote",
@@ -1324,8 +1325,18 @@ dependencies = [
  "esp-hal",
  "esp-metadata-generated",
  "esp-sync",
+ "esp-wifi-sys-esp32c2",
  "esp-wifi-sys-esp32c3",
+ "esp-wifi-sys-esp32c5",
+ "esp-wifi-sys-esp32c6",
+ "esp-wifi-sys-esp32c61",
+ "esp-wifi-sys-esp32h2",
+ "esp32c2",
  "esp32c3",
+ "esp32c5",
+ "esp32c6",
+ "esp32c61",
+ "esp32h2",
 ]
 
 [[package]]
@@ -1377,7 +1388,12 @@ dependencies = [
  "esp-wifi-sys-esp32h4",
  "esp-wifi-sys-esp32s3",
  "esp-wifi-sys-esp32s31",
+ "esp32c2",
  "esp32c3",
+ "esp32c5",
+ "esp32c6",
+ "esp32c61",
+ "esp32h2",
  "instability",
  "portable-atomic",
 ]
@@ -1411,7 +1427,12 @@ checksum = "42cdf84a2235074b9a03b9effd92d86f71cd6585991d96694f6f2b6f937a6d0b"
 dependencies = [
  "document-features",
  "esp-metadata-generated",
+ "esp32c2",
  "esp32c3",
+ "esp32c5",
+ "esp32c6",
+ "esp32c61",
+ "esp32h2",
 ]
 
 [[package]]
@@ -2063,7 +2084,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "librekey-board-esp32c3-devkit"
+name = "librekey-board-esp32-devkit"
 version = "0.1.0"
 dependencies = [
  "embassy-futures 0.1.2 (registry+https://github.com/rust-lang/crates.io-index)",
@@ -2072,7 +2093,7 @@ dependencies = [
  "esp-hal",
  "librekey-board",
  "librekey-core",
- "librekey-esp32c3",
+ "librekey-esp32",
  "static_cell",
 ]
 
@@ -2116,7 +2137,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "librekey-esp32c3"
+name = "librekey-esp32"
 version = "0.1.0"
 dependencies = [
  "embassy-futures 0.1.2 (registry+https://github.com/rust-lang/crates.io-index)",
@@ -2152,7 +2173,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "librekey-fw-esp32c3"
+name = "librekey-fw-esp32"
 version = "0.1.0"
 dependencies = [
  "embassy-executor",
@@ -2168,9 +2189,9 @@ dependencies = [
  "esp-rtos",
  "librekey-ble",
  "librekey-board",
- "librekey-board-esp32c3-devkit",
+ "librekey-board-esp32-devkit",
  "librekey-core",
- "librekey-esp32c3",
+ "librekey-esp32",
  "static_cell",
  "trouble-host",
 ]
@@ -2388,6 +2409,15 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.119",
+]
+
+[[package]]
+name = "object"
+version = "0.37.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ff76201f031d8863c38aa7f905eca4f53abbfa15f609db4277d44cd8938f33fe"
+dependencies = [
+ "memchr",
 ]
 
 [[package]]

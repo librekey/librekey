@@ -21,8 +21,8 @@
 <rect x="41" y="23" width="630.16" height="46" fill="#000000" stroke="none" stroke-width="0"/>
 <rect x="36" y="18" width="630.16" height="46" fill="slate100" stroke="#fcd800" stroke-width="3"/>
 <rect x="46" y="29" width="8" height="24" fill="#fcd800" stroke="none" stroke-width="0"/>
-<rect x="1252.56" y="22" width="315.44" height="38" fill="#000000" stroke="none" stroke-width="0"/>
-<rect x="1248.56" y="18" width="315.44" height="38" fill="#1a1d36" stroke="#fcd800" stroke-width="3"/>
+<rect x="1267.64" y="22" width="300.36" height="38" fill="#000000" stroke="none" stroke-width="0"/>
+<rect x="1263.64" y="18" width="300.36" height="38" fill="#1a1d36" stroke="#fcd800" stroke-width="3"/>
 <rect x="36" y="100" width="1528" height="4" fill="#414878" stroke="none" stroke-width="0"/>
 <rect x="36" y="100" width="72" height="4" fill="#fcd800" stroke="none" stroke-width="0"/>
 <path d="M49 145H461V149H465V399H461V403H49V399H45V149H49Z" fill="#000000" stroke="none" stroke-width="0" stroke-linejoin="miter"/>
@@ -124,8 +124,8 @@
 <g class="labels">
 <text x="64" y="49" font-size="24" fill="#f4f6ff" text-anchor="start" font-family="'Press Start 2P', 'Silkscreen', 'Pixelify Sans', 'Courier New', Menlo, 'PingFang SC', monospace" font-weight="800">LibreKey · ESP32-C3 开发板原理图（逻辑连接）</text>
 <text x="40" y="90" font-size="13.5" fill="#b6bde6" text-anchor="start" font-family="'Press Start 2P', 'Silkscreen', 'Pixelify Sans', 'Courier New', Menlo, 'PingFang SC', monospace" font-weight="400">ESP32-C3 · RV32IMC · 4 MiB Flash · 400 KiB SRAM · BLE 5.0 · Wi-Fi 4 · 无 USB-OTG（仅 USB Serial/JTAG）</text>
-<text x="1406.28" y="43" font-size="13" fill="#fcd800" text-anchor="middle" font-family="'Press Start 2P', 'Silkscreen', 'Pixelify Sans', 'Courier New', Menlo, 'PingFang SC', monospace" font-weight="700">board: librekey-board-esp32c3-devkit</text>
-<text x="800" y="1160" font-size="11.5" fill="#7c84b8" text-anchor="middle" font-family="'Press Start 2P', 'Silkscreen', 'Pixelify Sans', 'Courier New', Menlo, 'PingFang SC', monospace" font-weight="400">逻辑连接图：DevKitM-1 参考设计，按固件使用的 GPIO 绘制；不含 EN/RESET 与板载 RGB LED 细节 · 参见 docs/esp32c3.md</text>
+<text x="1413.82" y="43" font-size="13" fill="#fcd800" text-anchor="middle" font-family="'Press Start 2P', 'Silkscreen', 'Pixelify Sans', 'Courier New', Menlo, 'PingFang SC', monospace" font-weight="700">board: librekey-board-esp32-devkit</text>
+<text x="800" y="1160" font-size="11.5" fill="#7c84b8" text-anchor="middle" font-family="'Press Start 2P', 'Silkscreen', 'Pixelify Sans', 'Courier New', Menlo, 'PingFang SC', monospace" font-weight="400">逻辑连接图：DevKitM-1 参考设计，按固件使用的 GPIO 绘制；不含 EN/RESET 与板载 RGB LED 细节 · 参见 docs/esp32.md</text>
 <text x="68" y="170" font-size="15.5" fill="#f4f6ff" text-anchor="start" font-family="'Press Start 2P', 'Silkscreen', 'Pixelify Sans', 'Courier New', Menlo, 'PingFang SC', monospace" font-weight="800">① USB 接口（J1 · USB Serial/JTAG）</text>
 <text x="113" y="206" font-size="15" fill="#f4f6ff" text-anchor="middle" font-family="'Press Start 2P', 'Silkscreen', 'Pixelify Sans', 'Courier New', Menlo, 'PingFang SC', monospace" font-weight="400">J1</text>
 <text x="113" y="226" font-size="12.5" fill="#f4f6ff" text-anchor="middle" font-family="'Press Start 2P', 'Silkscreen', 'Pixelify Sans', 'Courier New', Menlo, 'PingFang SC', monospace" font-weight="400">USB</text>
@@ -217,12 +217,12 @@
 <text x="1228" y="784" font-size="12.2" fill="#f4f6ff" text-anchor="start" font-family="'Press Start 2P', 'Silkscreen', 'Pixelify Sans', 'Courier New', Menlo, 'PingFang SC', monospace" font-weight="400">· 8 个绑定槽（当前仅 RAM）</text>
 <text x="1228" y="807" font-size="12.2" fill="#f4f6ff" text-anchor="start" font-family="'Press Start 2P', 'Silkscreen', 'Pixelify Sans', 'Courier New', Menlo, 'PingFang SC', monospace" font-weight="400">· 绑定持久化尚未实现</text>
 <text x="1228" y="830" font-size="12.2" fill="#f4f6ff" text-anchor="start" font-family="'Press Start 2P', 'Silkscreen', 'Pixelify Sans', 'Courier New', Menlo, 'PingFang SC', monospace" font-weight="400">· CtapBleBridge：FIDO 帧 ↔ CTAPHID 报告</text>
-<text x="58" y="930" font-size="15.5" fill="#f4f6ff" text-anchor="start" font-family="'Press Start 2P', 'Silkscreen', 'Pixelify Sans', 'Courier New', Menlo, 'PingFang SC', monospace" font-weight="400">4 MiB Flash 分区（firmware/esp32c3/partitions.csv · 示意，非按比例）</text>
+<text x="58" y="930" font-size="15.5" fill="#f4f6ff" text-anchor="start" font-family="'Press Start 2P', 'Silkscreen', 'Pixelify Sans', 'Courier New', Menlo, 'PingFang SC', monospace" font-weight="400">Flash 分区（firmware/esp32/partitions.csv · 适配 2/4/8 MiB · 示意，非按比例）</text>
 <text x="1415" y="978" font-size="12" fill="#b6bde6" text-anchor="middle" font-family="'Press Start 2P', 'Silkscreen', 'Pixelify Sans', 'Courier New', Menlo, 'PingFang SC', monospace" font-weight="400">未使用</text>
-<text x="810" y="971" font-size="14" fill="#d0e0ff" text-anchor="middle" font-family="'Press Start 2P', 'Silkscreen', 'Pixelify Sans', 'Courier New', Menlo, 'PingFang SC', monospace" font-weight="400">factory · app · 2 MiB</text>
-<text x="810" y="988" font-size="11.5" fill="#d0e0ff" text-anchor="middle" font-family="'Press Start 2P', 'Silkscreen', 'Pixelify Sans', 'Courier New', Menlo, 'PingFang SC', monospace" font-weight="400">0x10000 – 0x20FFFF（固件）</text>
+<text x="810" y="971" font-size="14" fill="#d0e0ff" text-anchor="middle" font-family="'Press Start 2P', 'Silkscreen', 'Pixelify Sans', 'Courier New', Menlo, 'PingFang SC', monospace" font-weight="400">factory · app · 1.8125 MiB</text>
+<text x="810" y="988" font-size="11.5" fill="#d0e0ff" text-anchor="middle" font-family="'Press Start 2P', 'Silkscreen', 'Pixelify Sans', 'Courier New', Menlo, 'PingFang SC', monospace" font-weight="400">0x10000 – 0x1DFFFF（固件）</text>
 <text x="1180" y="971" font-size="13" fill="#ffec9c" text-anchor="middle" font-family="'Press Start 2P', 'Silkscreen', 'Pixelify Sans', 'Courier New', Menlo, 'PingFang SC', monospace" font-weight="400">storage · 16 KiB</text>
-<text x="1180" y="988" font-size="10.3" fill="#ffec9c" text-anchor="middle" font-family="'Press Start 2P', 'Silkscreen', 'Pixelify Sans', 'Courier New', Menlo, 'PingFang SC', monospace" font-weight="400">0x210000 · 自定义 0x40/0x00</text>
+<text x="1180" y="988" font-size="10.3" fill="#ffec9c" text-anchor="middle" font-family="'Press Start 2P', 'Silkscreen', 'Pixelify Sans', 'Courier New', Menlo, 'PingFang SC', monospace" font-weight="400">0x1E0000 · 自定义 0x40/0x00</text>
 <text x="125" y="1020" font-size="11.5" fill="#f4f6ff" text-anchor="middle" font-family="'Press Start 2P', 'Silkscreen', 'Pixelify Sans', 'Courier New', Menlo, 'PingFang SC', monospace" font-weight="400">bootloader</text>
 <text x="125" y="1035" font-size="10.5" fill="#b6bde6" text-anchor="middle" font-family="'Press Start 2P', 'Silkscreen', 'Pixelify Sans', 'Courier New', Menlo, 'PingFang SC', monospace" font-weight="400">0x0 · 32 KiB</text>
 <text x="250" y="1020" font-size="11.5" fill="#f4f6ff" text-anchor="middle" font-family="'Press Start 2P', 'Silkscreen', 'Pixelify Sans', 'Courier New', Menlo, 'PingFang SC', monospace" font-weight="400">分区表</text>
@@ -232,10 +232,10 @@
 <text x="490" y="1020" font-size="11.5" fill="#f4f6ff" text-anchor="middle" font-family="'Press Start 2P', 'Silkscreen', 'Pixelify Sans', 'Courier New', Menlo, 'PingFang SC', monospace" font-weight="400">phy_init 0xD000</text>
 <text x="490" y="1035" font-size="10.5" fill="#b6bde6" text-anchor="middle" font-family="'Press Start 2P', 'Silkscreen', 'Pixelify Sans', 'Courier New', Menlo, 'PingFang SC', monospace" font-weight="400">4 KiB</text>
 <text x="60" y="1058" font-size="12.5" fill="#ffec9c" text-anchor="start" font-family="'Press Start 2P', 'Silkscreen', 'Pixelify Sans', 'Courier New', Menlo, 'PingFang SC', monospace" font-weight="400">storage 分区（16 KiB）双 bank 快照：</text>
-<text x="480" y="1066" font-size="11.5" fill="#f4f6ff" text-anchor="middle" font-family="'Press Start 2P', 'Silkscreen', 'Pixelify Sans', 'Courier New', Menlo, 'PingFang SC', monospace" font-weight="400">Bank A · 8 KiB（2 × 4 KiB 扇区）</text>
-<text x="790" y="1066" font-size="11.5" fill="#f4f6ff" text-anchor="middle" font-family="'Press Start 2P', 'Silkscreen', 'Pixelify Sans', 'Courier New', Menlo, 'PingFang SC', monospace" font-weight="400">Bank B · 8 KiB（2 × 4 KiB 扇区）</text>
+<text x="480" y="1066" font-size="11.5" fill="#f4f6ff" text-anchor="middle" font-family="'Press Start 2P', 'Silkscreen', 'Pixelify Sans', 'Courier New', Menlo, 'PingFang SC', monospace" font-weight="400">Bank A · 4 KiB（1 个 4 KiB 扇区）</text>
+<text x="790" y="1066" font-size="11.5" fill="#f4f6ff" text-anchor="middle" font-family="'Press Start 2P', 'Silkscreen', 'Pixelify Sans', 'Courier New', Menlo, 'PingFang SC', monospace" font-weight="400">Bank B · 4 KiB（1 个 4 KiB 扇区）</text>
 <text x="960" y="1058" font-size="12" fill="#b6bde6" text-anchor="start" font-family="'Press Start 2P', 'Silkscreen', 'Pixelify Sans', 'Courier New', Menlo, 'PingFang SC', monospace" font-weight="400">每 bank = 32 页 × 256 B；擦除粒度为 4 KiB 扇区</text>
 <text x="960" y="1078" font-size="12" fill="#b6bde6" text-anchor="start" font-family="'Press Start 2P', 'Silkscreen', 'Pixelify Sans', 'Courier New', Menlo, 'PingFang SC', monospace" font-weight="400">只擦除非活动 bank；快照 ≤ 4 KiB；复位可清空</text>
-<text x="60" y="1108" font-size="11.5" fill="#b6bde6" text-anchor="start" font-family="'Press Start 2P', 'Silkscreen', 'Pixelify Sans', 'Courier New', Menlo, 'PingFang SC', monospace" font-weight="400">说明：storage 分区并非固定在 0x210000（由分区表推算 next free），固件通过 read_partition_table() 查找类型 0x40/0x00 分区。</text>
+<text x="60" y="1108" font-size="11.5" fill="#b6bde6" text-anchor="start" font-family="'Press Start 2P', 'Silkscreen', 'Pixelify Sans', 'Courier New', Menlo, 'PingFang SC', monospace" font-weight="400">说明：storage 分区并非固定在 0x1E0000（由分区表推算 next free），固件通过 read_partition_table() 查找类型 0x40/0x00 分区。</text>
 </g>
 </svg>

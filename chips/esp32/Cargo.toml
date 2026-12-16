@@ -1,15 +1,35 @@
 [package]
-name = "librekey-esp32c3"
+name = "librekey-esp32"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "ESP32-C3 chip support for LibreKey: flash store, hardware entropy, and native BLE backend (esp-radio + trouble-host)"
+description = "Espressif ESP32 RISC-V family support for LibreKey: flash store, hardware entropy, and native BLE backend (esp-radio + trouble-host)"
 
 [features]
 default = ["esp32c3"]
+esp32c2 = [
+  "esp-hal/esp32c2",
+  "esp-bootloader-esp-idf/esp32c2",
+]
 esp32c3 = [
   "esp-hal/esp32c3",
   "esp-bootloader-esp-idf/esp32c3",
+]
+esp32c5 = [
+  "esp-hal/esp32c5",
+  "esp-bootloader-esp-idf/esp32c5",
+]
+esp32c6 = [
+  "esp-hal/esp32c6",
+  "esp-bootloader-esp-idf/esp32c6",
+]
+esp32c61 = [
+  "esp-hal/esp32c61",
+  "esp-bootloader-esp-idf/esp32c61",
+]
+esp32h2 = [
+  "esp-hal/esp32h2",
+  "esp-bootloader-esp-idf/esp32h2",
 ]
 
 [dependencies]

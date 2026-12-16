@@ -1,4 +1,5 @@
-//! ESP32-C3 hardware glue: flash region backed store and hardware entropy.
+//! ESP32 RISC-V family hardware glue: flash region backed store and
+//! hardware entropy.
 
 use esp_hal::rng::Rng;
 
@@ -9,7 +10,7 @@ use crate::store::{SECTOR_SIZE, STORE_BYTES};
 
 /// Hardware RNG wrapper for the core's entropy needs.
 ///
-/// The ESP32-C3 RNG is a true RNG seeded by internal noise; `Rng::random`
+/// The ESP32 RNG is a true RNG seeded by internal noise; `Rng::random`
 /// blocks only for the few cycles needed to produce a 32-bit word, so it is
 /// safe to call from the synchronous platform callbacks.
 pub struct Entropy {
@@ -47,6 +48,7 @@ impl Default for Entropy {
 /// `erase(offset)` erases the whole 4 KiB sector containing `offset`; the
 /// shared store only calls it on pages of the inactive bank, and because a
 /// bank spans exactly two sectors this never affects the active snapshot.
+/// This geometry is identical across the ESP32 RISC-V family.
 pub struct HwFlash<'a, 'd> {
     region: esp_bootloader_esp_idf::partitions::FlashRegion<'a, 'd>,
 }

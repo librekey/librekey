@@ -10,7 +10,7 @@
 //!   [`Led`] and [`Fingerprint`] (see [`peripherals`]).
 //!
 //! Concrete boards live in `boards/*` (e.g. `librekey-board-ch32v203-ref`,
-//! `librekey-board-esp32c3-devkit`) and implement [`Board`] on a struct that
+//! `librekey-board-esp32-devkit`) and implement [`Board`] on a struct that
 //! wires a chip crate, a `librekey-store` store and the board's peripheral
 //! drivers together. Everything in this crate is hardware-independent,
 //! `no_std`, allocation-free and host-testable; the board platforms

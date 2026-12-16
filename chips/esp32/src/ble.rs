@@ -1,4 +1,5 @@
-//! Native BLE backend for the ESP32-C3 (FIDO CTAP2 over BLE, peripheral role).
+//! Native BLE backend for the ESP32 RISC-V family (FIDO CTAP2 over BLE,
+//! peripheral role).
 //!
 //! Stack: `esp-radio`'s BLE controller (ROM blob, BLE 5.0) + `trouble-host`
 //! (pure-Rust host: GATT server, L2CAP, SMP with LE Secure Connections and
@@ -32,7 +33,7 @@
 //!   while that flag is set, and stops on connection or withdrawal.
 //! * Bonds live in `trouble-host`'s in-RAM bond table for now; persisting
 //!   them into the flash partition is tracked as follow-up work in
-//!   `docs/esp32c3.md`.
+//!   `docs/esp32.md`.
 
 use core::sync::atomic::{AtomicBool, Ordering};
 
@@ -50,8 +51,19 @@ use librekey_ble::{
     HostOutcome, PairingIo, REPORT_SIZE,
 };
 
-/// BLE local name shown during discovery and pairing.
+/// BLE local name shown during discovery and pairing (per chip).
+#[cfg(feature = "esp32c2")]
+pub const DEVICE_NAME: &str = "LibreKey-C2";
+#[cfg(feature = "esp32c3")]
 pub const DEVICE_NAME: &str = "LibreKey-C3";
+#[cfg(feature = "esp32c5")]
+pub const DEVICE_NAME: &str = "LibreKey-C5";
+#[cfg(feature = "esp32c6")]
+pub const DEVICE_NAME: &str = "LibreKey-C6";
+#[cfg(feature = "esp32c61")]
+pub const DEVICE_NAME: &str = "LibreKey-C61";
+#[cfg(feature = "esp32h2")]
+pub const DEVICE_NAME: &str = "LibreKey-H2";
 
 /// Maximum connections supported by the host stack.
 pub const CONNECTIONS_MAX: usize = 1;
@@ -517,7 +529,7 @@ pub async fn peripheral_task<'values, 'server, C: Controller>(
 /// Run the BLE host stack: runner + peripheral state machine.
 ///
 /// `controller` is the esp-radio BLE controller connector wrapped in
-/// `ExternalController` (see `firmware/esp32c3`). `resources` must live as
+/// `ExternalController` (see `firmware/esp32`). `resources` must live as
 /// long as the returned future (put it in a `StaticCell`).
 pub async fn run<C>(
     controller: C,

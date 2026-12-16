@@ -1,4 +1,5 @@
-//! ESP32-C3 credential store: the shared [`librekey_store`] two-bank snapshot
+//! ESP32 RISC-V family credential store: the shared [`librekey_store`]
+//! two-bank snapshot
 //! logic placed at the start of the dedicated `storage` flash partition.
 //!
 //! Unlike the CH32V203 (256-byte page erase), ESP32 NOR flash erases in

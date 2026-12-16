@@ -9,15 +9,15 @@ members = [
     "crates/librekey-board",
     "crates/librekey-schematic",
     "chips/ch32v203",
-    "chips/esp32c3",
+    "chips/esp32",
     "chips/stm32f4",
     "chips/rp",
     "boards/ch32v203-ref",
-    "boards/esp32c3-devkit",
+    "boards/esp32-devkit",
     "boards/stm32f411-blackpill",
     "boards/rp2040-pico",
     "firmware/ch32v203",
-    "firmware/esp32c3",
+    "firmware/esp32",
     "firmware/stm32f411",
     "firmware/rp2040",
 ]
@@ -33,9 +33,9 @@ librekey-store = { path = "crates/librekey-store" }
 librekey-ble = { path = "crates/librekey-ble" }
 librekey-board = { path = "crates/librekey-board" }
 librekey-board-ch32v203-ref = { path = "boards/ch32v203-ref" }
-librekey-board-esp32c3-devkit = { path = "boards/esp32c3-devkit" }
+librekey-board-esp32-devkit = { path = "boards/esp32-devkit" }
 librekey-board-stm32f411-blackpill = { path = "boards/stm32f411-blackpill" }
-librekey-esp32c3 = { path = "chips/esp32c3" }
+librekey-esp32 = { path = "chips/esp32" }
 librekey-ui = { path = "crates/librekey-ui" }
 librekey-ch32v203 = { path = "chips/ch32v203" }
 librekey-stm32f4 = { path = "chips/stm32f4" }
@@ -56,6 +56,13 @@ lto = true
 codegen-units = 1
 panic = "abort"
 strip = true
+
+# esp-hal's flash driver marks the cache-suspend path `.rwtext.checked`; with
+# `opt-level = "z"` LLVM leaves `core::mem::drop::<CacheGuard>` as an out-of-line
+# `.text` call on ESP32-C5/C61, which the checked linker fragment rejects. Build
+# esp-hal with a normal optimisation level so it inlines correctly.
+[profile.release.package.esp-hal]
+opt-level = 2
 
 # embassy-stm32 / embassy-rp on crates.io 0.6.0 / 0.10.0 implement the older
 # embassy-usb-driver 0.2.0 trait signatures, while the USB stack (and

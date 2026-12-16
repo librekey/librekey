@@ -36,7 +36,7 @@ Requirements:
 
 Reuse on NOR flashes: depend on `crates/librekey-store`
 (`FlashStore<F: PageFlash>`, already used by CH32V203 with 256-byte pages,
-ESP32-C3/RP2040 with 4 KiB sector erase and STM32F4 with 128 KiB sector
+ESP32/RP2040 with 4 KiB sector erase and STM32F4 with 128 KiB sector
 erase) and implement `PageFlash` for the new flash driver:
 
 ```rust
@@ -60,7 +60,7 @@ is host-testable with a fake flash; port its unit tests too.
 is handled by the two optional methods:
 
 * `erase(offset)` must erase the whole erase unit containing `offset`, and
-  `erase_size()` reports that unit (4 KiB sector on ESP32-C3/RP2040, 128 KiB
+  `erase_size()` reports that unit (4 KiB sector on ESP32/RP2040, 128 KiB
   sector on STM32F4). `FlashStore` steps by `erase_size()` when clearing a
   bank so each unit is erased exactly once; the default 256 B matches
   page-erase parts like CH32V203.
@@ -69,7 +69,7 @@ is handled by the two optional methods:
   sectors), override `bank_offset(bank)` to place bank 0 and bank 1 at the
   start of two separate sectors and reserve both sectors in the linker script
   (`code region ≠ store region`). Contiguous banks are fine when one bank is
-  exactly one sector (RP2040) or smaller than a sector (ESP32-C3).
+  exactly one sector (RP2040) or smaller than a sector (ESP32 RISC-V family).
 
 Examples: `chips/stm32f4/src/hw.rs` (`bank_offset = bank * 128 KiB`,
 `erase_size = 128 KiB`) and `chips/rp/src/hw.rs` (contiguous, `erase_size =
@@ -166,7 +166,7 @@ RP2040 `build.rs` files render `memory.x` with the code region shortened by
 - [ ] Store logic unit tests pass against your fake flash.
 - [ ] A `boards/<name>` crate implements `Board` + peripheral drivers and its
       `BOARD_INFO` test passes (`cargo test --workspace --offline --exclude
-      librekey-fw-esp32c3`).
+      librekey-fw-esp32`).
 - [ ] Firmware builds for the new target and fits the linker region.
 - [ ] getInfo / makeCredential / getAssertion work over real USB.
 - [ ] State survives power cycles; reset wipes it.

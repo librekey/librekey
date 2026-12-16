@@ -37,12 +37,12 @@
   (`Buttons`, `KeyMatrix`, `Display`, `Led`, `Fingerprint`), generic
   `ButtonPlatform` and `KeypadOledPlatform` (prompt state machine, PIN entry,
   settings menu, toasts, rendering, LED patterns, display flush retry) and the
-  `Board` trait; concrete `boards/ch32v203-ref` and `boards/esp32c3-devkit`
+  `Board` trait; concrete `boards/ch32v203-ref` and `boards/esp32-devkit`
   crates own pins, drivers, flash store and console; both firmwares' `board.rs`
   were removed and their mains now only add USB HID or native BLE. Host tests
   112 total; CH32 firmware 111776 B code, ESP32-C3 935059 B total (both build
   and link; not yet verified on hardware).
-* P4b native BLE backend on **ESP32-C3** (`chips/esp32c3` + `firmware/esp32c3`,
+* P4b native BLE backend on **ESP32-C3** (`chips/esp32` + `firmware/esp32`,
   this milestone): `esp-hal` 1.3 + `esp-radio` BLE controller + `trouble-host`
   0.8 stack; FIDO service `0xFFFD` (control point 512 B, status notify,
   control point length, revision `0x20`) with authenticated permissions and an
@@ -52,7 +52,7 @@
   `Router` loop; `CtapBleBridge` + FIDO frame codec in `librekey-ble::fido`
   (core unchanged); shared `crates/librekey-store` extracted from the
   CH32V203 store; BOOT (GPIO9) opens the 60 s discovery window / confirms
-  touch. Firmware builds and links (`librekey-esp32c3`, ~936 KiB total incl.
+  touch. Firmware builds and links (`librekey-esp32`, ~936 KiB total incl.
   radio blobs, 2 MiB app partition). 15 new host tests (total 93). Known
   limits: RAM-only bonds, static random address (no RPA), no keypad/OLED/LED,
   hardware bring-up still to do. See [`esp32c3.md`](esp32c3.md).
@@ -97,7 +97,7 @@
 > USB + board UI.
 
 ### Hardware bring-up (ESP32-C3)
-* Flash with `espflash --partition-table firmware/esp32c3/partitions.csv` and
+* Flash with `espflash --partition-table firmware/esp32/partitions.csv` and
   verify the console banner, BOOT discovery window, `LibreKey-C3` advertising,
   Passkey Entry over the serial console, and a FIDO2-over-BLE
   makeCredential/getAssertion from a host.
@@ -145,7 +145,7 @@
 ### Portability and tests
 * ESP32-C family expansion: ESP32-C2 / C6 / C61 support (chip feature + pin
   map + target), validated against the same bring-up checklist.
-* CI: `cargo test --workspace --exclude librekey-fw-esp32c3`, `cargo build
+* CI: `cargo test --workspace --exclude librekey-fw-esp32`, `cargo build
   --release --target riscv32imc-unknown-none-elf` for both firmwares, and a
   size-budget check on the ELF.
 * Optional: hardware-in-the-loop test harness using a Linux host and

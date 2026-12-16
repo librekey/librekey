@@ -1,7 +1,7 @@
 // LibreKey — implementation overview: protocol core + transports + board abstraction.
 schematic style="pixel" width=1600 height=1320 {
     title "LibreKey 实现方案总览（协议核心 + 可插拔传输 + 板级抽象）"
-    subtitle "同一 librekey-core 核心：CH32V203 走 USB HID，ESP32-C3 走原生 BLE；板级差异收敛在 boards/* 与芯片 crate"
+    subtitle "同一 librekey-core 核心：CH32V203 走 USB HID，ESP32 RISC-V 系列（C2/C3/C5/C6/C61/H2）走原生 BLE；板级差异收敛在 boards/* 与芯片 crate"
     badge "112 host tests · all green"
     footer "测试：112 项 host 测试（core 14 · host 32 · store 10 · ble 20 · ui 17 · board 17 · boards 2）· 工具：justfile（build / test / package / flash）"
 
@@ -31,7 +31,7 @@ schematic style="pixel" width=1600 height=1320 {
             row "ch32-hal：embassy-usb + embassy-executor"
         }
     }
-    panel x=1010 y=282 w=470 h=170 title="firmware/esp32c3 + librekey-ble" stroke="green" sw=2.2 radius=12 title-size=14.5 {
+    panel x=1010 y=282 w=470 h=170 title="firmware/esp32 + librekey-ble" stroke="green" sw=2.2 radius=12 title-size=14.5 {
         rows x=1026 y=336 size=12.2 lh=21 {
             row "esp-radio BLE 控制器 + trouble-host 0.8"
             row "NativeBle: BleBackend（同步 Router ↔ 异步栈）"
@@ -124,9 +124,9 @@ schematic style="pixel" width=1600 height=1320 {
             row "键盘 PC0–PC6 · OLED PB8/PB9 · 按键 PA0/PA2 · LED PC13 · USB PA11/PA12"
         }
     }
-    panel x=840 y=1138 w=640 h=124 title="boards/esp32c3-devkit + chips/esp32c3 + firmware/esp32c3" stroke="green" sw=2.2 radius=12 title-size=14.5 {
+    panel x=840 y=1138 w=640 h=124 title="boards/esp32-devkit + chips/esp32 + firmware/esp32" stroke="green" sw=2.2 radius=12 title-size=14.5 {
         rows x=856 y=1192 size=11.8 lh=20 {
-            row "ESP32-C3 · RV32IMC · 400 KiB SRAM · 4 MiB Flash · 硬件 RNG · BLE 5.0（无 USB-OTG）"
+            row "ESP32 RISC-V 系列 · C2/C3 RV32IMC · C5/C6/C61/H2 RV32IMAC · 硬件 RNG · BLE 5.x（无 USB-OTG）"
             row "FlashStore（storage 分区 16 KiB @ 0x210000）· HwFlash 4 KiB 扇区擦除"
             row "BOOT GPIO9 → ButtonPlatform · USB Serial/JTAG GPIO19/18 控制台 + Passkey Entry"
         }

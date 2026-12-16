@@ -13,7 +13,7 @@
 | P3：传输拆分与 Router | ✅ 已完成 | `96cb74c` | `CtapHidLink` 独立 + `Authenticator` 引擎 outbox + `Router`（USB + BLE 链路）；4 项新测试 |
 | P4a：BLE 公共层 | ✅ 已完成 | `91e3597` | `librekey-ble`：`BleBackend`、GATT 分片/重组、`BleSecurityPolicy`、伴生帧协议 + `AckTracker`；11 项新测试 |
 | P4a：伴生 MCU 固件 + CH32V203 UART 接入 | ⏳ 未开始 | — | 需要 CH582/CH592 目标板与 SDK，见下文「下一步」 |
-| P4b：BLE 内置后端（ESP32-C3 先行） | ✅ 已完成（编译链接通过，未上真实硬件） | `9bed8f7` | `chips/esp32c3` + `firmware/esp32c3`：esp-radio BLE + trouble-host GATT（0xFFFD）/SMP 配对、`NativeBle: BleBackend`、`CtapBleBridge` 复用 Router；ESP32-C 家族共用代码；详见 [`esp32c3.md`](esp32c3.md) |
+| P4b：BLE 内置后端（ESP32-C3 先行） | ✅ 已完成（编译链接通过，未上真实硬件） | `9bed8f7` | `chips/esp32c3` + `firmware/esp32c3`：esp-radio BLE + trouble-host GATT（0xFFFD）/SMP 配对、`NativeBle: BleBackend`、`CtapBleBridge` 复用 Router；ESP32-C 家族共用代码；详见 [`esp32.md`](esp32.md) |
 | 板级 UI：3×4 键盘 + SSD1306 OLED + 设置菜单 | ✅ 已完成（未上真实硬件） | `089a1fa` | `librekey-ui` 纯逻辑（17 项测试）+ 固件 `board.rs`；改 PIN 可用，解绑 BLE 为占位提示 |
 | P5：高级 UI（WYSIWYS、解绑 BLE 实操、更多设置项） | 🟡 部分完成 | `089a1fa` | 设置菜单骨架/改 PIN 已落地；WYSIWYS 展示与解绑 BLE 动作待 BLE 后端 |
 | 板抽象重构：`librekey-board` + `boards/*` | ✅ 已完成（编译链接通过，未上真实硬件） | `87d8523` | 芯片/存储/外设（输入、LCD/OLED、LED、指纹、控制台）分层；`ButtonPlatform`/`KeypadOledPlatform` 泛型化；CH32V203 与 ESP32-C3 固件 `board.rs` 移除，逻辑迁入板级 crate；host 新增 19 项测试 |
@@ -196,30 +196,57 @@
 * **文档与工具**：新增 `docs/stm32f411.md`、`docs/rp2040.md`、`vendor/README.md`；更新 `README.md`、`docs/architecture.md`、`docs/porting.md`；`justfile` 新增 `build-stm32`/`build-rp`/`build-all`/`flash-stm32`/`flash-rp`，将 `ci`/`size`/`package` 扩展到四个固件，`doctor` 检查三个 Rust target；`scripts/package.sh` 可选接收 STM32/RP ELF 并纳入发布包与文档。
 * **未做/限制**：RP2350（Cortex-M33，带 TRNG）尚未添加 chip feature/board/firmware；ARM 固件尚未在真实板卡上验收（本机无 probe-rs/硬件），需按两份新文档的 bring-up 清单实测 USB 枚举、clientPIN、持久化与熵源；`vendor/` 三份 crate 在 embassy 官方发布新 driver 对齐版本后可考虑移除。
 
+## ESP32 RISC-V 系列扩展（C2/C3/C5/C6/C61/H2，本轮）
+
+把原来只做 C3 的 ESP32 芯片/板级/固件栈泛化为整个 BLE 能力的 ESP32 RISC-V 系列，芯片由 Cargo feature 选择（必须且只能启用一个，默认 `esp32c3`）：
+
+* **芯片层 `librekey-esp32`（原 `chips/esp32c3` → `chips/esp32`）**：features `esp32c2` / `esp32c3` / `esp32c5` / `esp32c6` / `esp32c61` / `esp32h2`，每个转发到 `esp-hal/<chip>` 与 `esp-bootloader-esp-idf/<chip>`；`CHIP_NAME` 与 BLE `DEVICE_NAME`（`LibreKey-C2/C3/C5/C6/C61/H2`）按 chip cfg 给出；编译期 `const _: ()` 断言恰好启用一个 chip feature。store 几何（4 KiB sector、8 KiB store）、`Entropy`（硬件 RNG）、`HwFlash`、GATT 服务与 `NativeBle` 全系列共用，无需按芯片改代码。
+* **板级层 `librekey-board-esp32-devkit`（原 `boards/esp32c3-devkit` → `boards/esp32-devkit`）**：新增同样的六个 chip feature。`Esp32DevkitBoard::new(peripherals)` 现在接管整个 `esp_hal::peripherals::Peripherals`：初始化 flash、读取分区表、定位 `storage` 分区、构造 `ButtonPlatform` 与 `Console`，并返回 `BoardHandles { bt, timg0 }` 给固件，因此 `firmware/esp32/src/main.rs` 完全与芯片无关。按芯片的引脚/控制台映射：
+  | 芯片 | 控制台 | BOOT | 参考 devkit flash | `esp-println` |
+  | --- | --- | --- | --- | --- |
+  | ESP32-C2 | UART0 TX GPIO20 / RX GPIO19 | GPIO9 | 4 MiB | 默认 UART（**不启用** `jtag-serial`，C2 无 USB Serial/JTAG） |
+  | ESP32-C3 | USB Serial/JTAG D+ GPIO19 / D− GPIO18 | GPIO9 | 4 MiB | `jtag-serial` |
+  | ESP32-C5 | USB Serial/JTAG D+ GPIO14 / D− GPIO13 | **GPIO28** | 4 MiB | `jtag-serial` |
+  | ESP32-C6 | USB Serial/JTAG D+ GPIO13 / D− GPIO12 | GPIO9 | 8 MiB | `jtag-serial` |
+  | ESP32-C61 | USB Serial/JTAG D+ GPIO13 / D− GPIO12 | GPIO9 | 4 MiB | `jtag-serial` |
+  | ESP32-H2 | USB Serial/JTAG D+ GPIO27 / D− GPIO26 | GPIO9 | 4 MiB | `jtag-serial` |
+  `Console` 在 C2 上用 `Uart<Async>`（UART0），其余芯片用 `UsbSerialJtag<Async>`；`BOARD_NAME`、`BOARD_INFO`（chip name、flash_bytes、console 等）、`READY_BANNER`、`BOOT_GPIO_NAME` 均按芯片生成。板级 host 单测 `board_info_describes_esp32_devkit` 通过（默认 C3）。
+* **固件层 `librekey-fw-esp32`（原 `firmware/esp32c3` → `firmware/esp32`，bin `librekey-esp32`）**：六个 chip feature 分别转发 `esp-hal` / `esp-radio` / `esp-rtos` / `esp-alloc` / `esp-backtrace` / `esp-println` / `esp-bootloader-esp-idf` / `librekey-esp32` / `librekey-board-esp32-devkit` 的同名 feature；`main.rs` 改为芯片无关（HAL 时钟 + `Esp32DevkitBoard::new` + `BleConnector` + `NativeBle` + `Router`/`BleSecurityPolicy` 10 ms 循环）。C2 不设置 `clock.ble_lp_clk`（其 `BleLpClkConfig` 无 `Xtal` 常量，esp-hal 自动按晶振算分频），其余芯片设为 `BleLpClkConfig::Xtal`。
+* **分区表 `firmware/esp32/partitions.csv`**：`nvs 0x9000/16K`、`phy_init 0xD000/4K`、`factory 0x10000/0x1D0000`（1.8125 MiB）、`storage 0x1E0000/16K`（custom 0x40/0x00），总占用 0x1E4000 < 2 MiB，同时适配 2/4/8 MiB flash；六款固件最大约 720 KiB，均远小于 factory 分区。原 C3 分区表为 2 MiB factory + 0x210000 storage（只适配 4 MiB），已收紧以覆盖 C2 常见的 2 MiB 模块。
+* **已解决的编译/链接问题**：
+  * **C5/C61 链接报 `prohibited cross reference from '.rwtext.checked' to core::mem::drop::<CacheGuard> in '.text'`**：workspace `opt-level = "z"` 下 LLVM 未内联 esp-hal 的 `CacheGuard` drop，被 `.rwtext.checked` 检查段拒绝；在根 `Cargo.toml` 增加 `[profile.release.package.esp-hal] opt-level = 2` 后 C5/C61 正常链接（其余 crate 仍为 size 优化）。
+  * **C2 无 `BleLpClkConfig::Xtal`**：改为 cfg 分支，C2 使用默认自动分频。
+  * **UART 引脚 trait 不在 `esp_hal::gpio` 公开路径**：`Console::new_uart` 直接接收具体的 `GPIO20`/`GPIO19` 外设类型。
+  * C2 的 `peripherals` 没有 `USB_DEVICE`，`Console` 字段与 `esp-println/jtag-serial` 均按 feature cfg 隔离。
+* **构建验证（release，全部成功）**：`riscv32imc` 的 C2/C3 与 `riscv32imac` 的 C5/C6/C61/H2 全部 `cargo build -p librekey-fw-esp32 --release --target <target> --no-default-features --features <chip>` 通过。ELF 文件大小（B）/ `.text` / `.rodata` / `.bss`：C2 559 220 / 397 422 / 59 056 / 103 232；C3 581 584 / 416 690 / 58 416 / 104 104；C5 725 020 / 535 284 / 59 760 / 103 732；C6 708 980 / 521 026 / 59 408 / 103 892；C61 718 968 / 525 642 / 59 344 / 103 704；H2 695 220 / 515 738 / 58 784 / 103 728（`esp-hal` opt-level=2 计入；`.bss` 含 64 KiB heap、trouble-host 资源与 BLE 控制器状态，最小 SRAM 的 C2 272 KiB / H2 320 KiB 均可链接）。
+* **工具与文档**：`justfile` 新增 `build-esp32c2/c5/c6/c61/h2`、`build-esp32-all`、`build-esp32c3`（`build-esp32` 别名）、`check-esp32-all`、`flash-esp32-chip <chip> [port]`，`doctor` 增加 `riscv32imac` target 检查，`build-all`/`ci`/`size`/`package` 覆盖 9 个固件，`test` 排除项改为 `librekey-fw-esp32`；`scripts/package.sh` 支持任意 `esp32<chip>=<elf>` 参数，打包所有 ESP32 ELF / merged bin 与 `docs/esp32.md`；`docs/esp32c3.md` 重写并改名为 `docs/esp32.md`；更新 `README.md`、`docs/architecture.md`、`docs/porting.md` 与 `docs/schematics/*.kdl` 并重新渲染（顺带修正 C3 原理图中 bank 大小/分区偏移的错误标注：bank 各 4 KiB、factory 1.8125 MiB、storage 0x1E0000）。
+* **未做/限制**：六款均未上真实硬件（本机无 espflash/板卡）；ESP32-C2 的 UART0 控制台需要外接 USB-UART；ESP32-C5 的 BOOT 为 GPIO28、控制台 GPIO14/13，不能与 C3 共用镜像；RP2350 无关。ESP32-H4（预览型号，RV32IMAFC+USB OTG FS）与 ESP32-P4（RISC-V、有 USB OTG 2.0 但无 BLE）未纳入本轮，P4 需另做 USB HID CTAPHID 传输；trouble-host 的 RAM-only 绑定、无 RPA 等既有 BLE 限制仍然存在。
+
 ## 复现命令
 
 ```sh
-cargo test --workspace --offline --exclude librekey-fw-esp32c3
+cargo test --workspace --offline --exclude librekey-fw-esp32
 just schematics
 just schematics-styles
 cargo build -p librekey-fw-ch32v203 --release --target riscv32imc-unknown-none-elf --offline
-cargo check -p librekey-esp32c3 --target riscv32imc-unknown-none-elf
-cargo build -p librekey-fw-esp32c3 --release --target riscv32imc-unknown-none-elf
+just check-esp32-all
+just build-esp32-all    # ESP32-C2/C3/C5/C6/C61/H2 六款固件
 cargo build -p librekey-fw-stm32f411 --release --target thumbv7em-none-eabihf
 cargo build -p librekey-fw-rp2040 --release --target thumbv6m-none-eabi
-just build-all          # 四个固件一次构建
+just build-all          # 九个固件一次构建
+just package            # 打包 9 个 ELF + 文档
 ```
 
 ## 开发工具（justfile）
 
-* 仓库根目录 [`justfile`](../justfile) + [`scripts/package.sh`](../scripts/package.sh)：`just doctor`（检查 Rust target / probe-rs / wlink / espflash）、`just test`、`just build`（`build-ch32`/`build-esp32`）、`just build-all`（再加 `build-stm32`/`build-rp`）、`just size`、`just package`（生成 `dist/librekey-<version>-<rev>.tar.gz`，含四款 ELF、CH32 BIN/HEX、ESP32-C3 有 espflash 时的 merged bin、partitions.csv、文档、BUILD-INFO.txt、SHA256SUMS）、`just flash-ch32`（probe-rs download + reset）、`just flash-ch32-wlink`、`just flash-esp32 [port]`（espflash flash --monitor --partition-table）、`just flash-stm32`（probe-rs `--chip STM32F411CEUx`）、`just flash-rp`（probe-rs `--chip RP2040`）、`just monitor-esp32 [port]`、`just schematics`、`just schematics-styles`、`just clean`/`clean-dist`。支持 `CARGO_FLAGS="--offline"` 与 `BAUD` 环境变量。`/dist` 已加入 `.gitignore`。
+* 仓库根目录 [`justfile`](../justfile) + [`scripts/package.sh`](../scripts/package.sh)：`just doctor`（检查 Rust target / probe-rs / wlink / espflash）、`just test`、`just build`（`build-ch32`/`build-esp32`）、`just build-all`（再加 `build-esp32-all`、`build-stm32`/`build-rp`）、`just check-esp32-all`、`just size`、`just package`（生成 `dist/librekey-<version>-<rev>.tar.gz`，含九款 ELF、CH32 BIN/HEX、ESP32 各芯片有 espflash 时的 merged bin、partitions.csv、文档、BUILD-INFO.txt、SHA256SUMS）、`just flash-ch32`（probe-rs download + reset）、`just flash-ch32-wlink`、`just flash-esp32 [port]`（C3，espflash flash --monitor --partition-table）、`just flash-esp32-chip <chip> [port]`、`just flash-stm32`（probe-rs `--chip STM32F411CEUx`）、`just flash-rp`（probe-rs `--chip RP2040`）、`just monitor-esp32 [port]`、`just schematics`、`just schematics-styles`、`just clean`/`clean-dist`。支持 `CARGO_FLAGS="--offline"` 与 `BAUD` 环境变量。`/dist` 已加入 `.gitignore`。
 * `just schematics`：重新渲染 `docs/schematics/*.kdl` 为 SVG + PNG（本机未装 rsvg/inkscape 时依赖 Chrome headless）；`just schematics-styles` 重新生成全部样式的架构图与 CH32 pinout 预览到 `docs/schematics/styles/`。
 * 已验证：`just doctor`、`just package`（离线构建两个固件；rust-objcopy 生成 CH32 `.bin` 111776 B / `.hex`，SHA256SUMS 校验通过）、`just size`；本机未安装 probe-rs/wlink/espflash，烧录配方只验证了缺工具提示（未上真实硬件）。
 
 ## 下一步
 
-1. **ESP32-C3 真实硬件验收**：`espflash flash --monitor --partition-table firmware/esp32c3/partitions.csv target/riscv32imc-unknown-none-elf/release/librekey-esp32c3` 烧录；按 `docs/esp32c3.md` 的上板清单确认串口横幅、BOOT 开 60 s 窗口、`LibreKey-C3` 广播、Passkey Entry 串口输码、配对加密后 `BLE host connected (bonded, encrypted)`，并用 FIDO2 BLE 客户端走通 `getInfo`/`makeCredential`/`getAssertion`/`reset`。
-2. **ESP32-C3 收尾**：trouble-host 绑定持久化（`BondInformation` 存 `storage` 分区或独立 `bond` 分区）、RPA/IRK 地址轮换、按需接 WS2812 LED / OLED 键盘板（DisplayYesNo Numeric Comparison）；验证 ESP32-C2/C6 只需换 chip feature 与引脚/target。
+1. **ESP32 RISC-V 系列真实硬件验收**：`just flash-esp32`（C3）或 `just flash-esp32-chip esp32c2/esp32c5/esp32c6/esp32c61/esp32h2` 烧录；按 `docs/esp32.md` 的逐芯片清单确认控制台横幅（C2 走 UART0 GPIO20/19，其余走 USB Serial/JTAG）、BOOT 开 60 s 窗口（C5 为 GPIO28）、`LibreKey-<chip>` 广播、Passkey Entry 串口输码、配对加密后 `BLE host connected (bonded, encrypted)`，并用 FIDO2 BLE 客户端走通 `getInfo`/`makeCredential`/`getAssertion`/`reset`。
+2. **ESP32 BLE 收尾**：trouble-host 绑定持久化（`BondInformation` 存 `storage` 分区或独立 `bond` 分区）、RPA/IRK 地址轮换、按需接 WS2812 LED / OLED 键盘板（DisplayYesNo Numeric Comparison）；后续可评估 ESP32-H4（RV32IMAFC + USB OTG FS）以及给 ESP32-P4（无 BLE、有 USB OTG 2.0）做 USB HID CTAPHID 端口。
 3. **真实硬件验证 + 用户验收**（CH32V203 板级 UI）：按 `docs/ch32v203.md` 的接线与上板清单，确认 PC0–PC6 矩阵键位/极性、PB8/PB9 I2C1 重映射 OLED 地址（0x3C/0x3D 可选）、PA0/PA2 极性；走通 `getInfo`（`uv=true, clientPin=false`）→ 首次设 PIN → 触摸确认 → PIN 验证 → 菜单改 PIN。
 4. **P4a 伴生后端落地（硬件）**：在 CH582/CH592 上实现伴生固件（FIDO BLE GATT 服务 + LE Secure Connections + 绑定 Flash + `frame.rs` 协议与 `AckTracker`），主控侧在 `chips/ch32v203` 实现 `CompanionBle`（USART1 + `FrameDecoder` + `BleReportAssembler` + `BleBackend`），固件接入第二链路并把菜单 `Unpair BLE` 占位替换为真实 `unbind_all`。
 5. **WebAuthn 真实浏览器联调**：CTAPHID 位约定与 `INIT` 8 字节 nonce 已按规范修正；上真机后用 Chrome/Windows（USB HID）走一遍 WebAuthn 注册/登录（`none`/`packed` 自证明、clientPIN 设 PIN 与 0x09 权限令牌、常驻凭据），确认 `getInfo`/`makeCredential`/`getAssertion` 端到端可用。

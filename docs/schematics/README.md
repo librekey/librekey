@@ -6,12 +6,12 @@
 | KDL 源文件 | 输出（SVG / PNG） | 内容 |
 | --- | --- | --- |
 | `ch32v203-ref-schematic.kdl` | `ch32v203-ref-schematic.{svg,png}` | CH32V203 参考板逻辑连接图（电源、USB、按键、LED、OLED、矩阵键盘、Flash 分区） |
-| `esp32c3-devkit-schematic.kdl` | `esp32c3-devkit-schematic.{svg,png}` | ESP32-C3 devkit 逻辑连接图（USB Serial/JTAG、BOOT、天线/BLE、安全策略、分区表） |
+| `esp32c3-devkit-schematic.kdl` | `esp32c3-devkit-schematic.{svg,png}` | ESP32-C3 devkit 逻辑连接图（USB Serial/JTAG、BOOT、天线/BLE、安全策略、分区表；同系列芯片引脚差异见 docs/esp32.md） |
 | `architecture-overview.kdl` | `architecture-overview.{svg,png}` | 软件 + 板级抽象总览（主机 → 传输 → Router → Authenticator → 端口 → 板级 → 具体实现） |
 
 > 板级图是**逻辑连接图**：按固件实际使用的 GPIO/外设映射绘制，不包含物理封装引脚号、
 > 去耦细节和调试口；精确接线与约束见 [`../ch32v203.md`](../ch32v203.md) 与
-> [`../esp32c3.md`](../esp32c3.md)。
+> [`../esp32.md`](../esp32.md)。
 
 ## 渲染
 

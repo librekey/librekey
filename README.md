@@ -4,15 +4,20 @@ A hardware **passkey / FIDO2 authenticator** written in Rust: a portable,
 `no_std` CTAPHID + CTAP2 protocol core (`librekey-core`) plus chip ports that
 only have to provide flash storage, randomness and user presence.
 
-Four hardware targets are supported across two ISAs (RISC-V and ARM):
+Nine firmwares are supported across two ISAs (RISC-V and ARM), on six board
+families:
 
 * **WCH CH32V203** (QingKe V4B, RV32IMAC, USB HID) using
   [`ch32-hal`](https://github.com/ch32-rs/ch32-hal) — keypad/OLED board UI,
   onboard PIN.
-* **Espressif ESP32-C3** (RV32IMC, BLE 5.0 only, no USB-OTG) using `esp-hal`
+* **Espressif ESP32 RISC-V family** (BLE 5.x only, no USB-OTG) using `esp-hal`
   1.3 + `esp-radio`'s BLE controller + `trouble-host` — native FIDO2-over-BLE
-  GATT authenticator, BOOT button + USB Serial/JTAG console. The ESP32-C chip
-  layer is family-generic (C2/C6/C61 by chip feature).
+  GATT authenticator, BOOT button + serial console. One chip/board/firmware
+  stack parameterized by chip feature: **ESP32-C2** (RV32IMC, UART0 console,
+  GPIO9), **ESP32-C3** (RV32IMC, USB Serial/JTAG, GPIO9), **ESP32-C5**
+  (RV32IMAC, USB Serial/JTAG, BOOT GPIO28), **ESP32-C6** (RV32IMAC, USB
+  Serial/JTAG, GPIO9), **ESP32-C61** (RV32IMAC, USB Serial/JTAG, GPIO9) and
+  **ESP32-H2** (RV32IMAC, USB Serial/JTAG, GPIO9). See `docs/esp32.md`.
 * **STM32F411CE** (ARM Cortex-M4F, 512 KiB flash, USB OTG FS HID) using
   `embassy-stm32` — "Black Pill" board: credential store in two dedicated
   128 KiB flash sectors, UID+jitter DRBG entropy, KEY button + PC13 LED
@@ -23,9 +28,9 @@ Four hardware targets are supported across two ISAs (RISC-V and ARM):
   GPIO15 button + GPIO25 LED (`ButtonPlatform`, see `docs/rp2040.md`).
 
 > Status: working prototype. The protocol core passes the host end-to-end
-> test suite; all four firmwares build and link, but none have been validated
+> test suite; all nine firmwares build and link, but none have been validated
 > on physical hardware in this repository yet (see `docs/ch32v203.md`,
-> `docs/esp32c3.md`, `docs/stm32f411.md` and `docs/rp2040.md` →
+> `docs/esp32.md`, `docs/stm32f411.md` and `docs/rp2040.md` →
 > *Bring-up checklist*). The STM32F411 and RP2040 lack a hardware TRNG; their
 > entropy is UID/jitter-seeded DRBG and should be upgraded for production.
 
@@ -57,10 +62,11 @@ chips/
   ch32v203/          CH32V203 chip layer: flash store shim (re-exports
                      librekey-store) and hardware bindings (ch32-hal flash,
                      entropy, USB IDs + FIDO HID report descriptor)
-  esp32c3/           ESP32-C3 / ESP32-C family chip layer: store geometry
-                     (4 KiB sectors), hardware RNG + FlashRegion PageFlash,
-                     native BLE backend (esp-radio + trouble-host GATT 0xFFFD,
-                     NativeBle: BleBackend, SMP pairing)
+  esp32/             ESP32 RISC-V family chip layer (features esp32c2/c3/c5/
+                     c6/c61/h2): store geometry (4 KiB sectors), hardware RNG
+                     + FlashRegion PageFlash, native BLE backend (esp-radio +
+                     trouble-host GATT 0xFFFD, NativeBle: BleBackend, SMP
+                     pairing), per-chip CHIP_NAME and BLE device name
   stm32f4/           STM32F4 (ARM Cortex-M4F) chip layer: store geometry in
                      flash sectors 6/7 (one 128 KiB sector per bank), HwFlash
                      over embassy-stm32, UID+jitter DRBG, USB IDs + HID desc
@@ -72,9 +78,11 @@ boards/
                      flash store, ADC-jitter entropy, 4x3 keypad PC0..PC6,
                      buttons PA0/PA2, SSD1306 OLED I2C1 PB8/PB9, LED PC13 and
                      a KeypadOledPlatform (onboard PIN, settings menu)
-  esp32c3-devkit/    ESP32-C3 devkit board: partition lookup + 8 KiB
-                     `storage` FlashStore, BOOT button GPIO9 ButtonPlatform,
-                     USB Serial/JTAG console GPIO19/18 (logs + Passkey Entry)
+  esp32-devkit/      ESP32 RISC-V devkit board (same chip features):
+                     partition lookup + 8 KiB `storage` FlashStore,
+                     BOARD_INFO/READY_BANNER per chip, per-chip BOOT pin
+                     ButtonPlatform (GPIO9, C5 GPIO28) and Console (USB
+                     Serial/JTAG C3/C5/C6/C61/H2; UART0 GPIO20/19 on C2)
   stm32f411-blackpill/ STM32F411CEU6 Black Pill: FlashStore in sectors 6/7,
                      UID+jitter DRBG, KEY button PA0, LED PC13, ButtonPlatform
   rp2040-pico/       Raspberry Pi Pico: FlashStore in top 8 KiB, flash-UID
@@ -82,17 +90,18 @@ boards/
 firmware/
   ch32v203/          Bare-metal firmware: embassy-executor + embassy-usb HID,
                      5 ms/event loop; all pins/UI live in the board crate
-  esp32c3/           ESP32-C3 firmware: esp-hal 1.3 + esp-radio BLE +
-                     trouble-host, NativeBle + BleSecurityPolicy loop; board
-                     crate provides store, BOOT button platform and console
+  esp32/             ESP32 RISC-V family firmware: esp-hal 1.3 + esp-radio BLE
+                     + trouble-host, NativeBle + BleSecurityPolicy loop; chip-
+                     independent main (board owns pins/console, returns BT and
+                     TIMG0); built once per chip feature (C2/C3/C5/C6/C61/H2)
   stm32f411/         STM32F411 firmware: embassy-stm32 + embassy-executor,
                      USB OTG FS HID (PA11/PA12), HSI→PLL 48 MHz, 5 ms loop
   rp2040/            RP2040 firmware: embassy-rp + embassy-executor, USB
                      device HID, boot2 + custom memory.x, 5 ms loop
 vendor/              Minimal USB-driver API shims for embassy-stm32 /
                      embassy-rp crates.io releases (see vendor/README.md)
-docs/                Architecture, porting guide, CH32V203 / ESP32-C3 /
-                     STM32F411 / RP2040 notes, design, development progress,
+docs/                Architecture, porting guide, CH32V203 / ESP32 RISC-V
+                     family / STM32F411 / RP2040 notes, design, development progress,
                      roadmap; schematics/ holds KDL schematic sources
                      rendered to SVG/PNG
 ```
@@ -132,9 +141,9 @@ cargo test -p librekey-host
 cargo test -p librekey-store
 cargo test -p librekey-ble
 
-# Whole workspace host tests (exclude the RISC-V-only ESP32-C3 firmware: its
+# Whole workspace host tests (exclude the RISC-V-only ESP32 firmware: its
 # esp-hal enables critical-section/restore-state-u32, clashing with ch32-hal)
-cargo test --workspace --offline --exclude librekey-fw-esp32c3
+cargo test --workspace --offline --exclude librekey-fw-esp32
 ```
 
 The user-facing desktop simulator lives in the sibling project
@@ -170,34 +179,38 @@ Everyday build / test / package / flash tasks are wrapped in a
 
 | Recipe | What it does |
 | --- | --- |
-| `just doctor` | Check the installed Rust target and flashing/packaging tools (`probe-rs`, `wlink`, `espflash`) |
-| `just test` | Host tests (`cargo test --workspace --exclude librekey-fw-esp32c3`; add `CARGO_FLAGS=--offline` to go offline) |
-| `just build` / `build-ch32` / `build-esp32` | Build release firmware ELFs for the two RISC-V targets or one |
-| `just build-all` / `build-stm32` / `build-rp` | Build all four firmwares, or the ARM STM32F411 / RP2040 firmware alone |
+| `just doctor` | Check the installed Rust targets (`riscv32imc`, `riscv32imac`, `thumbv7em`, `thumbv6m`) and flashing/packaging tools (`probe-rs`, `wlink`, `espflash`) |
+| `just test` | Host tests (`cargo test --workspace --exclude librekey-fw-esp32`; add `CARGO_FLAGS=--offline` to go offline) |
+| `just build` / `build-ch32` / `build-esp32` / `build-esp32c3` | Build CH32V203 + ESP32-C3 release firmware ELFs (or one of them) |
+| `just build-esp32-all` / `build-esp32c2` / `build-esp32c5` / `build-esp32c6` / `build-esp32c61` / `build-esp32h2` | Build every ESP32 RISC-V chip firmware, or one chip alone |
+| `just check-esp32-all` | `cargo check` the ESP32 chip layer for all six chips |
+| `just build-all` / `build-stm32` / `build-rp` | Build all nine firmwares, or the ARM STM32F411 / RP2040 firmware alone |
 | `just size` | Show ELF section sizes (uses `llvm-size` when available) |
-| `just package` | Build both firmwares and bundle `dist/librekey-<version>-<rev>.tar.gz` |
+| `just package` | Build all firmwares and bundle `dist/librekey-<version>-<rev>.tar.gz` |
 | `just flash-ch32` | Flash CH32V203 with `probe-rs` (`--chip CH32V203RBT6`), then reset |
 | `just flash-ch32-wlink` | Flash CH32V203 with the ch32-rs `wlink` CLI (WCH-LinkE) |
-| `just flash-esp32 [port]` | Flash ESP32-C3 with `espflash` using `firmware/esp32c3/partitions.csv`, then monitor |
+| `just flash-esp32 [port]` | Flash ESP32-C3 with `espflash` (`--chip esp32c3`) using `firmware/esp32/partitions.csv`, then monitor |
+| `just flash-esp32-chip <chip> [port]` | Flash + monitor another ESP32 RISC-V chip (`esp32c2/c5/c6/c61/h2`) with the matching `--chip` |
 | `just flash-stm32` | Flash STM32F411 with `probe-rs` over ST-Link/SWD (`--chip STM32F411CEUx`), then reset |
 | `just flash-rp` | Flash RP2040 with `probe-rs` over SWD (`--chip RP2040`), then reset |
-| `just monitor-esp32 [port]` | Attach the ESP32-C3 serial monitor |
+| `just monitor-esp32 [port]` | Attach the ESP32 serial monitor |
 | `just schematics` | Render `docs/schematics/*.kdl` to SVG + PNG (`librekey-schematic`; PNG needs headless Chrome/Chromium) |
 | `just schematics-styles` | Render the architecture overview in all themes (plus CH32 pinout/sketch/pixel previews) to `docs/schematics/styles/` |
 | `just clean` / `clean-dist` | Remove `target/` + `dist/`, or only `dist/` |
 
 Environment overrides: `CARGO_FLAGS="--offline"` is appended to every cargo
-call; `BAUD=921600` sets the ESP32-C3 flashing baud rate.
+call; `BAUD=921600` sets the ESP32 flashing baud rate.
 
 `just package` produces `dist/librekey-<version>-<rev>/` with:
 
 * `librekey-ch32v203.elf`, `librekey-ch32v203.bin` (flat flash image),
   `librekey-ch32v203.hex` (Intel HEX);
-* `librekey-esp32c3.elf`, plus `librekey-esp32c3-merged.bin` (bootloader +
-  partition table + app, flash at `0x0`) when `espflash` is installed;
-* `partitions.csv`, `README.md`, `docs/{architecture,ch32v203,esp32c3}.md`,
-  `BUILD-INFO.txt` (commit, Rust version, file sizes, section tables) and
-  `SHA256SUMS`;
+* `librekey-esp32{2,3,5,6,61,h2}.elf` (one ELF per RISC-V ESP32 chip), plus
+  `librekey-<chip>-merged.bin` (bootloader + partition table + app, flash at
+  `0x0`) for each chip when `espflash` is installed;
+* `partitions.csv`, `README.md`, `docs/{architecture,ch32v203,esp32}.md`, plus
+  the STM32F411 / RP2040 docs and ELFs, `BUILD-INFO.txt` (commit, Rust version,
+  file sizes, section tables) and `SHA256SUMS`;
 * the same directory packed as `dist/librekey-<version>-<rev>.tar.gz`.
 
 ## Build the CH32V203 firmware
@@ -236,30 +249,44 @@ proxy with `CARGO_NET_GIT_FETCH_WITH_CLI=true` and `HTTPS_PROXY=...`.
 Details and caveats (including why the 64 KiB C8T6 variant is not supported
 yet, and the placeholder USB VID/PID and AAGUID) are in `docs/ch32v203.md`.
 
-## Build the ESP32-C3 firmware
+## Build the ESP32 RISC-V firmware
 
-The ESP32-C3 has BLE 5.0 but no USB-OTG: the host transport is FIDO2 over
-BLE, exposed as a native GATT service (`0xFFFD`) by `esp-radio`'s BLE
-controller + `trouble-host`; the USB Serial/JTAG port is only a console for
-logs and the 6-digit Passkey Entry pairing code. BOOT (GPIO9) confirms touch
-prompts and opens the 60 s BLE discovery window when idle.
+The ESP32 RISC-V family has BLE 5.x but no USB-OTG: the host transport is
+FIDO2 over BLE, exposed as a native GATT service (`0xFFFD`) by `esp-radio`'s
+BLE controller + `trouble-host`; USB Serial/JTAG (C3/C5/C6/C61/H2) or UART0
+(C2) is only a console for logs and the 6-digit Passkey Entry pairing code.
+BOOT confirms touch prompts and opens the 60 s BLE discovery window when idle
+(GPIO9; GPIO28 on ESP32-C5).
 
-Prerequisites: Rust stable, `rustup target add riscv32imc-unknown-none-elf`,
+Prerequisites: Rust stable,
+`rustup target add riscv32imc-unknown-none-elf riscv32imac-unknown-none-elf`,
 and [`espflash`](https://github.com/esp-rs/espflash).
 
 ```sh
-cargo build -p librekey-fw-esp32c3 --release --target riscv32imc-unknown-none-elf
-# Output: target/riscv32imc-unknown-none-elf/release/librekey-esp32c3
+# ESP32-C3 (default chip feature; RV32IMC)
+cargo build -p librekey-fw-esp32 --release --target riscv32imc-unknown-none-elf \
+    --no-default-features --features esp32c3
 
-espflash flash --monitor --partition-table firmware/esp32c3/partitions.csv \
-    target/riscv32imc-unknown-none-elf/release/librekey-esp32c3
+# ESP32-C2 (RV32IMC) — UART0 console, no USB Serial/JTAG
+cargo build -p librekey-fw-esp32 --release --target riscv32imc-unknown-none-elf \
+    --no-default-features --features esp32c2
+
+# ESP32-C5 / C6 / C61 / H2 (RV32IMAC)
+cargo build -p librekey-fw-esp32 --release --target riscv32imac-unknown-none-elf \
+    --no-default-features --features esp32c6
+
+# Or use the justfile (copies each build to a chip-named ELF)
+just build-esp32-all
+just flash-esp32                         # C3
+just flash-esp32-chip esp32c6            # any other ESP32 RISC-V chip
 ```
 
 Stack: `esp-hal` 1.3 + `esp-radio` 1.0.0-rc.0 (`ble`) + `esp-rtos` 0.5 +
-`embassy-executor` 0.10 + `trouble-host` 0.8 (`security`). Wiring, GATT table,
-FIDO frame bridge, partition layout, known limitations (RAM-only bonds, no
-RPA yet, no keypad/OLED) and the bring-up checklist are in
-[`docs/esp32c3.md`](docs/esp32c3.md).
+`embassy-executor` 0.10 + `trouble-host` 0.8 (`security`). Chip matrix,
+per-chip wiring and console pins, GATT table, FIDO frame bridge, shared
+partition layout (fits 2/4/8 MiB flash), resource usage for all six chips,
+known limitations (RAM-only bonds, no RPA yet, no keypad/OLED) and the
+bring-up checklist are in [`docs/esp32.md`](docs/esp32.md).
 The input-confirmation, on-device PIN, BLE transport and multi-transport
 routing design is in `docs/design-input-pin-ble.md`; implementation status,
 test counts, firmware sizes and next steps are tracked in
@@ -272,15 +299,15 @@ test counts, firmware sizes and next steps are tracked in
   using a device key derived at runtime from a DRBG. Reset wipes all state.
 * The CH32V203 has **no hardware TRNG**. Entropy is derived from the 96-bit
   factory UID, ADC noise on a floating pin and timing jitter feeding a
-  SHA-256 DRBG (`librekey-core::crypto::Drbg`). The ESP32-C3 port uses the
+  SHA-256 DRBG (`librekey-core::crypto::Drbg`). The ESP32 RISC-V family uses the
   chip's hardware RNG (`esp-hal::rng::Rng`). A production build should add an
   external TRNG to CH32V203-class boards.
-* ESP32-C3 BLE: traffic only passes the GATT layer on an encrypted +
+* ESP32 RISC-V BLE: traffic only passes the GATT layer on an encrypted +
   authenticated link (`permissions(authenticated)` plus a
   `SecurityLevel::encrypted() && authenticated()` check), pairing is LE Secure
   Connections Passkey Entry (never Just Works). Bonds are currently kept in
   RAM only and the BLE address is a per-boot static random address, not an
-  RPA — see `docs/esp32c3.md`.
+  RPA — see `docs/esp32.md`.
 * Flash writes are not yet protected against read-out or fault injection, and
   there is no secure boot. Do not ship this for high-value accounts as-is.
 

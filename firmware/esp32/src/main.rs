@@ -1,32 +1,36 @@
-//! LibreKey passkey authenticator firmware for the Espressif ESP32-C3.
+//! LibreKey passkey authenticator firmware for the Espressif ESP32 RISC-V
+//! family (ESP32-C2 / C3 / C5 / C6 / C61 / H2, selected by chip feature).
 //!
 //! Architecture (same core as CH32V203, different transport):
 //!
 //! * `librekey-core` — CTAPHID + CTAP2 engine, hardware agnostic.
 //! * `librekey-ble` — FIDO BLE framing (`fido.rs`) and `BleSecurityPolicy`.
-//! * `librekey-esp32c3` — chip layer: hardware RNG, flash store driver and
-//!   the native BLE backend (`ble::run` + `NativeBle`): `esp-radio` BLE
-//!   controller + `trouble-host` GATT server on the `0xFFFD` FIDO service. The
-//!   bridge performs a synthetic CTAPHID INIT so the unchanged `Router` sees
-//!   standard CTAPHID reports on `TransportId::Ble`.
+//! * `librekey-esp32` — chip layer: hardware RNG, flash store driver and the
+//!   native BLE backend (`ble::run` + `NativeBle`): `esp-radio` BLE controller
+//!   + `trouble-host` GATT server on the `0xFFFD` FIDO service. The bridge
+//!   performs a synthetic CTAPHID INIT so the unchanged `Router` sees standard
+//!   CTAPHID reports on `TransportId::Ble`.
 //! * `librekey-board` — board abstraction (chip/storage/peripherals traits,
 //!   board platforms, board metadata).
-//! * `librekey-board-esp32c3-devkit` — the ESP32-C3 devkit board: flash
-//!   credential store in the `storage` partition, BOOT button (GPIO9) platform,
-//!   USB Serial/JTAG console (GPIO19/GPIO18) for logs and Passkey Entry input.
+//! * `librekey-board-esp32-devkit` — the ESP32 devkit board: flash credential
+//!   store in the `storage` partition, per-chip BOOT button platform and
+//!   serial console (USB Serial/JTAG, or UART0 on ESP32-C2) for logs and
+//!   Passkey Entry input. It consumes `Peripherals` and hands back the `BT`
+//!   and `TIMG0` peripherals, so this file is chip-independent.
 //! * This crate — transport glue and a 10 ms loop driving `Router`,
 //!   `BleSecurityPolicy` and `NativeBle`.
 //!
-//! Transport note: the ESP32-C3 has only a fixed-function USB Serial/JTAG
-//! controller (CDC-ACM), no USB-OTG, so USB HID CTAPHID is impossible; BLE
-//! is the host transport. Hosts see a FIDO2 over BLE authenticator; the
-//! console is only for logs and Passkey Entry pairing codes.
+//! Transport note: none of these RISC-V parts has USB-OTG (only a fixed
+//! function USB Serial/JTAG controller on C3/C5/C6/C61/H2, none on C2), so USB
+//! HID CTAPHID is impossible; BLE is the host transport. Hosts see a FIDO2
+//! over BLE authenticator; the console is only for logs and Passkey Entry
+//! pairing codes.
 //!
-//! Try it on a devkit (docs/esp32c3.md):
-//!   cargo build -p librekey-fw-esp32c3 --release --target riscv32imc-unknown-none-elf
-//!   espflash flash --monitor --partition-table firmware/esp32c3/partitions.csv \
-//!       target/riscv32imc-unknown-none-elf/release/librekey-esp32c3
-//! Press BOOT (GPIO9) once to open the 60 s discovery window.
+//! Try it on a devkit (docs/esp32.md):
+//!   cargo build -p librekey-fw-esp32 --release --target riscv32imc-unknown-none-elf --features esp32c3
+//!   espflash flash --monitor --chip esp32c3 --partition-table firmware/esp32/partitions.csv \
+//!       target/riscv32imc-unknown-none-elf/release/librekey-esp32
+//! Press BOOT once to open the 60 s discovery window.
 
 #![no_std]
 #![no_main]
@@ -36,7 +40,6 @@ use embassy_futures::join::join;
 use embassy_time::{Duration, Instant, Ticker};
 use esp_alloc as _;
 use esp_backtrace as _;
-use esp_hal::clock::ll::BleLpClkConfig;
 use esp_hal::clock::{ClockConfig, CpuClock};
 use esp_hal::timer::timg::TimerGroup;
 use esp_radio::ble::controller::BleConnector;
@@ -48,11 +51,11 @@ use librekey_ble::{
     BleBackend, BleControl, BleSecurityPolicy, PairingIo, PolicyAction,
 };
 use librekey_board::Board;
-use librekey_board_esp32c3_devkit::{BoardParts, Esp32c3DevkitBoard};
+use librekey_board_esp32_devkit::{BoardHandles, BoardParts, Esp32DevkitBoard, READY_BANNER};
 use librekey_core::platform::TransportId;
 use librekey_core::router::Router;
-use librekey_esp32c3::ble::{self, NativeBle, CONNECTIONS_MAX, L2CAP_CHANNELS_MAX};
-use librekey_esp32c3::hw::Entropy;
+use librekey_esp32::ble::{self, NativeBle, CONNECTIONS_MAX, L2CAP_CHANNELS_MAX};
+use librekey_esp32::hw::Entropy;
 
 esp_bootloader_esp_idf::esp_app_desc!();
 
@@ -102,9 +105,7 @@ async fn device_loop(parts: BoardParts<'static>) {
     // Headless board: Passkey Entry on the host display, code typed here.
     let mut policy = BleSecurityPolicy::new(PairingIo::KeyboardOnly);
 
-    console
-        .write(b"\r\nLibreKey ESP32-C3 ready. Press BOOT (GPIO9) to open the 60 s BLE discovery window.\r\n")
-        .await;
+    console.write(READY_BANNER).await;
 
     let mut ticker = Ticker::every(Duration::from_millis(10));
     let mut report = [0u8; REPORT_SIZE];
@@ -177,36 +178,34 @@ async fn device_loop(parts: BoardParts<'static>) {
 
 #[esp_hal::main]
 async fn main(_spawner: Spawner) {
+    #[cfg_attr(feature = "esp32c2", allow(unused_mut))]
     let mut clock = ClockConfig::from(CpuClock::max());
     // Keep the BLE low-power clock on the main crystal (safe with radio on).
-    clock.ble_lp_clk = Some(BleLpClkConfig::Xtal);
-    let peripherals =
-        esp_hal::init(esp_hal::Config::default().with_cpu_clock(clock));
+    // ESP32-C2 derives the divider from its crystal automatically when unset.
+    #[cfg(not(feature = "esp32c2"))]
+    {
+        clock.ble_lp_clk = Some(esp_hal::clock::ll::BleLpClkConfig::Xtal);
+    }
+    let peripherals = esp_hal::init(esp_hal::Config::default().with_cpu_clock(clock));
 
     // ~64 KiB heap for trouble-host packet pools / crypto allocations.
     esp_alloc::heap_allocator!(size: 64 * 1024);
 
-    let timg0 = TimerGroup::new(peripherals.TIMG0);
+    // --- board: storage partition + BOOT button platform + console ---------
+    // The board owns FLASH, the console pins and the BOOT pin, and returns the
+    // BLE controller (BT) and timer group (TIMG0) for the firmware below.
+    let (board, handles) = Esp32DevkitBoard::new(peripherals)
+        .expect("board init (flash with firmware/esp32/partitions.csv)");
+    let BoardHandles { bt, timg0 } = handles;
+    let timg0 = TimerGroup::new(timg0);
     esp_rtos::start(timg0.timer0);
 
-    // --- board: storage partition + BOOT button platform + console ---------
-    // The board owns FLASH, USB Serial/JTAG (GPIO19/18) and GPIO9; the BLE
-    // controller (BT) stays with the transport below.
-    let board = Esp32c3DevkitBoard::new(
-        esp_hal::flash::Flash::new(peripherals.FLASH, Default::default())
-            .expect("flash init"),
-        peripherals.USB_DEVICE,
-        peripherals.GPIO19,
-        peripherals.GPIO18,
-        peripherals.GPIO9,
-    )
-    .expect("board init (flash with firmware/esp32c3/partitions.csv)");
     let _ = board.info();
     let parts = board.into_parts();
 
     // --- BLE controller (native backend) ------------------------------------
     let connector = BleConnector::new(
-        peripherals.BT,
+        bt,
         esp_radio::ble::Config::default().with_modem_sleep(false),
     )
     .expect("BLE controller init");

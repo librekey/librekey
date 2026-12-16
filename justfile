@@ -1,41 +1,50 @@
 # LibreKey recipes: build, test, package and flash.
 #
 #   just              list recipes
-#   just build        build both RISC-V release firmware ELFs
-#   just build-all    build all four firmwares (CH32V203, ESP32-C3, STM32F411, RP2040)
+#   just build        build the CH32V203 + ESP32-C3 release firmware ELFs
+#   just build-all    build all nine firmwares (CH32V203, ESP32-C2/C3/C5/C6/C61/H2, STM32F411, RP2040)
+#   just build-esp32-all  build every ESP32 RISC-V family firmware (C2/C3/C5/C6/C61/H2)
 #   just build-stm32  build the STM32F411 (ARM Cortex-M4F) firmware
 #   just build-rp     build the RP2040 (ARM Cortex-M0+) firmware
 #   just test         host tests (protocol/core/BLE/store/board/UI)
 #   just package      build + bundle dist/librekey-<version>-<rev>.tar.gz
 #   just flash-ch32   flash CH32V203 via probe-rs (WCH-LinkE in RV mode)
 #   just flash-esp32  flash + monitor ESP32-C3 via espflash
+#   just flash-esp32-chip esp32c6 [port]   flash + monitor another ESP32 RISC-V chip
 #   just flash-stm32  flash STM32F411 via probe-rs (ST-Link/SWD)
 #   just flash-rp     flash RP2040 via probe-rs (SWD)
 #
 # Optional environment:
 #   CARGO_FLAGS="--offline"   extra flags appended to every cargo invocation
-#   BAUD=921600               ESP32-C3 flashing baud rate
+#   BAUD=921600               ESP32 flashing baud rate
 
 set shell := ["bash", "-euo", "pipefail", "-c"]
 
 version := `sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1`
 revision := `git rev-parse --short HEAD 2>/dev/null || echo unknown`
 target := "riscv32imc-unknown-none-elf"
+riscv_imac_target := "riscv32imac-unknown-none-elf"
 arm_stm32_target := "thumbv7em-none-eabihf"
 arm_rp_target := "thumbv6m-none-eabi"
 outdir := "target/" + target + "/release"
+imac_outdir := "target/" + riscv_imac_target + "/release"
 stm32_outdir := "target/" + arm_stm32_target + "/release"
 rp_outdir := "target/" + arm_rp_target + "/release"
 dist := "dist"
 pkg_name := "librekey-" + version + "-" + revision
 ch32_elf := outdir + "/librekey-ch32v203"
+esp32_c2_elf := outdir + "/librekey-esp32c2"
 esp32_elf := outdir + "/librekey-esp32c3"
+esp32_c5_elf := imac_outdir + "/librekey-esp32c5"
+esp32_c6_elf := imac_outdir + "/librekey-esp32c6"
+esp32_c61_elf := imac_outdir + "/librekey-esp32c61"
+esp32_h2_elf := imac_outdir + "/librekey-esp32h2"
 stm32_elf := stm32_outdir + "/librekey-stm32f411"
 rp_elf := rp_outdir + "/librekey-rp2040"
 ch32_chip := "CH32V203RBT6"
 stm32_chip := "STM32F411CEUx"
 rp_chip := "RP2040"
-partitions := "firmware/esp32c3/partitions.csv"
+partitions := "firmware/esp32/partitions.csv"
 cargo_flags := env_var_or_default("CARGO_FLAGS", "")
 baud := env_var_or_default("BAUD", "")
 
@@ -59,7 +68,7 @@ doctor:
     echo "LibreKey toolchain check"
     check cargo "cargo present" "install Rust"
     check rustc "rustc present" "install Rust"
-    for t in "{{target}}" "{{arm_stm32_target}}" "{{arm_rp_target}}"; do
+    for t in "{{target}}" "{{riscv_imac_target}}" "{{arm_stm32_target}}" "{{arm_rp_target}}"; do
         if command -v rustup >/dev/null 2>&1 && rustup target list --installed 2>/dev/null | grep -qx "$t"; then
             printf "  ok       %-16s %s\n" "target" "$t installed"
         else
@@ -69,14 +78,14 @@ doctor:
     done
     check probe-rs "CH32V203 flashing (probe-rs run/download)" "cargo install probe-rs-tools --locked"
     check wlink "CH32V203 alternative flasher (WCH-LinkE)" "cargo install wlink"
-    check espflash "ESP32-C3 flashing + merged image packaging" "cargo install espflash"
+    check espflash "ESP32 flashing + merged image packaging" "cargo install espflash"
     echo
-    echo "Recipes: just build | just build-all | just test | just package | just flash-ch32 | just flash-esp32 | just flash-stm32 | just flash-rp"
+    echo "Recipes: just build | just build-all | just test | just package | just flash-ch32 | just flash-esp32 | just flash-esp32-chip | just flash-stm32 | just flash-rp"
     exit $status
 
-# Host tests (the ESP32-C3 firmware is RISC-V no_main and excluded).
+# Host tests (the ESP32 firmware is RISC-V no_main and excluded).
 test:
-    cargo test --workspace --exclude librekey-fw-esp32c3 {{cargo_flags}}
+    cargo test --workspace --exclude librekey-fw-esp32 {{cargo_flags}}
 
 # Render KDL schematics (docs/schematics/*.kdl) to SVG + PNG.
 schematics:
@@ -87,15 +96,26 @@ schematics-styles:
     cargo run --quiet -p librekey-schematic -- render docs/schematics/architecture-overview.kdl --themes all --out-dir docs/schematics/styles {{cargo_flags}}
     cargo run --quiet -p librekey-schematic -- render docs/schematics/ch32v203-ref-schematic.kdl --themes pinout,sketch,pixel --out-dir docs/schematics/styles {{cargo_flags}}
 
-# Quick check of the ESP32-C3 chip layer.
+# Quick check of the ESP32 chip layer (ESP32-C3 default feature).
 check-esp32:
-    cargo check -p librekey-esp32c3 --target {{target}} {{cargo_flags}}
+    cargo check -p librekey-esp32 --target {{target}} {{cargo_flags}}
+
+# Check every ESP32 RISC-V chip variant (C2/C3/C5/C6/C61/H2).
+check-esp32-all:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    for chip in esp32c2 esp32c3; do
+        cargo check -p librekey-esp32 --target "{{target}}" --no-default-features --features "$chip" {{cargo_flags}}
+    done
+    for chip in esp32c5 esp32c6 esp32c61 esp32h2; do
+        cargo check -p librekey-esp32 --target "{{riscv_imac_target}}" --no-default-features --features "$chip" {{cargo_flags}}
+    done
 
 # Build both RISC-V release firmware ELFs.
 build: build-ch32 build-esp32
 
 # Build every firmware ELF (RISC-V + ARM ports).
-build-all: build build-stm32 build-rp
+build-all: build build-esp32-all build-stm32 build-rp
 
 # Build the STM32F411 (ARM Cortex-M4F) firmware.
 build-stm32:
@@ -109,11 +129,43 @@ build-rp:
 build-ch32:
     cargo build -p librekey-fw-ch32v203 --release --target {{target}} {{cargo_flags}}
 
-# Build the ESP32-C3 firmware.
-build-esp32:
-    cargo build -p librekey-fw-esp32c3 --release --target {{target}} {{cargo_flags}}
+# Build the ESP32-C3 firmware (default variant).
+build-esp32: build-esp32c3
 
-# Run host tests and build all four firmwares.
+# Build every ESP32 RISC-V family firmware (C2/C3/C5/C6/C61/H2).
+build-esp32-all: build-esp32c2 build-esp32c3 build-esp32c5 build-esp32c6 build-esp32c61 build-esp32h2
+
+# Build the ESP32-C2 firmware (RV32IMC, UART0 console, BOOT GPIO9).
+build-esp32c2:
+    cargo build -p librekey-fw-esp32 --release --target {{target}} --no-default-features --features esp32c2 {{cargo_flags}}
+    cp "{{outdir}}/librekey-esp32" "{{esp32_c2_elf}}"
+
+# Build the ESP32-C3 firmware (RV32IMC, USB Serial/JTAG console, BOOT GPIO9).
+build-esp32c3:
+    cargo build -p librekey-fw-esp32 --release --target {{target}} --no-default-features --features esp32c3 {{cargo_flags}}
+    cp "{{outdir}}/librekey-esp32" "{{esp32_elf}}"
+
+# Build the ESP32-C5 firmware (RV32IMAC, USB Serial/JTAG console, BOOT GPIO28).
+build-esp32c5:
+    cargo build -p librekey-fw-esp32 --release --target {{riscv_imac_target}} --no-default-features --features esp32c5 {{cargo_flags}}
+    cp "{{imac_outdir}}/librekey-esp32" "{{esp32_c5_elf}}"
+
+# Build the ESP32-C6 firmware (RV32IMAC, USB Serial/JTAG console, BOOT GPIO9).
+build-esp32c6:
+    cargo build -p librekey-fw-esp32 --release --target {{riscv_imac_target}} --no-default-features --features esp32c6 {{cargo_flags}}
+    cp "{{imac_outdir}}/librekey-esp32" "{{esp32_c6_elf}}"
+
+# Build the ESP32-C61 firmware (RV32IMAC, USB Serial/JTAG console, BOOT GPIO9).
+build-esp32c61:
+    cargo build -p librekey-fw-esp32 --release --target {{riscv_imac_target}} --no-default-features --features esp32c61 {{cargo_flags}}
+    cp "{{imac_outdir}}/librekey-esp32" "{{esp32_c61_elf}}"
+
+# Build the ESP32-H2 firmware (RV32IMAC, USB Serial/JTAG console, BOOT GPIO9).
+build-esp32h2:
+    cargo build -p librekey-fw-esp32 --release --target {{riscv_imac_target}} --no-default-features --features esp32h2 {{cargo_flags}}
+    cp "{{imac_outdir}}/librekey-esp32" "{{esp32_h2_elf}}"
+
+# Run host tests and build all firmwares.
 ci: test build-all
 
 # Show ELF section sizes (uses llvm-size when available).
@@ -126,21 +178,23 @@ size: build-all
     fi
     if [[ -z "$size_bin" ]]; then
         echo "llvm-size not found; showing ELF file sizes instead:" >&2
-        ls -lh "{{ch32_elf}}" "{{esp32_elf}}" "{{stm32_elf}}" "{{rp_elf}}"
+        ls -lh "{{ch32_elf}}" "{{esp32_c2_elf}}" "{{esp32_elf}}" "{{esp32_c5_elf}}" "{{esp32_c6_elf}}" "{{esp32_c61_elf}}" "{{esp32_h2_elf}}" "{{stm32_elf}}" "{{rp_elf}}"
         exit 0
     fi
-    for elf in "{{ch32_elf}}" "{{esp32_elf}}" "{{stm32_elf}}" "{{rp_elf}}"; do
+    for elf in "{{ch32_elf}}" "{{esp32_c2_elf}}" "{{esp32_elf}}" "{{esp32_c5_elf}}" "{{esp32_c6_elf}}" "{{esp32_c61_elf}}" "{{esp32_h2_elf}}" "{{stm32_elf}}" "{{rp_elf}}"; do
         echo "== $elf"
         "$size_bin" -A "$elf"
     done
 
-# Build and package all four firmwares into dist/librekey-<version>-<rev>.tar.gz.
+# Build and package all firmwares into dist/librekey-<version>-<rev>.tar.gz.
 package: build-all
-    scripts/package.sh "{{dist}}" "{{pkg_name}}" "{{ch32_elf}}" "{{esp32_elf}}" "{{partitions}}" "{{stm32_elf}}" "{{rp_elf}}"
+    scripts/package.sh "{{dist}}" "{{pkg_name}}" "{{ch32_elf}}" "{{esp32_elf}}" "{{partitions}}" "{{stm32_elf}}" "{{rp_elf}}" \
+        "esp32c2={{esp32_c2_elf}}" "esp32c5={{esp32_c5_elf}}" "esp32c6={{esp32_c6_elf}}" "esp32c61={{esp32_c61_elf}}" "esp32h2={{esp32_h2_elf}}"
 
 # Package a prebuilt set of ELFs without rebuilding.
 package-only:
-    scripts/package.sh "{{dist}}" "{{pkg_name}}" "{{ch32_elf}}" "{{esp32_elf}}" "{{partitions}}" "{{stm32_elf}}" "{{rp_elf}}"
+    scripts/package.sh "{{dist}}" "{{pkg_name}}" "{{ch32_elf}}" "{{esp32_elf}}" "{{partitions}}" "{{stm32_elf}}" "{{rp_elf}}" \
+        "esp32c2={{esp32_c2_elf}}" "esp32c5={{esp32_c5_elf}}" "esp32c6={{esp32_c6_elf}}" "esp32c61={{esp32_c61_elf}}" "esp32h2={{esp32_h2_elf}}"
 
 # Flash CH32V203 with probe-rs (WCH-LinkE in RV mode), then reset.
 flash-ch32: build-ch32
@@ -172,12 +226,34 @@ flash-esp32 port='': build-esp32
         echo "espflash not found. Install with: cargo install espflash" >&2
         exit 1
     fi
-    args=(flash --monitor --partition-table "{{partitions}}")
+    args=(flash --monitor --chip esp32c3 --partition-table "{{partitions}}")
     if [[ -n "{{port}}" ]]; then args+=(-p "{{port}}"); fi
     if [[ -n "{{baud}}" ]]; then args+=(--baud "{{baud}}"); fi
     exec espflash "${args[@]}" "{{esp32_elf}}"
 
-# Attach the ESP32-C3 serial monitor (optional port).
+# Flash + monitor another ESP32 RISC-V chip: just flash-esp32-chip esp32c6 [port].
+flash-esp32-chip chip port='': build-esp32-all
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if ! command -v espflash >/dev/null 2>&1; then
+        echo "espflash not found. Install with: cargo install espflash" >&2
+        exit 1
+    fi
+    case "{{chip}}" in
+        esp32c2) elf="{{esp32_c2_elf}}" ;;
+        esp32c3) elf="{{esp32_elf}}" ;;
+        esp32c5) elf="{{esp32_c5_elf}}" ;;
+        esp32c6) elf="{{esp32_c6_elf}}" ;;
+        esp32c61) elf="{{esp32_c61_elf}}" ;;
+        esp32h2) elf="{{esp32_h2_elf}}" ;;
+        *) echo "unknown chip {{chip}} (expected esp32c2/c3/c5/c6/c61/h2)" >&2; exit 2 ;;
+    esac
+    args=(flash --monitor --chip "{{chip}}" --partition-table "{{partitions}}")
+    if [[ -n "{{port}}" ]]; then args+=(-p "{{port}}"); fi
+    if [[ -n "{{baud}}" ]]; then args+=(--baud "{{baud}}"); fi
+    exec espflash "${args[@]}" "$elf"
+
+# Attach the ESP32 serial monitor (optional port).
 monitor-esp32 port='':
     #!/usr/bin/env bash
     set -euo pipefail

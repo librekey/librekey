@@ -2,8 +2,8 @@
 schematic style="pixel" width=1600 height=1180 {
     title "LibreKey · ESP32-C3 开发板原理图（逻辑连接）"
     subtitle "ESP32-C3 · RV32IMC · 4 MiB Flash · 400 KiB SRAM · BLE 5.0 · Wi-Fi 4 · 无 USB-OTG（仅 USB Serial/JTAG）"
-    badge "board: librekey-board-esp32c3-devkit"
-    footer "逻辑连接图：DevKitM-1 参考设计，按固件使用的 GPIO 绘制；不含 EN/RESET 与板载 RGB LED 细节 · 参见 docs/esp32c3.md"
+    badge "board: librekey-board-esp32-devkit"
+    footer "逻辑连接图：DevKitM-1 参考设计，按固件使用的 GPIO 绘制；不含 EN/RESET 与板载 RGB LED 细节 · 参见 docs/esp32.md"
 
     // anchors (connection points that are not MCU pins)
     anchor id="j1_dp" x=180 y=294
@@ -180,7 +180,7 @@ schematic style="pixel" width=1600 height=1180 {
 
     // ===================== Flash partition map =====================
     panel x=40 y=900 w=1520 h=225 fill="white" stroke="ink" sw=2 radius=10 {
-        text x=58 y=930 "4 MiB Flash 分区（firmware/esp32c3/partitions.csv · 示意，非按比例）" size=15.5 weight=800
+        text x=58 y=930 "Flash 分区（firmware/esp32/partitions.csv · 适配 2/4/8 MiB · 示意，非按比例）" size=15.5 weight=800
 
         rect x=60 y=950 w=130 h=46 fill="slate-200" stroke="slate-500" sw=2 radius=4
         rect x=190 y=950 w=120 h=46 fill="slate-100" stroke="slate-500" sw=2 radius=4
@@ -191,10 +191,10 @@ schematic style="pixel" width=1600 height=1180 {
         rect x=1290 y=950 w=250 h=46 fill="slate-100" stroke="slate-400" sw=2 radius=4 dash="6 5"
 
         text x=1415 y=978 "未使用" size=12 fill="muted" anchor="middle"
-        text x=810 y=971 "factory · app · 2 MiB" size=14 weight=800 anchor="middle" fill="blue-900"
-        text x=810 y=988 "0x10000 – 0x20FFFF（固件）" size=11.5 mono=#true anchor="middle" fill="blue-900"
+        text x=810 y=971 "factory · app · 1.8125 MiB" size=14 weight=800 anchor="middle" fill="blue-900"
+        text x=810 y=988 "0x10000 – 0x1DFFFF（固件）" size=11.5 mono=#true anchor="middle" fill="blue-900"
         text x=1180 y=971 "storage · 16 KiB" size=13 weight=800 anchor="middle" fill="amber-900"
-        text x=1180 y=988 "0x210000 · 自定义 0x40/0x00" size=10.3 mono=#true anchor="middle" fill="amber-900"
+        text x=1180 y=988 "0x1E0000 · 自定义 0x40/0x00" size=10.3 mono=#true anchor="middle" fill="amber-900"
 
         line x1=125 y1=996 x2=125 y2=1006 stroke="slate-500" sw=1.6
         text x=125 y=1020 "bootloader" size=11.5 weight=700 anchor="middle"
@@ -211,11 +211,11 @@ schematic style="pixel" width=1600 height=1180 {
 
         text x=60 y=1058 "storage 分区（16 KiB）双 bank 快照：" size=12.5 weight=700 fill="amber-900"
         rect x=330 y=1044 w=300 h=34 fill="amber-50" stroke="amber" sw=1.8 radius=6
-        text x=480 y=1066 "Bank A · 8 KiB（2 × 4 KiB 扇区）" size=11.5 weight=600 anchor="middle"
+        text x=480 y=1066 "Bank A · 4 KiB（1 个 4 KiB 扇区）" size=11.5 weight=600 anchor="middle"
         rect x=640 y=1044 w=300 h=34 fill="amber-50" stroke="amber" sw=1.8 radius=6
-        text x=790 y=1066 "Bank B · 8 KiB（2 × 4 KiB 扇区）" size=11.5 weight=600 anchor="middle"
+        text x=790 y=1066 "Bank B · 4 KiB（1 个 4 KiB 扇区）" size=11.5 weight=600 anchor="middle"
         text x=960 y=1058 "每 bank = 32 页 × 256 B；擦除粒度为 4 KiB 扇区" size=12 fill="muted"
         text x=960 y=1078 "只擦除非活动 bank；快照 ≤ 4 KiB；复位可清空" size=12 fill="muted"
-        text x=60 y=1108 "说明：storage 分区并非固定在 0x210000（由分区表推算 next free），固件通过 read_partition_table() 查找类型 0x40/0x00 分区。" size=11.5 fill="muted"
+        text x=60 y=1108 "说明：storage 分区并非固定在 0x1E0000（由分区表推算 next free），固件通过 read_partition_table() 查找类型 0x40/0x00 分区。" size=11.5 fill="muted"
     }
 }
