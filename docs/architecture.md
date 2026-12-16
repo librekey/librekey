@@ -216,6 +216,6 @@ Board wiring and the software/board layering above are maintained as KDL v2
 sources in [`schematics/`](schematics/) and rendered with `just schematics`
 (`crates/librekey-schematic`): `ch32v203-ref-schematic.png`,
 `esp32c3-devkit-schematic.png` and `architecture-overview.png`. The renderer
-ships four visual themes (`paper`, `blueprint`, `dark`, `mono`), selectable via
+ships five visual themes (`paper`, `blueprint`, `dark`, `mono`, `pinout`), selectable via
 `style="…"` in the KDL source or `--style`/`--themes` on the CLI; theme previews
 are in `docs/schematics/styles/`.

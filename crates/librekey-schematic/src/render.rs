@@ -77,6 +77,36 @@ fn weight(w: Option<&str>) -> String {
     }
 }
 
+fn est_width(s: &str, size: f64, mono: bool) -> f64 {
+    let mut w = 0.0;
+    for ch in s.chars() {
+        let wide = (ch as u32) > 0x2E80;
+        w += if wide {
+            size * 1.02
+        } else if mono {
+            size * 0.6
+        } else {
+            size * 0.58
+        };
+    }
+    w
+}
+
+/// Pastel background + deep foreground colors for the pinout-style function tags.
+fn soft_tag(raw: &str) -> (&'static str, &'static str) {
+    match raw {
+        "blue" => ("#dbeafe", "#1d4ed8"),
+        "sky" => ("#e0f2fe", "#0369a1"),
+        "teal" => ("#ccfbf1", "#0f766e"),
+        "green" => ("#dcfce7", "#15803d"),
+        "amber" => ("#fef3c7", "#b45309"),
+        "red" => ("#fee2e2", "#b91c1c"),
+        "purple" | "violet-600" | "violet-50" => ("#ede9fe", "#6d28d9"),
+        "indigo-600" | "indigo-800" | "indigo-900" | "indigo-50" | "indigo-100" => ("#e0e7ff", "#3730a3"),
+        _ => ("#f1f5f9", "#475569"),
+    }
+}
+
 fn parse_points(points: &str) -> Result<Vec<(f64, f64)>, SchematicError> {
     let mut out = Vec::new();
     for pair in points.split_whitespace() {
@@ -237,7 +267,8 @@ impl Renderer {
         let _ = writeln!(self.body, "<circle cx=\"{}\" cy=\"{}\" r=\"{}\" fill=\"{}\"/>", num(x), num(y), num(r), fill);
     }
 
-    fn pill(&mut self, x: f64, cy: f64, label: &str, color_hex: &str, align: &str, size: f64, mono: bool) {
+    #[allow(clippy::too_many_arguments)]
+    fn pill(&mut self, x: f64, cy: f64, label: &str, color_hex: &str, raw_color: &str, align: &str, size: f64, mono: bool) {
         let mut w = 16.0;
         for ch in label.chars() {
             w += if (ch as u32) > 0x2E80 { size * 1.02 } else { size * 0.62 };
@@ -248,6 +279,31 @@ impl Renderer {
             "right" => x - w,
             _ => x,
         };
+        if self.theme.poster {
+            // Power / ground nets become solid high-contrast capsules; signal nets
+            // become pastel function tags (inspired by pinout posters).
+            let solid = label == "GND"
+                || matches!(label, "3V3" | "5V" | "VCC" | "VBUS")
+                || raw_color == "red";
+            if solid {
+                let fill = if label == "GND" { "#111827" } else { "#e60012" };
+                let _ = writeln!(
+                    self.body,
+                    "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" rx=\"{}\" fill=\"{}\" stroke=\"{}\" stroke-width=\"1.7\"/>",
+                    num(x0), num(cy - h / 2.0), num(w), num(h), num(h / 2.0), fill, fill
+                );
+                self.text(x0 + w / 2.0, cy + size * 0.36, label, size, "#ffffff", "middle", "800", mono, false);
+            } else {
+                let (bg, fg) = soft_tag(raw_color);
+                let _ = writeln!(
+                    self.body,
+                    "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" rx=\"{}\" fill=\"{}\" stroke=\"{}\" stroke-width=\"1.4\"/>",
+                    num(x0), num(cy - h / 2.0), num(w), num(h), num(h / 2.0), bg, fg
+                );
+                self.text(x0 + w / 2.0, cy + size * 0.36, label, size, fg, "middle", "700", mono, false);
+            }
+            return;
+        }
         let fill = self.theme.surface();
         let _ = writeln!(
             self.body,
@@ -439,11 +495,12 @@ impl Renderer {
                 let s = n.arg_str(0).ok_or_else(|| SchematicError::new("<pill> requires a label argument"))?;
                 let x = req_f64(n, "x")?;
                 let y = req_f64(n, "y")?;
-                let c = self.prop_col(n, "color", "blue");
+                let raw_color = prop_raw(n, "color", "blue");
+                let c = self.col(raw_color);
                 let align = prop_raw(n, "align", "left");
                 let size = prop_f64(n, "size", 12.0);
                 let mono = n.prop_bool("mono").unwrap_or(true);
-                self.pill(x, y, s, &c, align, size, mono);
+                self.pill(x, y, s, &c, raw_color, align, size, mono);
             }
             "line" => {
                 let c = self.prop_col(n, "stroke", "ink");
@@ -502,23 +559,64 @@ impl Renderer {
                 let name_size = prop_f64(n, "name-size", 14.0);
                 let note_size = prop_f64(n, "note-size", 11.8);
                 let note_color = self.prop_col(n, "note-color", "muted");
-                match side {
-                    "left" => {
-                        self.line(x, y, x + stub, y, &c, 2.4, None);
-                        self.text(x + stub + 14.0, y + 5.0, name, name_size, &c, "start", "700", true, false);
-                        if let Some(note) = n.prop_str("note") {
-                            self.text(x + stub + 68.0, y + 5.0, note, note_size, &note_color, "start", "400", false, false);
+                let raw_note_color = prop_raw(n, "note-color", "muted");
+                if self.theme.poster {
+                    // Pinout-poster style: pin name becomes a pale blue chip and the note
+                    // becomes a pastel function tag.
+                    let chip_h = name_size + 9.0;
+                    let nw = est_width(name, name_size, true) + 16.0;
+                    let note_h = note_size + 8.0;
+                    match side {
+                        "left" => {
+                            self.line(x, y, x + stub, y, &c, 2.4, None);
+                            let nx = x + stub + 12.0;
+                            self.rect(nx, y - chip_h / 2.0, nw, chip_h, "#e8f1fb", "#9ec5e8", 1.3, 6.0, None);
+                            self.text(nx + 8.0, y + name_size * 0.36, name, name_size, "#0f172a", "start", "700", true, false);
+                            if let Some(note) = n.prop_str("note") {
+                                let (bg, fg) = soft_tag(raw_note_color);
+                                let note_w = est_width(note, note_size, false) + 14.0;
+                                let note_x = nx + nw + 8.0;
+                                self.rect(note_x, y - note_h / 2.0, note_w, note_h, bg, "none", 0.0, 5.0, None);
+                                self.text(note_x + 7.0, y + note_size * 0.36 + 0.6, note, note_size, fg, "start", "600", false, false);
+                            }
+                        }
+                        "right" => {
+                            self.line(x - stub, y, x, y, &c, 2.4, None);
+                            let right = x - stub - 12.0;
+                            let nx = right - nw;
+                            self.rect(nx, y - chip_h / 2.0, nw, chip_h, "#e8f1fb", "#9ec5e8", 1.3, 6.0, None);
+                            self.text(nx + 8.0, y + name_size * 0.36, name, name_size, "#0f172a", "start", "700", true, false);
+                            if let Some(note) = n.prop_str("note") {
+                                let (bg, fg) = soft_tag(raw_note_color);
+                                let note_w = est_width(note, note_size, false) + 14.0;
+                                let note_x = nx - 8.0 - note_w;
+                                self.rect(note_x, y - note_h / 2.0, note_w, note_h, bg, "none", 0.0, 5.0, None);
+                                self.text(note_x + 7.0, y + note_size * 0.36 + 0.6, note, note_size, fg, "start", "600", false, false);
+                            }
+                        }
+                        other => {
+                            return Err(SchematicError::new(format!("<pin> side must be left/right, got {other:?}")));
                         }
                     }
-                    "right" => {
-                        self.line(x - stub, y, x, y, &c, 2.4, None);
-                        self.text(x - stub - 14.0, y + 5.0, name, name_size, &c, "end", "700", true, false);
-                        if let Some(note) = n.prop_str("note") {
-                            self.text(x - stub - 68.0, y + 5.0, note, note_size, &note_color, "end", "400", false, false);
+                } else {
+                    match side {
+                        "left" => {
+                            self.line(x, y, x + stub, y, &c, 2.4, None);
+                            self.text(x + stub + 14.0, y + 5.0, name, name_size, &c, "start", "700", true, false);
+                            if let Some(note) = n.prop_str("note") {
+                                self.text(x + stub + 68.0, y + 5.0, note, note_size, &note_color, "start", "400", false, false);
+                            }
                         }
-                    }
-                    other => {
-                        return Err(SchematicError::new(format!("<pin> side must be left/right, got {other:?}")));
+                        "right" => {
+                            self.line(x - stub, y, x, y, &c, 2.4, None);
+                            self.text(x - stub - 14.0, y + 5.0, name, name_size, &c, "end", "700", true, false);
+                            if let Some(note) = n.prop_str("note") {
+                                self.text(x - stub - 68.0, y + 5.0, note, note_size, &note_color, "end", "400", false, false);
+                            }
+                        }
+                        other => {
+                            return Err(SchematicError::new(format!("<pin> side must be left/right, got {other:?}")));
+                        }
                     }
                 }
                 if self.terminals_enabled {
@@ -620,20 +718,42 @@ pub fn render_svg_with_style(src: &str, style_override: Option<&str>) -> Result<
     }
     let accent = theme.header_accent();
     let rule = theme.rule();
-    r.rect(36.0, 24.0, 6.0, 42.0, accent, "none", 0.0, 3.0, None);
-    if let Some(t) = &title {
-        r.text(56.0, 50.0, t, 29.0, theme.resolve("ink").as_str(), "start", "800", false, false);
-    }
-    if let Some(s) = &subtitle {
-        r.text(56.0, 81.0, s, 14.5, theme.resolve("muted").as_str(), "start", "400", false, false);
-    }
-    if let Some(b) = &badge {
-        r.pill(w - 44.0, 46.0, b, theme.resolve("muted").as_str(), "right", 12.0, false);
-    }
-    r.line(36.0, 98.0, w - 36.0, 98.0, rule, 1.2, None);
-    r.line(36.0, 98.0, 92.0, 98.0, accent, 3.0, None);
-    if let Some(f) = &footer {
-        r.text(w / 2.0, h - 20.0, f, 11.5, theme.resolve("faint").as_str(), "middle", "400", false, false);
+    if theme.poster {
+        // Pinout-poster header: solid orange title banner + outlined badge box.
+        let title_text = title.as_deref().unwrap_or("");
+        if !title_text.is_empty() {
+            let tw = est_width(title_text, 23.0, false) + 52.0;
+            r.rect(36.0, 20.0, tw, 54.0, accent, "none", 0.0, 16.0, None);
+            r.text(62.0, 56.0, title_text, 23.0, "#ffffff", "start", "800", false, false);
+        }
+        if let Some(b) = &badge {
+            let bw = est_width(b, 18.0, false) + 46.0;
+            let bx = w - 36.0 - bw;
+            r.rect(bx, 20.0, bw, 54.0, "#ffffff", "#111827", 2.4, 16.0, None);
+            r.text(bx + bw / 2.0, 55.0, b, 18.0, accent, "middle", "800", false, false);
+        }
+        if let Some(s) = &subtitle {
+            r.text(40.0, 102.0, s, 14.0, theme.resolve("muted").as_str(), "start", "500", false, false);
+        }
+        if let Some(f) = &footer {
+            r.text(w / 2.0, h - 20.0, f, 11.5, theme.resolve("faint").as_str(), "middle", "400", false, false);
+        }
+    } else {
+        r.rect(36.0, 24.0, 6.0, 42.0, accent, "none", 0.0, 3.0, None);
+        if let Some(t) = &title {
+            r.text(56.0, 50.0, t, 29.0, theme.resolve("ink").as_str(), "start", "800", false, false);
+        }
+        if let Some(s) = &subtitle {
+            r.text(56.0, 81.0, s, 14.5, theme.resolve("muted").as_str(), "start", "400", false, false);
+        }
+        if let Some(b) = &badge {
+            r.pill(w - 44.0, 46.0, b, theme.resolve("muted").as_str(), "muted", "right", 12.0, false);
+        }
+        r.line(36.0, 98.0, w - 36.0, 98.0, rule, 1.2, None);
+        r.line(36.0, 98.0, 92.0, 98.0, accent, 3.0, None);
+        if let Some(f) = &footer {
+            r.text(w / 2.0, h - 20.0, f, 11.5, theme.resolve("faint").as_str(), "middle", "400", false, false);
+        }
     }
 
     r.render_nodes(&root.children)?;
@@ -735,6 +855,22 @@ schematic width=400 height=300 {
         let svg = render_svg(&src).unwrap();
         assert!(!svg.contains("<path d=\"M20 0V300"));
         assert!(!svg.contains("<circle cx=\"180\" cy=\"150\" r=\"3.2\""));
+    }
+
+    #[test]
+    fn pinout_theme_draws_banner_chips_and_power_pills() {
+        let svg = render_svg_with_style(MINI, Some("pinout")).unwrap();
+        assert!(svg.contains("style=pinout"));
+        // orange title banner + outlined badge
+        assert!(svg.contains("fill=\"#ff6600\" stroke=\"none\""));
+        assert!(svg.contains("fill=\"#ffffff\" stroke=\"#111827\" stroke-width=\"2.4\""));
+        // pale blue pin-name chip for PA0 / PB8
+        assert!(svg.contains("fill=\"#e8f1fb\" stroke=\"#9ec5e8\""));
+        // 3V3 pill becomes a solid red capsule
+        assert!(svg.contains("fill=\"#e60012\" stroke=\"#e60012\""));
+        // pinout has no page frame and no grid by default
+        assert!(!svg.contains("x=\"12\" y=\"12\""));
+        assert!(!svg.contains("M20 0V300"));
     }
 
     #[test]

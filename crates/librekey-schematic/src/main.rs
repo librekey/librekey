@@ -159,7 +159,7 @@ fn print_styles() {
     for t in themes() {
         println!("{:<10} {:<10} {}", t.name, t.label, t.description);
     }
-    println!("\naliases: datasheet/default -> paper, blue -> blueprint, slate/night -> dark, print/monochrome/bw -> mono");
+    println!("\naliases: datasheet/default -> paper, blue -> blueprint, slate/night -> dark, print/monochrome/bw -> mono, poster/colorful/tag/sipeed -> pinout");
 }
 
 fn resolve_theme_list(raw: &str) -> Result<Vec<&'static str>, String> {

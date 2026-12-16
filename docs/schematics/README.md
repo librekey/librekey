@@ -21,7 +21,7 @@ cargo run -q -p librekey-schematic -- render docs/schematics/*.kdl --out-dir doc
 ```
 
 * 每个 `<name>.kdl` 产出 `<name>.svg` 与 `<name>.png`（`--no-png` 可只出 SVG）。
-* `--style NAME` 临时覆盖 KDL 里的 `style`；`--themes paper,blueprint,dark,mono`（或 `all`）
+* `--style NAME` 临时覆盖 KDL 里的 `style`；`--themes paper,blueprint,dark,mono,pinout`（或 `all`）
   用多种样式各出一份，文件名为 `<stem>-<style>.<ext>`。
 * `librekey-schematic styles` 列出内置主题；`librekey-schematic check [--style NAME] <file.kdl>...`
   只做解析/渲染校验，不写文件。
@@ -32,7 +32,7 @@ cargo run -q -p librekey-schematic -- render docs/schematics/*.kdl --out-dir doc
 
 ## 视觉样式（themes）
 
-渲染器内置 4 种主题，KDL 里用 `style="…"`（或 `theme="…"`）选择，默认 `paper`：
+渲染器内置 5 种主题，KDL 里用 `style="…"`（或 `theme="…"`）选择，默认 `paper`：
 
 | 样式 | 别名 | 特点 |
 | --- | --- | --- |
@@ -40,18 +40,28 @@ cargo run -q -p librekey-schematic -- render docs/schematics/*.kdl --out-dir doc
 | `blueprint` | `blue`、`drafting` | 深蓝底 + 浅青线条、蓝图网格与图框、浅色高亮语义色 |
 | `dark` | `slate`、`night` | 深色 IDE 风格，适合屏幕 / 幻灯片 |
 | `mono` | `print`、`monochrome`、`bw` | 纯黑白打印 / 线稿风格，无阴影 |
+| `pinout` | `poster`、`colorful`、`tag`、`sipeed` | Pinout 海报风：橙色标题横幅 + 描边 badge、淡蓝引脚名 chip、粉彩功能标签、红/黑实心电源与 GND 胶囊（参考 Sipeed Longan Nano pinout 版式） |
 
 同一份 KDL 可在命令行切换样式或批量出图：
 
 ```sh
 cargo run -q -p librekey-schematic -- styles        # 列出主题
 cargo run -q -p librekey-schematic -- render docs/schematics/architecture-overview.kdl --style dark --out-dir /tmp/out
-just schematics-styles                              # 4 种样式输出到 docs/schematics/styles/
+just schematics-styles                              # 全部样式输出到 docs/schematics/styles/
 ```
 
-`just schematics-styles` 生成 `styles/architecture-overview-{paper,blueprint,dark,mono}.{svg,png}`
-作为样式对照。深色主题（`blueprint`/`dark`）会把 `*-50/100` 映射为深色底纹、把
+`just schematics-styles` 生成架构图在 5 种样式下的对照
+`styles/architecture-overview-{paper,blueprint,dark,mono,pinout}.{svg,png}`，以及
+CH32V203 参考板的 pinout 样式示例 `styles/ch32v203-ref-schematic-pinout.{svg,png}`。
+深色主题（`blueprint`/`dark`）会把 `*-50/100` 映射为深色底纹、把
 `*-800/900/950` 映射为浅色前景文字，因此同一份 KDL 不用改颜色也能保持对比度。
+
+`pinout` 样式额外启用「海报模式」（`Theme::poster`）：
+
+* 页眉改为橙色实心圆角标题横幅 + 右侧白底深描边 badge（橙色文字），副标题在下方，无图框/网格（默认 `grid=#false`）。
+* `pin` 的名称渲染为淡蓝圆角 chip（`#e8f1fb` / `#9ec5e8` 描边），`note` 按 `note-color` 语义渲染为粉彩标签（蓝/天蓝/青/绿/琥珀/红/紫/靛）；位置按文字宽度自适应排布。
+* `pill` 的 `3V3`/`5V`/`VCC`/`VBUS`/红色网络为红底白字实心胶囊，`GND` 为深色实心胶囊，其余网络为粉彩标签胶囊。
+* 面板保持白底彩边卡片，保留柔和投影与标题色条。
 
 统一版式元素（版式共用，配色随主题变化）：
 
@@ -64,7 +74,7 @@ just schematics-styles                              # 4 种样式输出到 docs/
 
 ## KDL 格式速查
 
-根节点是 `schematic width=… height=… [style="paper|blueprint|dark|mono"] [bg="…"]
+根节点是 `schematic width=… height=… [style="paper|blueprint|dark|mono|pinout"] [bg="…"]
 [grid=#true|#false] [terminals=#true|#false]`，属性字符串必须加引号（KDL v2），
 布尔值写作 `#true` / `#false`（`grid`、`terminals`、`mono`、`italic`）。
 
@@ -111,4 +121,4 @@ schematic style="blueprint" width=480 height=320 {
 
 `crates/librekey-schematic` 的单测覆盖官方 `kdl` 解析适配、SVG 渲染、pin/wire 解析、
 主题切换/样式错误/chrome 开关与错误处理；集成测试 `tests/repo_schematics.rs` 会把本目录
-全部 `.kdl` 在 4 种样式下逐一渲染，防止源文件或主题损坏。（`just test` 会一并运行。）
+全部 `.kdl` 在 5 种样式下逐一渲染，防止源文件或主题损坏。（`just test` 会一并运行。）

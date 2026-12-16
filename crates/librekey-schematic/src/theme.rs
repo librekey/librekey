@@ -63,6 +63,8 @@ pub struct Theme {
     grid_opacity: &'static str,
     pub grid_default: bool,
     pub frame: bool,
+    /// Pinout-poster style: orange banner header, pastel pin/note chips, solid power pills.
+    pub poster: bool,
     shadow: &'static str,
     shadow_opacity: &'static str,
     header_accent: &'static str,
@@ -150,7 +152,7 @@ impl Theme {
     }
 }
 
-static THEMES: [Theme; 4] = [
+static THEMES: [Theme; 5] = [
     // ------------------------------------------------------------------ paper
     Theme {
         name: "paper",
@@ -197,6 +199,7 @@ static THEMES: [Theme; 4] = [
         grid_opacity: "0.7",
         grid_default: true,
         frame: true,
+        poster: false,
         shadow: "#3d382c",
         shadow_opacity: "0.10",
         header_accent: "#1f5fa8",
@@ -250,6 +253,7 @@ static THEMES: [Theme; 4] = [
         grid_opacity: "0.9",
         grid_default: true,
         frame: true,
+        poster: false,
         shadow: "#020d1a",
         shadow_opacity: "0.35",
         header_accent: "#7cc4ff",
@@ -303,6 +307,7 @@ static THEMES: [Theme; 4] = [
         grid_opacity: "0.9",
         grid_default: true,
         frame: false,
+        poster: false,
         shadow: "#000000",
         shadow_opacity: "0.45",
         header_accent: "#56ccf2",
@@ -356,12 +361,67 @@ static THEMES: [Theme; 4] = [
         grid_opacity: "0.8",
         grid_default: true,
         frame: true,
+        poster: false,
         shadow: "#000000",
         shadow_opacity: "0",
         header_accent: "#111111",
         rule: "#111111",
         terminal_fill: "#ffffff",
         panel_accent: "#111111",
+    },
+    // ----------------------------------------------------------------- pinout
+    Theme {
+        name: "pinout",
+        label: "Pinout",
+        description: "vivid pinout-poster style: orange banner, pastel function tags, chips",
+        bg: "#ffffff",
+        surface: "#ffffff",
+        slate100: "#f3f4f6",
+        slate200: "#e5e7eb",
+        slate300: "#d1d5db",
+        slate400: "#9ca3af",
+        slate500: "#6b7280",
+        ink: "#111827",
+        muted: "#4b5563",
+        faint: "#9ca3af",
+        blue: "#0070c0",
+        sky: "#0ea5e9",
+        teal: "#0d9488",
+        green: "#16a34a",
+        amber: "#f59e0b",
+        red: "#e60012",
+        purple: "#9333ea",
+        violet600: "#7c3aed",
+        indigo600: "#4f46e5",
+        blue50: "#eff6ff",
+        blue100: "#dbeafe",
+        blue900: "#1e3a8a",
+        indigo50: "#eef2ff",
+        indigo100: "#e0e7ff",
+        indigo800: "#3730a3",
+        indigo900: "#312e81",
+        violet50: "#f5f3ff",
+        amber50: "#fffbeb",
+        amber100: "#fef3c7",
+        amber900: "#92400e",
+        teal50: "#f0fdfa",
+        teal100: "#ccfbf1",
+        teal900: "#115e59",
+        teal950: "#134e4a",
+        green50: "#f0fdf4",
+        red50: "#fef2f2",
+        grid_minor: "#f1f5f9",
+        grid_major: "#e2e8f0",
+        grid_opacity: "0.8",
+        grid_default: false,
+        frame: false,
+        poster: true,
+        shadow: "#000000",
+        shadow_opacity: "0.08",
+        header_accent: "#ff6600",
+        rule: "#e5e7eb",
+        terminal_fill: "#ffffff",
+        panel_accent: "#ff6600",
     },
 ];
 
@@ -382,6 +442,7 @@ pub fn lookup(name: &str) -> Option<&'static Theme> {
         "blueprint" | "blue" | "drafting" => "blueprint",
         "dark" | "slate" | "night" => "dark",
         "mono" | "monochrome" | "print" | "bw" => "mono",
+        "pinout" | "poster" | "colorful" | "tag" | "sipeed" => "pinout",
         _ => return None,
     };
     THEMES.iter().find(|t| t.name == canonical)
@@ -392,14 +453,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn themes_have_distinct_backgrounds_and_aliases_resolve() {
-        let mut bgs: Vec<String> = all().iter().map(|t| t.resolve("bg")).collect();
-        bgs.sort();
-        bgs.dedup();
-        assert_eq!(bgs.len(), all().len());
+    fn themes_are_unique_and_aliases_resolve() {
+        let mut names: Vec<&str> = all().iter().map(|t| t.name).collect();
+        names.sort();
+        names.dedup();
+        assert_eq!(names.len(), all().len());
+        assert!(all().len() >= 5);
         assert_eq!(lookup("datasheet").unwrap().name, "paper");
         assert_eq!(lookup("print").unwrap().name, "mono");
+        assert_eq!(lookup("poster").unwrap().name, "pinout");
         assert!(lookup("nonsense").is_none());
+        let pinout = lookup("pinout").unwrap();
+        assert!(pinout.poster && !pinout.frame && !pinout.grid_default);
     }
 
     #[test]
