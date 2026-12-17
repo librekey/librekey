@@ -3,7 +3,7 @@ name = "librekey-fw-esp32"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "LibreKey passkey authenticator firmware for the Espressif ESP32 RISC-V family (BLE transport, native trouble-host stack)"
+description = "LibreKey passkey authenticator firmware for the Espressif ESP32 BLE family (RISC-V C2/C3/C5/C6/C61/H2 + Xtensa S3; BLE transport, native trouble-host stack)"
 
 [[bin]]
 name = "librekey-esp32"
@@ -20,6 +20,7 @@ board-esp32c5-devkit = ["librekey-board-esp32-devkit/board-esp32c5-devkit"]
 board-esp32c6-devkit = ["librekey-board-esp32-devkit/board-esp32c6-devkit"]
 board-esp32c61-devkit = ["librekey-board-esp32-devkit/board-esp32c61-devkit"]
 board-esp32h2-devkit = ["librekey-board-esp32-devkit/board-esp32h2-devkit"]
+board-esp32s3-devkit = ["librekey-board-esp32-devkit/board-esp32s3-devkit"]
 esp32c2 = [
   "esp-hal/esp32c2",
   "esp-radio/esp32c2",
@@ -90,6 +91,18 @@ esp32h2 = [
   "esp-bootloader-esp-idf/esp32h2",
   "librekey-esp32/esp32h2",
   "librekey-board-esp32-devkit/esp32h2",
+]
+esp32s3 = [
+  "esp-hal/esp32s3",
+  "esp-radio/esp32s3",
+  "esp-rtos/esp32s3",
+  "esp-alloc/esp32s3",
+  "esp-backtrace/esp32s3",
+  "esp-println/esp32s3",
+  "esp-println/jtag-serial",
+  "esp-bootloader-esp-idf/esp32s3",
+  "librekey-esp32/esp32s3",
+  "librekey-board-esp32-devkit/esp32s3",
 ]
 
 [dependencies]

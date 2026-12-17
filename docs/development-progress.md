@@ -198,6 +198,14 @@
 * **文档与工具**：新增 `docs/stm32f411.md`、`docs/rp2040.md`、`vendor/README.md`；更新 `README.md`、`docs/architecture.md`、`docs/porting.md`；`justfile` 新增 `build-stm32`/`build-rp`/`build-all`/`flash-stm32`/`flash-rp`，将 `ci`/`size`/`package` 扩展到四个固件，`doctor` 检查三个 Rust target；`scripts/package.sh` 可选接收 STM32/RP ELF 并纳入发布包与文档。
 * **未做/限制**：RP2350（Cortex-M33，带 TRNG）尚未添加 chip feature/board/firmware；ARM 固件尚未在真实板卡上验收（本机无 probe-rs/硬件），需按两份新文档的 bring-up 清单实测 USB 枚举、clientPIN、持久化与熵源；`vendor/` 三份 crate 在 embassy 官方发布新 driver 对齐版本后可考虑移除。
 
+## ESP32-S3 移植（Xtensa LX7，2026-12-17）
+
+在 ESP32 BLE 大家庭中新增 `esp32s3`（Xtensa LX7，BLE + USB Serial/JTAG）：
+
+* **芯片/板级/固件**：`chips/esp32`、`boards/esp32-devkit`、`firmware/esp32` 新增 `esp32s3` 与 `board-esp32s3-devkit` feature；架构门控由 `riscv32` 扩展为 `any(riscv32, xtensa)`；`CHIP_NAME = "ESP32-S3"`、BLE 设备名 `LibreKey-S3`，编译期断言恰好启用一个芯片 feature。S3 的 USB-OTG 未启用，固件仍以 BLE 为宿主传输、USB Serial/JTAG（GPIO20/19）为日志/配对码控制台，BOOT 为 GPIO0 低有效，默认无 LED（DevKitC v1.0/v1.1 RGB 引脚不同）。
+* **KDL 与 board-config**：新增 `boards/esp32s3-devkit.kdl`（8 MiB flash、BLE、USB Serial/JTAG GPIO20/19、BOOT GPIO0、12 KiB storage + 4 KiB bond、just-works）；`librekey-board-config` 增加 `esp32s3` 芯片映射、显示名、目标 `xtensa-esp32s3-none-elf` 与默认板型测试，共 13 个 profile。
+* **构建**：使用 esp-rs Xtensa 工具链（`espup install --targets esp32s3`，`cargo +esp`，`-Zbuild-std=core,alloc`）；`just build-esp32s3` / `build-esp32-all` / `build-all` 已接入并自动 source `~/export-esp.sh`；`just check-esp32-all`、`package.sh`、CI 与文档同步加入 S3。ESP32-S3 release ELF 682 552 B（`.text` 459 350、`.rodata` 60 128、`.rwtext*` 38 232、`.data` 9 136、`.bss` 112 292），全 12 个固件构建与宿主测试通过（未上真实硬件）。后续可选：ESP32-S3 USB-OTG HID 变体或自定义 LED 板型。
+
 ## ESP32 RISC-V 系列扩展（C2/C3/C5/C6/C61/H2，本轮）
 
 把原来只做 C3 的 ESP32 芯片/板级/固件栈泛化为整个 BLE 能力的 ESP32 RISC-V 系列，芯片由 Cargo feature 选择（必须且只能启用一个，默认 `esp32c3`）：

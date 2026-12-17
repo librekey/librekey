@@ -68,6 +68,8 @@ pub const DEVICE_NAME: &str = "LibreKey-C6";
 pub const DEVICE_NAME: &str = "LibreKey-C61";
 #[cfg(feature = "esp32h2")]
 pub const DEVICE_NAME: &str = "LibreKey-H2";
+#[cfg(feature = "esp32s3")]
+pub const DEVICE_NAME: &str = "LibreKey-S3";
 
 /// Maximum connections supported by the host stack.
 pub const CONNECTIONS_MAX: usize = 1;

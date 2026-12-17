@@ -1,0 +1,47 @@
+// Espressif ESP32-S3-DevKitC-1: 8 MiB flash, BLE transport, USB Serial/JTAG
+// console on D+ GPIO20 / D- GPIO19, BOOT button GPIO0 (active low), no user LED
+// in the default profile (the DevKitC RGB LED pin differs between board
+// revisions: GPIO48 on v1.0, GPIO38 on v1.1). Target is Xtensa LX7.
+schema-version 1
+
+board "esp32s3-devkit" {
+    name "LibreKey ESP32-S3 devkit"
+    chip "esp32s3"
+    target "xtensa-esp32s3-none-elf"
+
+    flash {
+        size "8mb"
+    }
+
+    transports {
+        ble
+    }
+
+    console {
+        usb-serial-jtag {
+            dp 20
+            dm 19
+        }
+    }
+
+    button "boot" {
+        pin 0
+        active "low"
+    }
+
+    peripherals {
+        display "none"
+        keypad #false
+        fingerprint #false
+    }
+
+    storage {
+        partition "storage"
+        credential-bytes 12288
+        bond-bytes 4096
+    }
+
+    pairing {
+        io "just-works"
+    }
+}

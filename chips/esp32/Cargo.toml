@@ -3,7 +3,7 @@ name = "librekey-esp32"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Espressif ESP32 RISC-V family support for LibreKey: flash store, hardware entropy, and native BLE backend (esp-radio + trouble-host)"
+description = "Espressif ESP32 BLE family support for LibreKey (RISC-V C2/C3/C5/C6/C61/H2 + Xtensa S3): flash store, hardware entropy, and native BLE backend (esp-radio + trouble-host)"
 
 [features]
 default = ["esp32c3"]
@@ -31,12 +31,16 @@ esp32h2 = [
   "esp-hal/esp32h2",
   "esp-bootloader-esp-idf/esp32h2",
 ]
+esp32s3 = [
+  "esp-hal/esp32s3",
+  "esp-bootloader-esp-idf/esp32s3",
+]
 
 [dependencies]
 librekey-core = { workspace = true }
 librekey-store = { workspace = true }
 
-[target.'cfg(target_arch = "riscv32")'.dependencies]
+[target.'cfg(any(target_arch = "riscv32", target_arch = "xtensa"))'.dependencies]
 librekey-ble = { workspace = true }
 esp-hal = { version = "1.3.0", features = ["unstable"] }
 esp-bootloader-esp-idf = { version = "0.7.0", features = ["unstable-hal"] }

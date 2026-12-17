@@ -76,6 +76,7 @@ pub const CHIPS: &[&str] = &[
     "esp32c6",
     "esp32c61",
     "esp32h2",
+    "esp32s3",
     "esp32p4",
     "ch32v203",
     "stm32f411",
@@ -290,6 +291,7 @@ pub fn chip_display_name(chip: &str) -> Option<&'static str> {
         "esp32c6" => "ESP32-C6",
         "esp32c61" => "ESP32-C61",
         "esp32h2" => "ESP32-H2",
+        "esp32s3" => "ESP32-S3",
         "esp32p4" => "ESP32-P4",
         "ch32v203" => "CH32V203",
         "stm32f411" => "STM32F411",
@@ -303,6 +305,7 @@ pub fn chip_target(chip: &str) -> Option<&'static str> {
     Some(match chip {
         "esp32c2" | "esp32c3" => "riscv32imc-unknown-none-elf",
         "esp32c5" | "esp32c6" | "esp32c61" | "esp32h2" => "riscv32imac-unknown-none-elf",
+        "esp32s3" => "xtensa-esp32s3-none-elf",
         "esp32p4" => "riscv32imafc-unknown-none-elf",
         "ch32v203" => "riscv32imc-unknown-none-elf",
         "stm32f411" => "thumbv7em-none-eabihf",

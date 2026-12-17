@@ -2,11 +2,12 @@
 #
 #   just              list recipes
 #   just build        build the CH32V203 + ESP32-C3 release firmware ELFs
-#   just build-all    build all eleven firmwares (CH32V203, ESP32-C2/C3/C5/C6/C61/H2/P4, STM32F411, RP2040, RP2350)
-#   just build-esp32-all  build every ESP32 BLE RISC-V firmware (C2/C3/C5/C6/C61/H2)
+#   just build-all    build all twelve firmwares (CH32V203, ESP32-C2/C3/C5/C6/C61/H2/S3/P4, STM32F411, RP2040, RP2350)
+#   just build-esp32-all  build every ESP32 BLE firmware (RISC-V C2/C3/C5/C6/C61/H2 + Xtensa S3)
 #   just build-stm32  build the STM32F411 (ARM Cortex-M4F) firmware
 #   just build-rp     build the RP2040 (ARM Cortex-M0+) firmware
 #   just build-rp2350 build the RP2350 (ARM Cortex-M33) firmware
+#   just build-esp32s3 build the ESP32-S3 (Xtensa LX7, BLE) firmware (requires `espup install`, uses `cargo +esp`)
 #   just build-esp32p4 build the ESP32-P4 (USB HID) firmware
 #   just test         host tests (protocol/core/BLE/store/board/UI)
 #   just package      build + bundle dist/librekey-<version>-<rev>.tar.gz
@@ -23,6 +24,7 @@
 #   MONITOR=0                 flash ESP32 without opening the serial monitor
 #   ESP32C3_BOARD=...         C3 board profile (default: luatos-core-esp32c3)
 #   ESP32C2_BOARD=... etc.    other chip board profile (default: <chip>-devkit)
+#   ESP32S3_BOARD=...         S3 board profile (default: esp32s3-devkit)
 #
 # Board hardware (chip, target, flash size/mode, console/BOOT/LED pins,
 # storage, pairing) is described by KDL profiles in boards/*.kdl and queried
@@ -37,12 +39,14 @@ revision := `git rev-parse --short HEAD 2>/dev/null || echo unknown`
 target := "riscv32imc-unknown-none-elf"
 riscv_imac_target := "riscv32imac-unknown-none-elf"
 riscv_imafc_target := "riscv32imafc-unknown-none-elf"
+xtensa_esp32s3_target := "xtensa-esp32s3-none-elf"
 arm_stm32_target := "thumbv7em-none-eabihf"
 arm_rp_target := "thumbv6m-none-eabi"
 arm_rp2350_target := "thumbv8m.main-none-eabihf"
 outdir := "target/" + target + "/release"
 imac_outdir := "target/" + riscv_imac_target + "/release"
 imafc_outdir := "target/" + riscv_imafc_target + "/release"
+xtensa_outdir := "target/" + xtensa_esp32s3_target + "/release"
 stm32_outdir := "target/" + arm_stm32_target + "/release"
 rp_outdir := "target/" + arm_rp_target + "/release"
 rp2350_outdir := "target/" + arm_rp2350_target + "/release"
@@ -55,6 +59,7 @@ esp32_c5_elf := imac_outdir + "/librekey-esp32c5"
 esp32_c6_elf := imac_outdir + "/librekey-esp32c6"
 esp32_c61_elf := imac_outdir + "/librekey-esp32c61"
 esp32_h2_elf := imac_outdir + "/librekey-esp32h2"
+esp32s3_elf := xtensa_outdir + "/librekey-esp32s3"
 esp32p4_elf := imafc_outdir + "/librekey-esp32p4"
 stm32_elf := stm32_outdir + "/librekey-stm32f411"
 rp_elf := rp_outdir + "/librekey-rp2040"
@@ -72,6 +77,7 @@ esp32c5_board := env_var_or_default("ESP32C5_BOARD", "esp32c5-devkit")
 esp32c6_board := env_var_or_default("ESP32C6_BOARD", "esp32c6-devkit")
 esp32c61_board := env_var_or_default("ESP32C61_BOARD", "esp32c61-devkit")
 esp32h2_board := env_var_or_default("ESP32H2_BOARD", "esp32h2-devkit")
+esp32s3_board := env_var_or_default("ESP32S3_BOARD", "esp32s3-devkit")
 board_config := "cargo run --quiet -p librekey-board-config"
 pcbcraft_bridge_dir := "../mcp/pcbcraft-mcp-bridge"
 pcbcraft_port := env_var_or_default("PCBCRAFT_PORT", "62921")
@@ -101,10 +107,16 @@ doctor:
         if command -v rustup >/dev/null 2>&1 && rustup target list --installed 2>/dev/null | grep -qx "$t"; then
             printf "  ok       %-16s %s\n" "target" "$t installed"
         else
-            printf "  missing  %-16s %s\n" "target" "rustup target add $t"
+            printf "  missing  %-24s %s\n" "target" "rustup target add $t"
             status=1
         fi
     done
+    if command -v cargo >/dev/null 2>&1 && cargo +esp --version >/dev/null 2>&1; then
+        printf "  ok       %-24s %s\n" "target" "{{xtensa_esp32s3_target}} installed (esp toolchain)"
+    else
+        printf "  missing  %-24s %s\n" "target" "{{xtensa_esp32s3_target}} (install espup, then run: espup install)"
+        status=1
+    fi
     check probe-rs "CH32V203 flashing (probe-rs run/download)" "cargo install probe-rs-tools --locked"
     check wlink "CH32V203 alternative flasher (WCH-LinkE)" "cargo install wlink"
     check espflash "ESP32 flashing + merged image packaging" "cargo install espflash"
@@ -140,7 +152,7 @@ board-field profile field:
 check-esp32:
     cargo check -p librekey-esp32 --target {{target}} {{cargo_flags}}
 
-# Check every ESP32 RISC-V chip variant (C2/C3/C5/C6/C61/H2).
+# Check every ESP32 BLE chip variant (RISC-V C2/C3/C5/C6/C61/H2 + Xtensa S3).
 check-esp32-all:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -150,6 +162,9 @@ check-esp32-all:
     for chip in esp32c5 esp32c6 esp32c61 esp32h2; do
         cargo check -p librekey-esp32 --target "{{riscv_imac_target}}" --no-default-features --features "$chip" {{cargo_flags}}
     done
+    if [[ -f "$HOME/export-esp.sh" ]]; then source "$HOME/export-esp.sh"; fi
+    cargo +esp check -p librekey-esp32 --target "{{xtensa_esp32s3_target}}" \
+        --no-default-features --features esp32s3 -Zbuild-std=core,alloc {{cargo_flags}}
 
 # Build both RISC-V release firmware ELFs.
 build: build-ch32 build-esp32
@@ -176,8 +191,12 @@ build-ch32:
 # Build the ESP32-C3 firmware (default variant).
 build-esp32: build-esp32c3
 
-# Build every ESP32 BLE RISC-V firmware (C2/C3/C5/C6/C61/H2).
-build-esp32-all: build-esp32c2 build-esp32c3 build-esp32c5 build-esp32c6 build-esp32c61 build-esp32h2
+# Build every ESP32 BLE firmware (RISC-V C2/C3/C5/C6/C61/H2 + Xtensa S3).
+build-esp32-all: build-esp32c2 build-esp32c3 build-esp32c5 build-esp32c6 build-esp32c61 build-esp32h2 build-esp32s3
+
+# Build the ESP32-S3 (Xtensa LX7, BLE) firmware (KDL profile: esp32s3-devkit by default).
+build-esp32s3:
+    @just _esp32-build esp32s3 "{{esp32s3_board}}" "{{esp32s3_elf}}"
 
 # Build the ESP32-P4 USB-HID firmware (riscv32imafc, dedicated USB OTG pins).
 build-esp32p4:
@@ -189,8 +208,20 @@ _esp32-build chip board dest:
     set -euo pipefail
     target="$({{board_config}} {{cargo_flags}} -- field "{{board}}" target)"
     feature="$({{board_config}} {{cargo_flags}} -- field "{{board}}" feature)"
-    cargo build -p librekey-fw-esp32 --release --target "$target" \
-        --no-default-features --features "{{chip}},$feature" {{cargo_flags}}
+    if [[ "$target" == xtensa-* ]]; then
+        if [[ -f "$HOME/export-esp.sh" ]]; then
+            # shellcheck disable=SC1091
+            source "$HOME/export-esp.sh"
+        fi
+        # esp-rs Xtensa toolchains ship no precompiled libcore/liballoc for
+        # xtensa targets, so build them from rust-src with build-std.
+        cargo +esp build -p librekey-fw-esp32 --release --target "$target" \
+            --no-default-features --features "{{chip}},$feature" \
+            -Zbuild-std=core,alloc {{cargo_flags}}
+    else
+        cargo build -p librekey-fw-esp32 --release --target "$target" \
+            --no-default-features --features "{{chip}},$feature" {{cargo_flags}}
+    fi
     cp "target/$target/release/librekey-esp32" "{{dest}}"
 
 # Build the ESP32-C2 firmware (KDL profile: esp32c2-devkit by default).
@@ -230,10 +261,10 @@ size: build-all
     fi
     if [[ -z "$size_bin" ]]; then
         echo "llvm-size not found; showing ELF file sizes instead:" >&2
-        ls -lh "{{ch32_elf}}" "{{esp32_c2_elf}}" "{{esp32_elf}}" "{{esp32_c5_elf}}" "{{esp32_c6_elf}}" "{{esp32_c61_elf}}" "{{esp32_h2_elf}}" "{{esp32p4_elf}}" "{{stm32_elf}}" "{{rp_elf}}" "{{rp2350_elf}}"
+        ls -lh "{{ch32_elf}}" "{{esp32_c2_elf}}" "{{esp32_elf}}" "{{esp32_c5_elf}}" "{{esp32_c6_elf}}" "{{esp32_c61_elf}}" "{{esp32_h2_elf}}" "{{esp32s3_elf}}" "{{esp32p4_elf}}" "{{stm32_elf}}" "{{rp_elf}}" "{{rp2350_elf}}"
         exit 0
     fi
-    for elf in "{{ch32_elf}}" "{{esp32_c2_elf}}" "{{esp32_elf}}" "{{esp32_c5_elf}}" "{{esp32_c6_elf}}" "{{esp32_c61_elf}}" "{{esp32_h2_elf}}" "{{esp32p4_elf}}" "{{stm32_elf}}" "{{rp_elf}}" "{{rp2350_elf}}"; do
+    for elf in "{{ch32_elf}}" "{{esp32_c2_elf}}" "{{esp32_elf}}" "{{esp32_c5_elf}}" "{{esp32_c6_elf}}" "{{esp32_c61_elf}}" "{{esp32_h2_elf}}" "{{esp32s3_elf}}" "{{esp32p4_elf}}" "{{stm32_elf}}" "{{rp_elf}}" "{{rp2350_elf}}"; do
         echo "== $elf"
         "$size_bin" -A "$elf"
     done
@@ -246,13 +277,13 @@ check-size: build-ch32
 package: build-all
     scripts/package.sh "{{dist}}" "{{pkg_name}}" "{{ch32_elf}}" "{{esp32_elf}}" "{{partitions}}" "{{stm32_elf}}" "{{rp_elf}}" \
         "esp32c2={{esp32_c2_elf}}" "esp32c5={{esp32_c5_elf}}" "esp32c6={{esp32_c6_elf}}" "esp32c61={{esp32_c61_elf}}" "esp32h2={{esp32_h2_elf}}" \
-        "rp2350={{rp2350_elf}}" "esp32p4={{esp32p4_elf}}"
+        "rp2350={{rp2350_elf}}" "esp32s3={{esp32s3_elf}}" "esp32p4={{esp32p4_elf}}"
 
 # Package a prebuilt set of ELFs without rebuilding.
 package-only:
     scripts/package.sh "{{dist}}" "{{pkg_name}}" "{{ch32_elf}}" "{{esp32_elf}}" "{{partitions}}" "{{stm32_elf}}" "{{rp_elf}}" \
         "esp32c2={{esp32_c2_elf}}" "esp32c5={{esp32_c5_elf}}" "esp32c6={{esp32_c6_elf}}" "esp32c61={{esp32_c61_elf}}" "esp32h2={{esp32_h2_elf}}" \
-        "rp2350={{rp2350_elf}}" "esp32p4={{esp32p4_elf}}"
+        "rp2350={{rp2350_elf}}" "esp32s3={{esp32s3_elf}}" "esp32p4={{esp32p4_elf}}"
 
 # Flash CH32V203 with probe-rs (WCH-LinkE in RV mode), then reset.
 flash-ch32: build-ch32
@@ -323,7 +354,8 @@ flash-esp32-chip chip port='': build-esp32-all
         esp32c6) elf="{{esp32_c6_elf}}"; board="{{esp32c6_board}}" ;;
         esp32c61) elf="{{esp32_c61_elf}}"; board="{{esp32c61_board}}" ;;
         esp32h2) elf="{{esp32_h2_elf}}"; board="{{esp32h2_board}}" ;;
-        *) echo "unknown chip {{chip}} (expected esp32c2/c3/c5/c6/c61/h2)" >&2; exit 2 ;;
+        esp32s3) elf="{{esp32s3_elf}}"; board="{{esp32s3_board}}" ;;
+        *) echo "unknown chip {{chip}} (expected esp32c2/c3/c5/c6/c61/h2/s3)" >&2; exit 2 ;;
     esac
     flash_mode="$({{board_config}} {{cargo_flags}} -- field "$board" flash.mode)"
     args=(flash --monitor --chip "{{chip}}" --partition-table "{{partitions}}")

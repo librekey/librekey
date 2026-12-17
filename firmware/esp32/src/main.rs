@@ -1,5 +1,6 @@
-//! LibreKey passkey authenticator firmware for the Espressif ESP32 RISC-V
-//! family (ESP32-C2 / C3 / C5 / C6 / C61 / H2, selected by chip feature).
+//! LibreKey passkey authenticator firmware for the Espressif ESP32 BLE
+//! family (ESP32-C2 / C3 / C5 / C6 / C61 / H2 on RISC-V plus ESP32-S3 on
+//! Xtensa, selected by chip feature).
 //!
 //! Architecture (same core as CH32V203, different transport):
 //!
@@ -20,11 +21,11 @@
 //! * This crate — transport glue and a 10 ms loop driving `Router`,
 //!   `BleSecurityPolicy` and `NativeBle`.
 //!
-//! Transport note: none of these RISC-V parts has USB-OTG (only a fixed
-//! function USB Serial/JTAG controller on C3/C5/C6/C61/H2, none on C2), so USB
-//! HID CTAPHID is impossible; BLE is the host transport. Hosts see a FIDO2
-//! over BLE authenticator; the console is only for logs and Passkey Entry
-//! pairing codes.
+//! Transport note: BLE is the host transport. The RISC-V parts have no
+//! USB-OTG; ESP32-S3 has USB-OTG but this firmware uses its USB Serial/JTAG
+//! console only (a USB-HID variant is a separate port, like ESP32-P4).
+//! Hosts see a FIDO2 over BLE authenticator; the console is for logs and
+//! Passkey Entry pairing codes.
 //!
 //! Try it on a devkit (docs/esp32.md):
 //!   cargo build -p librekey-fw-esp32 --release --target riscv32imc-unknown-none-elf --features esp32c3

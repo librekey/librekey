@@ -2,13 +2,15 @@
 
 LibreKey's Espressif port family covers two architectures:
 
-* **ESP32 BLE RISC-V family** (C2/C3/C5/C6/C61/H2): `esp-hal` 1.3 +
-  `esp-radio`'s BLE controller + [`trouble-host`](https://github.com/embassy-rs/trouble)
-  (GATT server, SMP with LE Secure Connections and bonding). None of these
-  parts has a USB-OTG controller (only a fixed-function **USB Serial/JTAG**
-  controller on C3/C5/C6/C61/H2, and none on C2), so the host transport is
-  **BLE** (CTAP2 over BLE) and USB/UART is only a console for logs and
-  pairing codes.
+* **ESP32 BLE family** (RISC-V C2/C3/C5/C6/C61/H2 + Xtensa LX7 S3):
+  `esp-hal` 1.3 + `esp-radio`'s BLE controller +
+  [`trouble-host`](https://github.com/embassy-rs/trouble) (GATT server, SMP
+  with LE Secure Connections and bonding). The RISC-V parts have no USB-OTG
+  controller (only a fixed-function **USB Serial/JTAG** controller on
+  C3/C5/C6/C61/H2, and none on C2), so the host transport is **BLE** (CTAP2
+  over BLE); USB/UART is only a console for logs and pairing codes. ESP32-S3
+  has USB-OTG too, but this BLE firmware only uses its USB Serial/JTAG
+  console — a USB-HID S3 variant would be a separate port like ESP32-P4.
 * **ESP32-P4 USB HID port**: dual-core RV32IMAFC with USB 2.0 OTG and
   **no BLE radio**, so it uses the shared USB HID CTAPHID transport
   (`librekey-usb::next` on `embassy-usb` 0.7 + `esp-hal` 1.3 USB OTG driver)
@@ -28,10 +30,12 @@ firmware crate (`firmware/esp32`); the chip is selected by a Cargo feature
 | `esp32c6` | ESP32-C6 | RV32IMAC · `riscv32imac-unknown-none-elf` | 512 KiB | 5.3 | 8 MiB | USB Serial/JTAG D+ GPIO13 / D− GPIO12 | GPIO9 | `LibreKey-C6` |
 | `esp32c61` | ESP32-C61 | RV32IMAC · `riscv32imac-unknown-none-elf` | 400 KiB | 5.0 | 4 MiB | USB Serial/JTAG D+ GPIO13 / D− GPIO12 | GPIO9 | `LibreKey-C61` |
 | `esp32h2` | ESP32-H2 | RV32IMAC · `riscv32imac-unknown-none-elf` | 320 KiB | 5.0 | 4 MiB | USB Serial/JTAG D+ GPIO27 / D− GPIO26 | GPIO9 | `LibreKey-H2` |
+| `esp32s3` | ESP32-S3 | Xtensa LX7 · `xtensa-esp32s3-none-elf` | 512 KiB | 5.0 | 8 MiB | USB Serial/JTAG D+ GPIO20 / D− GPIO19 | GPIO0 | `LibreKey-S3` |
 
 Notes:
 
-* All six chips are compiled and linked for `release` in this repository (see
+* All seven chips are compiled and linked for `release` in this repository
+  (see
   [Resource usage](#resource-usage-release)); on-hardware validation is still
   a per-chip bring-up task.
 * **ESP32-C5** is the only variant whose BOOT button is **GPIO28** (every
@@ -55,9 +59,17 @@ Notes:
   `esp-println` and `esp-bootloader-esp-idf` all take the same chip feature;
   see `chips/esp32/Cargo.toml`, `boards/esp32-devkit/Cargo.toml` and
   `firmware/esp32/Cargo.toml`.
+* **ESP32-S3** is the Xtensa LX7 member of the same chip/board/firmware stack.
+  Its board profile is `boards/esp32s3-devkit.kdl` (8 MiB flash, BLE,
+  USB Serial/JTAG console on GPIO20/19, BOOT GPIO0 active low, no LED). It
+  builds with the esp-rs Xtensa toolchain (`espup install --targets esp32s3`,
+  `cargo +esp`, `-Zbuild-std=core,alloc`); the justfile sources
+  `~/export-esp.sh` and adds `build-std` automatically. The default profile has
+  no LED because the ESP32-S3-DevKitC RGB LED pin differs between v1.0
+  (GPIO48) and v1.1 (GPIO38).
 * Not covered by the BLE stack: **ESP32-H4** (preview part, `riscv32imafc`
-  plus a USB OTG FS peripheral) and the Xtensa ESP32/S2/S3. **ESP32-P4** is
-  supported by its own USB-HID port described below (`chips/esp32p4`,
+  plus a USB OTG FS peripheral) and the older Xtensa ESP32/S2. **ESP32-P4**
+  is supported by its own USB-HID port described below (`chips/esp32p4`,
   `boards/esp32p4-devkit`, `firmware/esp32p4`, target `riscv32imafc-unknown-none-elf`).
 
 ## Board profiles (KDL)
@@ -79,6 +91,7 @@ Current profiles:
 | `esp32c6-devkit` | `esp32c6` | 8 MiB | USB Serial/JTAG GPIO13/12 | GPIO9 | none | |
 | `esp32c61-devkit` | `esp32c61` | 4 MiB | USB Serial/JTAG GPIO13/12 | GPIO9 | none | |
 | `esp32h2-devkit` | `esp32h2` | 4 MiB | USB Serial/JTAG GPIO27/26 | GPIO9 | none | |
+| `esp32s3-devkit` (ESP32-S3 default) | `esp32s3` | 8 MiB | USB Serial/JTAG GPIO20/19 | GPIO0 | none | Xtensa LX7; DevKitC RGB LED pin varies by revision (GPIO48/38), so no LED by default |
 | `ch32v203-ref` (CH32V203 default) | `ch32v203` | 128 KiB | none (USB HID only) | confirm PA0 + cancel PA2, active high | status PC13, active low | 4×3 keypad PC0..PC3 × PC4..PC6, SSD1306 I2C1 PB8/PB9, ADC noise PA1, 7.5 KiB storage |
 | `stm32f411-blackpill` (STM32F411 default) | `stm32f411` | 512 KiB | none (USB HID only) | confirm PA0, active high | status PC13, active low | 12 KiB storage |
 | `rp2040-pico` (RP2040 default) | `rp2040` | 2 MiB | none (USB HID only) | confirm GPIO15, active low | status GPIO25, active high | 12 KiB storage |
@@ -97,7 +110,7 @@ USB + UART0, others USB only), and the current firmware only accepts
 
 Selection and code generation:
 
-* Chip feature (`esp32c2/c3/c5/c6/c61/h2`) selects the MCU.
+* Chip feature (`esp32c2/c3/c5/c6/c61/h2/s3`) selects the MCU (and target).
 * At most one `board-*` Cargo feature selects the profile (`board-<profile-id>`,
   e.g. `board-luatos-core-esp32c3` or `board-esp32c3-devkit`). With no
   `board-*` feature the chip default is used (`luatos-core-esp32c3` for C3,
@@ -141,7 +154,7 @@ compile `StatusLeds::none()` as no-ops.
 | BLE host (GATT + SMP) | `trouble-host` 0.8.0 (`security`, `default-packet-pool-mtu-255`) |
 | Allocator | `esp-alloc` 0.12.0, 64 KiB heap for trouble packet pools / crypto |
 | Panic / prints | `esp-backtrace` 0.21 (`println`, `panic-handler`), `esp-println` 0.19 (`jtag-serial` on C3/C5/C6/C61/H2; default UART on C2) |
-| Target | `riscv32imc-unknown-none-elf` (C2/C3), `riscv32imac-unknown-none-elf` (C5/C6/C61/H2) |
+| Target | `riscv32imc-unknown-none-elf` (C2/C3), `riscv32imac-unknown-none-elf` (C5/C6/C61/H2), `xtensa-esp32s3-none-elf` (ESP32-S3, built with `cargo +esp -Zbuild-std=core,alloc`) |
 
 Version notes that matter when updating:
 
@@ -410,6 +423,7 @@ except a USB-UART bridge on bare C2 modules):
 | ESP32-C6 | USB Serial/JTAG D+ GPIO13 / D− GPIO12 | GPIO9 | on-chip | none (RGB GPIO8 WS2812 unused) |
 | ESP32-C61 | USB Serial/JTAG D+ GPIO13 / D− GPIO12 | GPIO9 | on-chip | none (RGB GPIO8 WS2812 unused) |
 | ESP32-H2 | USB Serial/JTAG D+ GPIO27 / D− GPIO26 | GPIO9 | on-chip | none (RGB GPIO8 WS2812 unused) |
+| ESP32-S3 | USB Serial/JTAG D+ GPIO20 / D− GPIO19 | GPIO0 | on-chip | none (DevKitC RGB GPIO48/38 differs by board revision) |
 
 ESP32-C3 status LEDs (LuatOS CORE-ESP32-C3, both active high):
 
@@ -474,6 +488,10 @@ cargo build -p librekey-fw-esp32 --release --target riscv32imc-unknown-none-elf 
 # ESP32-C5 / C6 / C61 / H2 (RV32IMAC, USB Serial/JTAG)
 cargo build -p librekey-fw-esp32 --release --target riscv32imac-unknown-none-elf \
     --no-default-features --features esp32c6,board-esp32c6-devkit
+# ESP32-S3 (Xtensa LX7; requires `espup install --targets esp32s3`)
+source "$HOME/export-esp.sh"
+cargo +esp build -p librekey-fw-esp32 --release --target xtensa-esp32s3-none-elf \
+    --no-default-features --features esp32s3,board-esp32s3-devkit -Zbuild-std=core,alloc
 ```
 
 Cargo always writes `target/<target>/release/librekey-esp32`; the justfile
@@ -487,7 +505,8 @@ builds a chip and copies it to a chip-named artifact:
 | `just build-esp32c6` | `target/riscv32imac-unknown-none-elf/release/librekey-esp32c6` |
 | `just build-esp32c61` | `target/riscv32imac-unknown-none-elf/release/librekey-esp32c61` |
 | `just build-esp32h2` | `target/riscv32imac-unknown-none-elf/release/librekey-esp32h2` |
-| `just build-esp32-all` | all six |
+| `just build-esp32s3` | `target/xtensa-esp32s3-none-elf/release/librekey-esp32s3` |
+| `just build-esp32-all` | all seven (six RISC-V + ESP32-S3) |
 
 Flashing with `espflash` needs `--chip <chip>` matching the image and the
 shared partition table:
@@ -586,12 +605,13 @@ and the BLE controller state.
 | ESP32-C6 | 708 980 | 521 026 | 59 408 | 32 140 | 7 468 | 103 892 |
 | ESP32-C61 | 718 968 | 525 642 | 59 344 | 32 932 | 7 624 | 103 704 |
 | ESP32-H2 | 695 220 | 515 738 | 58 784 | 26 952 | 7 372 | 103 728 |
+| ESP32-S3 | 682 552 | 459 350 | 60 128 | 38 232 | 9 136 | 112 292 |
 
 Most of `.text` is the precompiled Wi-Fi/BLE ROM blobs linked by `esp-radio`.
 Every image fits the 1.8125 MiB `factory` partition with wide margin. Static
-RAM (~101 KiB) fits all chips, including the smallest SRAM parts: ESP32-C2
-(272 KiB) and ESP32-H2 (320 KiB); the linker script for each chip rejects an
-overflow at build time.
+RAM (~101 KiB on the RISC-V parts, ~110 KiB on ESP32-S3) fits all chips,
+including the smallest SRAM parts: ESP32-C2 (272 KiB) and ESP32-H2 (320 KiB);
+the linker script for each chip rejects an overflow at build time.
 
 ## Hardware bring-up checklist
 
@@ -599,13 +619,13 @@ For each chip (replace `<chip>` and the BOOT GPIO from the table above):
 
 1. Flash with the command above; C3 always uses `--flash-mode dio` (LuatOS
    CORE-ESP32-C3 boot-loops in QIO). Confirm the console banner appears
-   (USB Serial/JTAG on C5/C6/C61/H2; both USB Serial/JTAG and UART0
+   (USB Serial/JTAG on C5/C6/C61/H2/S3; both USB Serial/JTAG and UART0
    GPIO21/20 on C3, so the LuatOS CH343 port shows it too; UART0 GPIO20/19 on
    C2; 115200 8N1). On the LuatOS C3 board confirm D4 blinks at 1 Hz
    (heartbeat) and D5 stays off until the discovery window is opened.
 2. Press BOOT; D5 starts blinking at 2 Hz and a BLE scanner should see the
    chip's name (`LibreKey-C3`, `LibreKey-C2`, `LibreKey-C5`, `LibreKey-C6`,
-   `LibreKey-C61`, `LibreKey-H2`) advertising service `0xFFFD`.
+   `LibreKey-C61`, `LibreKey-H2`, `LibreKey-S3`) advertising service `0xFFFD`.
 3. Pair from a host (Just Works, no PIN): accept the host pairing prompt and
    confirm the link reaches encrypted + bonded
    (`BLE host connected (bonded, encrypted)`).
@@ -622,4 +642,6 @@ For each chip (replace `<chip>` and the BOOT GPIO from the table above):
 7. Chip-specific checks: C5 — BOOT is GPIO28 and console is GPIO14/13;
    C2 — UART0 console on GPIO20/19 with an external USB-UART bridge, no USB
    Serial/JTAG; C6 — 8 MiB flash module (partition table still starts at
-   0x8000/0x10000); H2 — BLE-only (no Wi-Fi) controller path.
+   0x8000/0x10000); H2 — BLE-only (no Wi-Fi) controller path; S3 — Xtensa
+   LX7, USB Serial/JTAG on GPIO20/19, BOOT GPIO0, built with `just
+   build-esp32s3` / `flash-esp32-chip esp32s3`.

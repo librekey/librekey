@@ -123,6 +123,13 @@ fn default_board_selection() {
     assert_eq!(b.id, "esp32c3-devkit");
     let b = select_profile(&dir, "esp32c6", &[]).unwrap();
     assert_eq!(b.id, "esp32c6-devkit");
+    let s3 = select_profile(&dir, "esp32s3", &[]).unwrap();
+    assert_eq!(s3.id, "esp32s3-devkit");
+    assert_eq!(s3.target, "xtensa-esp32s3-none-elf");
+    assert!(s3.transports.ble && !s3.transports.usb_hid);
+    assert_eq!(field_value(&s3, "console.usb.dp").unwrap(), "20");
+    assert_eq!(field_value(&s3, "console.usb.dm").unwrap(), "19");
+    assert_eq!(field_value(&s3, "button.boot.pin").unwrap(), "0");
 }
 
 const CH32_SAMPLE: &str = r#"

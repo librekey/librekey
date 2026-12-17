@@ -1,5 +1,5 @@
-//! **LibreKey ESP32 RISC-V board** — one board crate for the ESP32 family
-//! (C2 / C3 / C5 / C6 / C61 / H2). Chip and board are decoupled: a chip
+//! **LibreKey ESP32 board** — one board crate for the ESP32 BLE family
+//! (C2 / C3 / C5 / C6 / C61 / H2 on RISC-V and S3 on Xtensa). Chip and board are decoupled: a chip
 //! feature (`esp32c3`, ...) selects the MCU and at most one `board-*` feature
 //! selects a KDL board profile from `boards/*.kdl`. Without a `board-*`
 //! feature the chip default is used: `luatos-core-esp32c3` for C3 and
@@ -30,8 +30,9 @@
 //!   leave LEDs absent (`StatusLeds::none()` compiles to no-ops).
 //!
 //! Current profiles: `boards/luatos-core-esp32c3.kdl` (DIO flash, USB + UART0
-//! console, BOOT GPIO9, D4 GPIO12 / D5 GPIO13 active-high LEDs) and
-//! `boards/esp32c{2,3,5,6,61}-devkit.kdl` / `boards/esp32h2-devkit.kdl`.
+//! console, BOOT GPIO9, D4 GPIO12 / D5 GPIO13 active-high LEDs),
+//! `boards/esp32c{2,3,5,6,61}-devkit.kdl`, `boards/esp32h2-devkit.kdl` and
+//! `boards/esp32s3-devkit.kdl` (BOOT GPIO0, USB Serial/JTAG GPIO20/19).
 
 #![no_std]
 
@@ -45,7 +46,7 @@ include!(concat!(env!("OUT_DIR"), "/board_gen.rs"));
 
 // The chip crate is used by the riscv32 board module; on host test builds it
 // is referenced here (store geometry assertions) so it is not flagged unused.
-#[cfg(not(target_arch = "riscv32"))]
+#[cfg(not(any(target_arch = "riscv32", target_arch = "xtensa")))]
 use librekey_esp32 as _;
 
 /// Errors from [`Esp32DevkitBoard::new`].
@@ -65,7 +66,7 @@ pub enum BoardInitError {
     Console,
 }
 
-#[cfg(target_arch = "riscv32")]
+#[cfg(any(target_arch = "riscv32", target_arch = "xtensa"))]
 mod board {
     use core::cell::RefCell;
     use embassy_futures::select::{Either, select};
@@ -564,7 +565,7 @@ mod board {
     }
 }
 
-#[cfg(target_arch = "riscv32")]
+#[cfg(any(target_arch = "riscv32", target_arch = "xtensa"))]
 pub use board::{
     BoardHandles, BoardParts, BootButton, Console, Esp32Console, Esp32DevkitBoard, Esp32Leds,
     Esp32Platform, Esp32Storage, StatusLeds,

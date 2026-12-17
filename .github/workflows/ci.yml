@@ -78,6 +78,10 @@ jobs:
             pkg: librekey-fw-esp32
             target: riscv32imac-unknown-none-elf
             args: "--no-default-features --features esp32h2"
+          - name: esp32s3
+            pkg: librekey-fw-esp32
+            target: xtensa-esp32s3-none-elf
+            args: "--no-default-features --features esp32s3,board-esp32s3-devkit"
           - name: esp32p4
             pkg: librekey-fw-esp32p4
             target: riscv32imafc-unknown-none-elf
@@ -85,11 +89,25 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+        if: matrix.name != 'esp32s3'
         with:
           targets: ${{ matrix.target }}
+      - uses: dtolnay/rust-toolchain@stable
+        if: matrix.name == 'esp32s3'
+      - name: Install Xtensa Rust toolchain (ESP32-S3)
+        if: matrix.name == 'esp32s3'
+        run: |
+          cargo install espup --locked
+          espup install --targets esp32s3
       - uses: Swatinem/rust-cache@v2
       - name: Build release firmware
+        if: matrix.name != 'esp32s3'
         run: cargo build -p ${{ matrix.pkg }} --release --target ${{ matrix.target }} ${{ matrix.args }}
+      - name: Build release firmware (Xtensa)
+        if: matrix.name == 'esp32s3'
+        run: |
+          source "$HOME/export-esp.sh"
+          cargo +esp build -p ${{ matrix.pkg }} --release --target ${{ matrix.target }} ${{ matrix.args }} -Zbuild-std=core,alloc
       - name: Check CH32V203 size budget
         if: matrix.name == 'ch32v203'
         run: python3 scripts/check_ch32_size.py target/${{ matrix.target }}/release/librekey-ch32v203 123392

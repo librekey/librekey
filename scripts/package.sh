@@ -29,7 +29,7 @@ for spec in "$@"; do
         exit 2
     fi
     case "$chip" in
-        esp32c2|esp32c5|esp32c6|esp32c61|esp32h2|esp32p4|rp2350) ;;
+        esp32c2|esp32c5|esp32c6|esp32c61|esp32h2|esp32s3|esp32p4|rp2350) ;;
         *) echo "error: unsupported chip in package args: $chip" >&2; exit 2 ;;
     esac
     extra_chips+=("$chip")
@@ -130,7 +130,7 @@ if command -v espflash >/dev/null 2>&1; then
         chip="${esp32_chips[$i]}"
         elf="${esp32_elfs[$i]}"
         case "$chip" in
-            esp32c2|esp32c3|esp32c5|esp32c6|esp32c61|esp32h2) ;;
+            esp32c2|esp32c3|esp32c5|esp32c6|esp32c61|esp32h2|esp32s3) ;;
             *) continue ;;
         esac
         merged="$stage/librekey-$chip-merged.bin"
@@ -179,6 +179,7 @@ fi
     echo "rustc: $(rustc --version)"
     echo "target: riscv32imc-unknown-none-elf (CH32V203, ESP32-C2/C3)"
     echo "target: riscv32imac-unknown-none-elf (ESP32-C5/C6/C61/H2)"
+    echo "target: xtensa-esp32s3-none-elf (ESP32-S3)"
     echo "target: riscv32imafc-unknown-none-elf (ESP32-P4)"
     [[ -n "$stm32_elf" ]] && echo "target: thumbv7em-none-eabihf (STM32F411)"
     [[ -n "$rp_elf" ]] && echo "target: thumbv6m-none-eabi (RP2040)"

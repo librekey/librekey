@@ -135,7 +135,7 @@ Concrete boards (`boards/*`) only wire pins and drivers. Every board crate now
 decouples chip and board with KDL v2 profiles (`boards/*.kdl`) parsed by
 `crates/librekey-board-config`: a chip feature selects the MCU, an optional
 `board-*` feature selects the profile (defaults: `luatos-core-esp32c3` for C3,
-`<chip>-devkit` otherwise for ESP32, `ch32v203-ref` / `stm32f411-blackpill` /
+`<chip>-devkit` otherwise for ESP32 — including `esp32s3-devkit`, `ch32v203-ref` / `stm32f411-blackpill` /
 `rp2040-pico` / `rp2350-pico` / `esp32p4-devkit` for the USB boards), each board's `build.rs` generates
 `board_gen.rs` (`BOARD_INFO`, flash/pairing/storage constants, banner, pin-wiring
 macros), and the `justfile`/`scripts/package.sh`/host tools query the same
@@ -148,7 +148,7 @@ driver implements `embassy-usb-driver` 0.3, so `librekey-usb` also exposes
 | Board crate | Chip crate | Wires | Board platform | Firmware |
 | --- | --- | --- | --- | --- |
 | `librekey-board-ch32v203-ref` | `librekey-ch32v203` (`ch32-hal`) | 128 KiB internal flash (7.5 KiB compact credential store at the top: 14-page banks + 2 hot pages), ADC-noise-seeded `Entropy`, 4×3 keypad PC0..PC3 × PC4..PC6, buttons PA0/PA2, SSD1306 OLED I2C1 PB8/PB9, LED PC13 | `KeypadOledPlatform` | `firmware/ch32v203` adds USB HID |
-| `librekey-board-esp32-devkit` | `librekey-esp32` (`esp-hal` 1.3, feature `esp32c2/c3/c5/c6/c61/h2` + `board-*` profiles) | 12 KiB store in the 16 KiB `storage` flash partition (`FlashRegion`, + 4 KiB BLE bond log), hardware RNG; wiring generated from `boards/*.kdl`: BOOT pin/polarity, console, optional status LEDs, flash mode, `BOARD_INFO`/`READY_BANNER` | `ButtonPlatform` | `firmware/esp32` adds native BLE; `Esp32DevkitBoard::new(peripherals)` returns `BT`/`TIMG0` so main is chip-independent |
+| `librekey-board-esp32-devkit` | `librekey-esp32` (`esp-hal` 1.3, feature `esp32c2/c3/c5/c6/c61/h2/s3` + `board-*` profiles) | 12 KiB store in the 16 KiB `storage` flash partition (`FlashRegion`, + 4 KiB BLE bond log), hardware RNG; wiring generated from `boards/*.kdl`: BOOT pin/polarity, console, optional status LEDs, flash mode, `BOARD_INFO`/`READY_BANNER` | `ButtonPlatform` | `firmware/esp32` adds native BLE; `Esp32DevkitBoard::new(peripherals)` returns `BT`/`TIMG0` so main is chip-independent |
 | `librekey-board-stm32f411-blackpill` | `librekey-stm32f4` (`embassy-stm32` 0.6) | 12 KiB logical store at the start of flash sectors 5/6/7 (two 128 KiB bank sectors + one 128 KiB hot-log sector), UID+jitter DRBG (`Entropy`), KEY button PA0, LED PC13 | `ButtonPlatform` | `firmware/stm32f411` adds USB OTG FS HID (PA11/PA12) |
 | `librekey-board-rp2040-pico` | `librekey-rp` (`embassy-rp` 0.10) | 12 KiB store in the top of the 2 MiB QSPI flash (three 4 KiB sectors: two banks + hot log), flash-UID+JEDEC+jitter DRBG (`Entropy`), confirm button GPIO15, LED GPIO25 | `ButtonPlatform` | `firmware/rp2040` adds USB device HID |
 | `librekey-board-rp2350-pico` | `librekey-rp2350` (`embassy-rp` 0.10, `rp235xa`) | 12 KiB store in the top of the 4 MiB QSPI flash on the Pico 2 (three 4 KiB sectors), hardware TRNG (`Entropy`), KDL-generated `BOARD_INFO`/pins, confirm button GPIO15, LED GPIO25 | `ButtonPlatform` | `firmware/rp2350` adds USB device HID via `librekey-usb`; IMAGE_DEF block + aligned vector table for the RP2350 bootrom |
@@ -159,7 +159,7 @@ driver implements `embassy-usb-driver` 0.3, so `librekey-usb` also exposes
 | Crate | Chip | Transport | Notes |
 | --- | --- | --- | --- |
 | `chips/ch32v203` + `boards/ch32v203-ref` + `firmware/ch32v203` | WCH CH32V203RBT6 (RV32IMAC, 128 KiB flash) | USB HID (`embassy-usb` + `ch32-hal`) | board crate owns store + keypad/OLED/LED platform; firmware only adds USB HID; onboard PIN (`librekey-ui`), 7.5 KiB compact credential store (2 banks × 14 pages + 2 hot pages, LKS5 state) |
-| `chips/esp32` + `boards/esp32-devkit` + `firmware/esp32` | Espressif ESP32 RISC-V family: C2 (RV32IMC, UART0 console), C3 (RV32IMC), C5/C6/C61/H2 (RV32IMAC), BLE 5.x, no USB-OTG | BLE FIDO CTAP2 GATT service (`0xFFFD`) via `esp-radio` BLE controller + `trouble-host` 0.8; USB Serial/JTAG console (UART0 on C2; USB Serial/JTAG + UART0 mirror on C3) | one chip feature selects the HAL/bootloader/DMA/radio features and pin map; board crate owns partition lookup + store + per-chip BOOT platform + console and hands `BT`/`TIMG0` back to the chip-independent firmware; `NativeBle: BleBackend` + `BleSecurityPolicy`; shared `librekey-store`, hardware RNG; see `docs/esp32.md` |
+| `chips/esp32` + `boards/esp32-devkit` + `firmware/esp32` | Espressif ESP32 BLE family: RISC-V C2 (RV32IMC, UART0 console), C3 (RV32IMC), C5/C6/C61/H2 (RV32IMAC), Xtensa LX7 S3 (`xtensa-esp32s3-none-elf`, USB Serial/JTAG GPIO20/19, BOOT GPIO0), BLE 5.x | BLE FIDO CTAP2 GATT service (`0xFFFD`) via `esp-radio` BLE controller + `trouble-host` 0.8; USB Serial/JTAG console (UART0 on C2; USB Serial/JTAG + UART0 mirror on C3) | one chip feature selects the HAL/bootloader/DMA/radio features and pin map; board crate owns partition lookup + store + per-chip BOOT platform + console and hands `BT`/`TIMG0` back to the chip-independent firmware; `NativeBle: BleBackend` + `BleSecurityPolicy`; shared `librekey-store`, hardware RNG; see `docs/esp32.md` |
 | `chips/stm32f4` + `boards/stm32f411-blackpill` + `firmware/stm32f411` | ST STM32F411CE (ARM Cortex-M4F, 512 KiB flash, 128 KiB SRAM, USB OTG FS) | USB HID (`embassy-usb` + `embassy-stm32` OTG FS driver, PA11/PA12) | first ARM port; store banks in separate 128 KiB sectors 5/6 plus hot log in sector 7 (`bank_offset` + `erase_size`), UID+jitter DRBG (no hardware TRNG on F411), `ButtonPlatform`; see `docs/stm32f411.md` |
 | `chips/rp` + `boards/rp2040-pico` + `firmware/rp2040` | Raspberry Pi RP2040 (ARM Cortex-M0+, 264 KiB SRAM, 2 MiB QSPI flash, USB device) | USB HID (`embassy-usb` + `embassy-rp` USB driver) | store in top 12 KiB of QSPI flash (4 KiB sectors: two banks + hot log), flash-UID+JEDEC+jitter DRBG (no hardware TRNG on RP2040), `ButtonPlatform`; see `docs/rp2040.md` |
 | `chips/rp2350` + `boards/rp2350-pico` + `firmware/rp2350` | Raspberry Pi RP2350A (ARM Cortex-M33, 520 KiB SRAM, 4 MiB QSPI flash, USB device, hardware TRNG) | USB HID (`librekey-usb` + `embassy-usb` + `embassy-rp` USB driver) | store in top 12 KiB of 4 MiB QSPI flash, hardware TRNG (`embassy-rp::trng`), 512-byte-aligned vector table after the bootrom IMAGE_DEF `.start_block`, `ButtonPlatform`; Pico 2 profile selected from KDL |
@@ -176,8 +176,10 @@ protocol, and `fido` (FIDO-over-BLE frames + `CtapBleBridge` that adapts
 FIDO frames to the router's internal 64-byte CTAPHID reports).
 The ESP32 RISC-V chip layer is family-generic: `chips/esp32`,
 `boards/esp32-devkit` and `firmware/esp32` take one mutually exclusive chip
-feature (`esp32c2`/`esp32c3`/`esp32c5`/`esp32c6`/`esp32c61`/`esp32h2`,
-default `esp32c3`), and all six are compiled and linked in this repository.
+feature (`esp32c2`/`esp32c3`/`esp32c5`/`esp32c6`/`esp32c61`/`esp32h2`/`esp32s3`,
+default `esp32c3`), and all seven are compiled and linked in this repository
+(ESP32-S3 via `cargo +esp -Zbuild-std=core,alloc` with the esp-rs Xtensa
+toolchain).
 ESP32-C5/C61 need `[profile.release.package.esp-hal] opt-level = 2` to keep
 esp-hal's `.rwtext.checked` flash path linkable; see `docs/esp32.md`.
 

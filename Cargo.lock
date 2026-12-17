@@ -1245,6 +1245,7 @@ dependencies = [
  "esp-println",
  "heapless",
  "riscv 0.15.0",
+ "semihosting",
  "xtensa-lx",
 ]
 
@@ -1385,12 +1386,14 @@ dependencies = [
  "esp-wifi-sys-esp32c6",
  "esp-wifi-sys-esp32c61",
  "esp-wifi-sys-esp32h2",
+ "esp-wifi-sys-esp32s3",
  "esp32c2",
  "esp32c3",
  "esp32c5",
  "esp32c6",
  "esp32c61",
  "esp32h2",
+ "esp32s3",
 ]
 
 [[package]]
@@ -1448,8 +1451,10 @@ dependencies = [
  "esp32c6",
  "esp32c61",
  "esp32h2",
+ "esp32s3",
  "instability",
  "portable-atomic",
+ "xtensa-lx-rt",
 ]
 
 [[package]]
@@ -1488,6 +1493,7 @@ dependencies = [
  "esp32c61",
  "esp32h2",
  "esp32p4",
+ "esp32s3",
 ]
 
 [[package]]
@@ -1528,6 +1534,7 @@ dependencies = [
  "esp-metadata-generated",
  "mutex-traits",
  "riscv 0.15.0",
+ "xtensa-lx",
 ]
 
 [[package]]
@@ -3168,6 +3175,12 @@ dependencies = [
  "subtle",
  "zeroize",
 ]
+
+[[package]]
+name = "semihosting"
+version = "0.1.27"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "55388e0a808bf1b1ed832c27687e988a8337aa67266634e7d762ecdebd2ce668"
 
 [[package]]
 name = "semver"
