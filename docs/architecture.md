@@ -146,7 +146,9 @@ files via the CLI. USB boards also share `crates/librekey-usb`
 (`UsbIdentity`, `TransportBuffers`, `run_ctaphid`), so the five firmwares only
 supply pins, drivers and the post-init hook. ESP32-P4's `esp-hal` 1.3 USB OTG
 driver implements `embassy-usb-driver` 0.3, so `librekey-usb` also exposes
-`next` (feature `usb-next`, `embassy-usb` 0.7) with the same CTAPHID loop.
+`next` (feature `usb-next`, `embassy-usb` 0.7). Both wrappers expand the same
+`ctaphid_loop!` macro (packet queue, 5 ms tick, response drain), so only the
+descriptor-builder glue differs between the two embassy-usb versions.
 
 | Board crate | Chip crate | Wires | Board platform | Firmware |
 | --- | --- | --- | --- | --- |

@@ -91,6 +91,78 @@ fn now_ms() -> u64 {
     Instant::now().as_millis()
 }
 
+/// Shared CTAPHID reader/device-loop body for both embassy-usb wrappers.
+///
+/// Kept as a macro so both versions expand to the exact same future layout
+/// (no extra adapter future layers on the size-constrained CH32V203 build).
+macro_rules! ctaphid_loop {
+    ($usb_fut:ident, $hid_reader:ident, $hid_writer:ident, $router:ident, $after_event:ident, $read_err:ident, $ep_err:ident) => {{
+        // Host -> device packets are handed from the reader task to the device
+        // task through a small queue so the reader future is never cancelled
+        // mid-transfer (embassy-usb HID reads are not cancel safe).
+        let packets: Channel<CriticalSectionRawMutex, [u8; HID_PACKET_SIZE], 4> = Channel::new();
+        let packet_sender = packets.sender();
+        let packet_receiver = packets.receiver();
+
+        let reader_fut = async move {
+            let mut buf = [0u8; HID_PACKET_SIZE];
+            loop {
+                match $hid_reader.read(&mut buf).await {
+                    Ok(len) => {
+                        let mut pkt = [0u8; HID_PACKET_SIZE];
+                        let n = core::cmp::min(len, HID_PACKET_SIZE);
+                        pkt[..n].copy_from_slice(&buf[..n]);
+                        let _ = packet_sender.try_send(pkt);
+                    }
+                    Err($read_err::Disabled) => $hid_reader.ready().await,
+                    Err($read_err::BufferOverflow) => {}
+                    Err($read_err::Sync(_)) => {}
+                }
+            }
+        };
+
+        let device_fut = async {
+            let mut ticker = Ticker::every(Duration::from_millis(5));
+            let mut tx = [0u8; HID_PACKET_SIZE];
+
+            loop {
+                // Wait for a host packet or the next tick.
+                let now = match select(packet_receiver.receive(), ticker.next()).await {
+                    Either::First(pkt) => {
+                        let now = $crate::now_ms();
+                        $router.engine_mut().platform_mut().set_time(now);
+                        $router.on_report(TransportId::Usb, &pkt, now);
+                        now
+                    }
+                    Either::Second(()) => {
+                        let now = $crate::now_ms();
+                        $router.engine_mut().platform_mut().set_time(now);
+                        $router.tick(now);
+                        now
+                    }
+                };
+
+                $after_event(&mut *$router, now);
+
+                // Drain every queued CTAPHID response packet before reading the
+                // next host packet.
+                while $router.next_packet(TransportId::Usb, &mut tx) {
+                    match $hid_writer.write(&tx).await {
+                        Ok(()) => {}
+                        Err($ep_err::Disabled) => {
+                            $hid_writer.ready().await;
+                            break;
+                        }
+                        Err(_) => break,
+                    }
+                }
+            }
+        };
+
+        join($usb_fut, join(reader_fut, device_fut)).await
+    }};
+}
+
 /// Run the CTAPHID USB transport until the futures are cancelled (never).
 ///
 /// `driver` is the chip-specific embassy-usb driver already constructed by
@@ -145,69 +217,15 @@ pub async fn run_ctaphid<'d, D, S, P, F>(
     let mut usb = builder.build();
     let usb_fut = usb.run();
 
-    // Host -> device packets are handed from the reader task to the device
-    // task through a small queue so the reader future is never cancelled
-    // mid-transfer (embassy-usb HID reads are not cancel safe).
-    let packets: Channel<CriticalSectionRawMutex, [u8; HID_PACKET_SIZE], 4> = Channel::new();
-    let packet_sender = packets.sender();
-    let packet_receiver = packets.receiver();
-
-    let reader_fut = async move {
-        let mut buf = [0u8; HID_PACKET_SIZE];
-        loop {
-            match hid_reader.read(&mut buf).await {
-                Ok(len) => {
-                    let mut pkt = [0u8; HID_PACKET_SIZE];
-                    let n = core::cmp::min(len, HID_PACKET_SIZE);
-                    pkt[..n].copy_from_slice(&buf[..n]);
-                    let _ = packet_sender.try_send(pkt);
-                }
-                Err(ReadError::Disabled) => hid_reader.ready().await,
-                Err(ReadError::BufferOverflow) => {}
-                Err(ReadError::Sync(_)) => {}
-            }
-        }
-    };
-
-    let device_fut = async {
-        let mut ticker = Ticker::every(Duration::from_millis(5));
-        let mut tx = [0u8; HID_PACKET_SIZE];
-
-        loop {
-            // Wait for a host packet or the next tick.
-            let now = match select(packet_receiver.receive(), ticker.next()).await {
-                Either::First(pkt) => {
-                    let now = now_ms();
-                    router.engine_mut().platform_mut().set_time(now);
-                    router.on_report(TransportId::Usb, &pkt, now);
-                    now
-                }
-                Either::Second(()) => {
-                    let now = now_ms();
-                    router.engine_mut().platform_mut().set_time(now);
-                    router.tick(now);
-                    now
-                }
-            };
-
-            after_event(router, now);
-
-            // Drain every queued CTAPHID response packet before reading the
-            // next host packet.
-            while router.next_packet(TransportId::Usb, &mut tx) {
-                match hid_writer.write(&tx).await {
-                    Ok(()) => {}
-                    Err(EndpointError::Disabled) => {
-                        hid_writer.ready().await;
-                        break;
-                    }
-                    Err(EndpointError::BufferOverflow) => break,
-                }
-            }
-        }
-    };
-
-    join(usb_fut, join(reader_fut, device_fut)).await;
+    ctaphid_loop!(
+        usb_fut,
+        hid_reader,
+        hid_writer,
+        router,
+        after_event,
+        ReadError,
+        EndpointError
+    );
 }
 
 #[cfg(feature = "usb-next")]

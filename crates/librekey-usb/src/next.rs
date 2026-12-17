@@ -10,7 +10,7 @@ use embassy_futures::join::join;
 use embassy_futures::select::{Either, select};
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel::Channel;
-use embassy_time::{Duration, Instant, Ticker};
+use embassy_time::{Duration, Ticker};
 use embassy_usb::Builder;
 use embassy_usb::class::hid::device::{
     Config as HidConfig, HidReaderWriter, ReadError, State as HidState,
@@ -49,10 +49,6 @@ impl<'d> Default for TransportBuffers<'d> {
     fn default() -> Self {
         Self::new()
     }
-}
-
-fn now_ms() -> u64 {
-    Instant::now().as_millis()
 }
 
 /// Run the CTAPHID USB transport until the futures are cancelled (never).
@@ -114,61 +110,13 @@ pub async fn run_ctaphid<'d, D, S, P, F>(
     let mut usb = builder.build();
     let usb_fut = usb.run();
 
-    let packets: Channel<CriticalSectionRawMutex, [u8; HID_PACKET_SIZE], 4> = Channel::new();
-    let packet_sender = packets.sender();
-    let packet_receiver = packets.receiver();
-
-    let reader_fut = async move {
-        let mut buf = [0u8; HID_PACKET_SIZE];
-        loop {
-            match hid_reader.read(&mut buf).await {
-                Ok(len) => {
-                    let mut pkt = [0u8; HID_PACKET_SIZE];
-                    let n = core::cmp::min(len, HID_PACKET_SIZE);
-                    pkt[..n].copy_from_slice(&buf[..n]);
-                    let _ = packet_sender.try_send(pkt);
-                }
-                Err(ReadError::Disabled) => hid_reader.ready().await,
-                Err(ReadError::BufferOverflow) => {}
-                Err(ReadError::Sync(_)) => {}
-            }
-        }
-    };
-
-    let device_fut = async {
-        let mut ticker = Ticker::every(Duration::from_millis(5));
-        let mut tx = [0u8; HID_PACKET_SIZE];
-
-        loop {
-            let now = match select(packet_receiver.receive(), ticker.next()).await {
-                Either::First(pkt) => {
-                    let now = now_ms();
-                    router.engine_mut().platform_mut().set_time(now);
-                    router.on_report(TransportId::Usb, &pkt, now);
-                    now
-                }
-                Either::Second(()) => {
-                    let now = now_ms();
-                    router.engine_mut().platform_mut().set_time(now);
-                    router.tick(now);
-                    now
-                }
-            };
-
-            after_event(router, now);
-
-            while router.next_packet(TransportId::Usb, &mut tx) {
-                match hid_writer.write(&tx).await {
-                    Ok(()) => {}
-                    Err(EndpointError::Disabled) => {
-                        hid_writer.ready().await;
-                        break;
-                    }
-                    Err(_) => break,
-                }
-            }
-        }
-    };
-
-    join(usb_fut, join(reader_fut, device_fut)).await;
+    ctaphid_loop!(
+        usb_fut,
+        hid_reader,
+        hid_writer,
+        router,
+        after_event,
+        ReadError,
+        EndpointError
+    );
 }

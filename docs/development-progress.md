@@ -28,7 +28,8 @@
 | CTAP 2.1 协议能力补全：权限令牌、扩展、largeBlobs、config、attestation | ✅ 已完成（host 测试全过；两固件编译链接通过） | 未提交（工作区） | `PinUvAuthToken` 权限模型（0x09 权限位/绑定/30 s 超时/UP 后降为 lbw）；hmac-secret / credBlob / largeBlobKey / minPinLength 扩展；`authenticatorLargeBlobs`（0x0C）；`authenticatorConfig`（0x0D：toggleAlwaysUv、setMinPINLength）；packed 自证明；常驻凭据全局签名计数；状态快照 LKS3；存储缩到 8 KiB、凭据槽 8 个、代码区 120 KiB 以容纳功能；新增 4 项 flows 集成测试 |
 | 架构优化：冷热存储分离、损坏锁定与接口收敛 | ✅ 已完成（160 项 host 测试通过；四芯片固件 release 构建通过，未提交） | 工作区改动 | LKS5（epoch）+ 12 KiB 默认存储（两 4 KiB bank + 4 KiB 热区日志；CH32V203 紧凑 7.5 KiB 布局）；`MAX_STATE_LEN = 3314`；损坏快照显式锁定（仅 getInfo/reset）；`Origin` 枚举、`Rng`/`UiPlatform` 拆分、Router 未知传输丢弃；事务式提交、CI、随机化往返测试与文档同步 |
 | 安全与传输架构收敛（评审整改） | ✅ 已完成（188 项 host 测试通过；12 个固件目标 release 构建通过） | `30bcf9a` | 密钥 Drop 清零；`getNextAssertion`/largeBlobs 分片绑定 Origin + 30 s 超时；PIN 重试持久化失败 fail-closed；outbox 公平排空（跳过忙链路）/keepalive 槽回收；Router 按 `transport_mask` 只建所需链路；状态快照 `LKS` v6（兼容读取旧 `LKS5` 并在下次提交重写）；PIN/列表上限常量单源；板级 build.rs 共享 driver；抽出 `chips/rp-common`；getInfo 静态 CBOR 预编码与 `Router::tick` 非内联回收 CH32 体积；文档同步 |
-| ESP32 非阻塞 Passkey 输入与文档收敛 | ✅ 已完成（190 项 host 测试通过；ESP32 七款 release 构建通过） | 工作区改动 | ESP32 配对码输入改为 `PasskeyEntry` 状态机 + 每 10 ms 非阻塞轮询，不再卡住 BLE/CTAPHID 主循环最长 30 s；policy 为 `Reject` 时不再误弹输入；抽离纯逻辑并补 2 项 host 单测；同步 STM32 128 KiB 代码区/阻塞擦除说明与 porting/安全文档 |
+| ESP32 非阻塞 Passkey 输入与文档收敛 | ✅ 已完成（190 项 host 测试通过；ESP32 七款 release 构建通过） | `3adc5b9` | ESP32 配对码输入改为 `PasskeyEntry` 状态机 + 每 10 ms 非阻塞轮询，不再卡住 BLE/CTAPHID 主循环最长 30 s；policy 为 `Reject` 时不再误弹输入；抽离纯逻辑并补 2 项 host 单测；同步 STM32 128 KiB 代码区/阻塞擦除说明与 porting/安全文档 |
+| USB 传输循环单源化 | ✅ 已完成（190 项 host 测试通过；12 个固件目标 release 构建通过） | 工作区改动 | `librekey-usb` 两个 embassy-usb 版本共用 `ctaphid_loop!` 宏（reader/device 循环、5 ms tick、响应排空），仅保留各自的描述符构建胶水；CH32V203 体积保持 123114 / 123392 B 不变 |
 
 最新测试计数：core 20、host 53（flows 21 + ui_pin 13 + router 8 + ble_frames 6 + storage_resilience 5）、librekey-store 15、librekey-ble 30、librekey-ui 21、librekey-board 18、librekey-board-config 9、板级 crate 共 8（CH32V203/STM32F411/RP2040/RP2350 各 1，ESP32 devkit 4，ESP32-P4 0）、librekey-schematic 16，共 **190** 项，全部通过（`cargo test --workspace --exclude librekey-fw-esp32`；ESP32 固件为 RISC-V `no_main` 且 `esp-hal` 与 `ch32-hal` 的 `critical-section` restore-state feature 冲突，host 测试需排除）。
 
@@ -416,3 +417,10 @@ just package            # 打包 9 个 ELF + 文档
 * **新增测试**：`boards/esp32-devkit/src/tests.rs` +2（6 位输入含退格、不完整回车重置与 30 s 超时），板级测试 2 → 4。
 * **文档同步**：`docs/esp32.md` 更新 Passkey Entry 流程；`docs/stm32f411.md`、`docs/porting.md`、`docs/security-limitations.md` 修正 STM32 代码区为 128 KiB（sectors 0..4）并明确 128 KiB 扇区同步擦除阻塞 USB 是当前 F411CE 硬件布局下的已接受限制。
 * **验证**：`cargo fmt --all -- --check`；host 测试 190 项通过；宿主 clippy `-D warnings`；board-config check；ESP32 七款 release 构建通过；`just build-all` 12 个固件目标通过（CH32V203 123114 / 123392，余 278 B）。
+
+
+## USB 传输循环单源化（2026-12-17）
+
+* **背景**：`librekey-usb` 为 `embassy-usb` 0.6（CH32V203 / STM32F411 / RP2040 / RP2350）与 0.7（ESP32-P4）维护两条 `run_ctaphid`，此前把“主机报告队列 + 5 ms Router tick + 响应排空”的循环逐行复制在 `lib.rs` 与 `next.rs`。
+* **实现**：在 `lib.rs` 抽出 `ctaphid_loop!` 宏，统一 packet 队列、HID reader 防取消读写、`Router::on_report/tick`、`after_event` 与 `next_packet` 排空逻辑；两个模块只在描述符/配置构建（0.6 的 `UsbIdentity::usb_config` 与 0.7 多出的 `interface_name` 字段）和 `ReadError/EndpointError` 路径上不同。先用泛型 trait 尝试共享时 CH32V203 固件增大越界，改为宏展开保证生成代码与原先逐字一致，CH32 体积回到 123114 / 123392 B（余 278 B）。
+* **验证**：`librekey-usb` 默认与 `--features usb-next` 两种配置 clippy `-D warnings` 均通过；`just build-all` 12 个固件目标通过（含使用 `usb-next` 的 ESP32-P4）。
