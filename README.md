@@ -39,13 +39,13 @@ families:
 * **Espressif ESP32-P4** (dual-core RV32IMAFC, USB 2.0 OTG, no BLE radio)
   using `esp-hal` 1.3 USB OTG + `librekey-usb` — USB HID CTAPHID transport on
   the dedicated USB Full-Speed pins (GPIO26/27), hardware RNG, credential
-  store in a dedicated 16 KiB `storage` flash partition; see `docs/esp32.md`.
+  store in a dedicated 24 KiB `storage` flash partition; see `docs/esp32.md`.
 * **STM32F411CE** (ARM Cortex-M4F, 512 KiB flash, USB OTG FS HID) using
   `embassy-stm32` — "Black Pill" board: credential store in two dedicated
   128 KiB flash sectors, UID+jitter DRBG entropy, KEY button + PC13 LED
   (`ButtonPlatform`, see `docs/stm32f411.md`).
 * **Raspberry Pi RP2040** (ARM Cortex-M0+, Raspberry Pi Pico, USB device HID)
-  using `embassy-rp` — credential store in the top 12 KiB of the 2 MiB QSPI
+  using `embassy-rp` — credential store in the top 20 KiB of the 2 MiB QSPI
   flash (cold banks + hot metadata, one 4 KiB sector each), flash-UID+JEDEC+jitter DRBG entropy,
   GPIO15 button + GPIO25 LED (`ButtonPlatform`, see `docs/rp2040.md`).
 
@@ -116,14 +116,14 @@ chips/
   stm32f4/           STM32F4 (ARM Cortex-M4F) chip layer: store geometry in
                      flash sectors 5–7 (two bank sectors + one hot-log sector), HwFlash
                      over embassy-stm32, UID+jitter DRBG, USB IDs + HID desc
-  rp/                RP2040 (ARM Cortex-M0+) chip layer: store in top 12 KiB
+  rp/                RP2040 (ARM Cortex-M0+) chip layer: store in top 20 KiB
                      of 2 MiB QSPI flash (one 4 KiB sector per bank/hot log), HwFlash
                      over embassy-rp, UID/JEDEC+jitter DRBG, USB IDs + HID desc
-  rp2350/            RP2350 (ARM Cortex-M33) chip layer: store in top 12 KiB
+  rp2350/            RP2350 (ARM Cortex-M33) chip layer: store in top 20 KiB
                      of 4 MiB QSPI flash, HwFlash over embassy-rp (rp235xa),
                      hardware TRNG entropy, USB IDs + HID desc
   esp32p4/           ESP32-P4 (dual-core RV32IMAFC) chip layer: 4 KiB flash
-                     sector store in the 16 KiB `storage` partition, hardware
+                     sector store in the 24 KiB `storage` partition, hardware
                      RNG, USB identity (PID 0x0005)
 boards/
   *.kdl              KDL v2 board profiles (chip, target, flash size/mode,
@@ -152,20 +152,20 @@ boards/
                      profile features): build.rs generates BOARD_INFO/
                      BOARD_FLASH_MODE/READY_BANNER and pin macros from the
                      selected boards/*.kdl profile; owns partition lookup +
-                     12 KiB `storage` FlashStore (16 KiB partition), BOOT
+                     20 KiB `storage` FlashStore + 4 KiB bond log (24 KiB partition), BOOT
                      ButtonPlatform, Console and optional StatusLeds (default
                      C3 profile is luatos-core-esp32c3: DIO flash, USB + UART0
                      GPIO21/20, D4/D5 LEDs)
   stm32f411-blackpill/ STM32F411CEU6 Black Pill: FlashStore in sectors 5–7,
                      UID+jitter DRBG, KEY button PA0, LED PC13, ButtonPlatform;
                      BOARD_INFO/pin macros generated from its KDL profile
-  rp2040-pico/       Raspberry Pi Pico: FlashStore in top 12 KiB, flash-UID
+  rp2040-pico/       Raspberry Pi Pico: FlashStore in top 20 KiB, flash-UID
                      DRBG, confirm GPIO15, LED GPIO25, ButtonPlatform;
                      BOARD_INFO/pin macros generated from its KDL profile
-  rp2350-pico/       Raspberry Pi Pico 2 (RP2350): FlashStore in top 12 KiB
+  rp2350-pico/       Raspberry Pi Pico 2 (RP2350): FlashStore in top 20 KiB
                      of 4 MiB flash, hardware TRNG, confirm GPIO15, LED GPIO25,
                      ButtonPlatform; BOARD_INFO/pin macros from its KDL profile
-  esp32p4-devkit/    ESP32-P4 reference board: 16 KiB `storage` flash
+  esp32p4-devkit/    ESP32-P4 reference board: 24 KiB `storage` flash
                      partition, confirm GPIO35 (active low), status LED GPIO2,
                      ButtonPlatform; board hands USB_FS/GPIO27/GPIO26 to the
                      firmware; BOARD_INFO/pin macros from boards/esp32p4-devkit.kdl
@@ -466,7 +466,7 @@ it uses the shared USB HID CTAPHID transport (`librekey-usb::next`, backed by
 comes from `boards/esp32p4-devkit.kdl`: dedicated USB_FS D−/D+ = GPIO26/27,
 confirm/BOOT button GPIO35 active low, status LED GPIO2 active high (LED and
 button pins are board dependent — edit the KDL profile for another board).
-The credential store lives in the 16 KiB `storage` partition defined by
+The credential store lives in the 24 KiB `storage` partition defined by
 `firmware/esp32p4/partitions.csv` (custom type 0x40, subtype 0x00).
 
 Prerequisites: Rust stable,

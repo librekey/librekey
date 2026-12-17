@@ -11,6 +11,9 @@ pub const VID: u16 = 0x1209;
 /// Bus-powered power budget declared in the USB configuration descriptor.
 pub const MAX_POWER_MA: u16 = 100;
 
+/// USB manufacturer string shared by every LibreKey port.
+pub const MANUFACTURER: &str = "LibreKey";
+
 /// HID report descriptor for CTAPHID: FIDO usage page 0xF1D0, application
 /// usage 0x01, 64-byte input and 64-byte output reports, no report IDs.
 pub const HID_REPORT_DESCRIPTOR: [u8; 34] = [

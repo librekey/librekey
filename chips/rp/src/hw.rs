@@ -45,10 +45,8 @@ impl Entropy {
 
 /// USB device identity and HID descriptors for the passkey authenticator.
 pub mod usb {
-    pub use librekey_core::usb::{MAX_POWER_MA, VID};
+    pub use librekey_core::usb::{MANUFACTURER, MAX_POWER_MA, VID};
 
     pub const PID: u16 = 0x0003;
-    pub const MANUFACTURER: &str = "LibreKey";
     pub const PRODUCT: &str = "LibreKey Passkey (RP2040)";
-    pub const HID_REPORT_DESCRIPTOR: &[u8] = &librekey_core::usb::HID_REPORT_DESCRIPTOR;
 }

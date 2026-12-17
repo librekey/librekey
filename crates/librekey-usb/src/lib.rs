@@ -1,8 +1,8 @@
 //! Shared USB CTAPHID transport for LibreKey USB firmwares.
 //!
-//! The CH32V203, STM32F411, RP2040, RP2350 and ESP32-P4 ports differ only in
-//! how the USB driver is constructed and how the board reacts to events. Everything
-//! else is identical and lives here:
+//! The CH32V203, CH32V208, CH32V307, STM32F411, RP2040, RP2350, nRF52840 and
+//! ESP32-P4 ports differ only in how the USB driver is constructed and how the
+//! board reacts to events. Everything else is identical and lives here:
 //!
 //! * the USB device configuration ([`UsbIdentity`]: VID/PID, strings,
 //!   power budget and the CTAPHID HID report descriptor from
@@ -59,6 +59,19 @@ macro_rules! usb_config {
 }
 
 impl UsbIdentity {
+    /// Build the identity for a LibreKey USB port from its chip-specific PID
+    /// and product string. VID, manufacturer and power budget are shared by
+    /// every USB port (`librekey_core::usb`).
+    pub const fn from_parts(pid: u16, product: &'static str) -> Self {
+        Self {
+            vid: librekey_core::usb::VID,
+            pid,
+            manufacturer: librekey_core::usb::MANUFACTURER,
+            product,
+            max_power_ma: librekey_core::usb::MAX_POWER_MA,
+        }
+    }
+
     /// Build the embassy-usb device configuration for a CTAPHID HID device.
     pub fn usb_config(&self) -> embassy_usb::Config<'static> {
         usb_config!(embassy_usb, self)
@@ -105,13 +118,7 @@ macro_rules! declare_transport_buffers {
 declare_transport_buffers!(HidState);
 
 fn now_ms() -> u64 {
-    // Embassy time can tick at any rate (e.g. 32_768 Hz RTC1 on nRF52, not a
-    // multiple of 1000), so convert in u64 instead of assuming ticks/ms.
-    let ticks = Instant::now().as_ticks();
-    let tick_hz = embassy_time::TICK_HZ;
-    const { assert!(embassy_time::TICK_HZ > 0) };
-    // Avoid overflow for high tick rates: (ticks / TICK_HZ) * 1000 + fraction.
-    (ticks / tick_hz) * 1000 + ((ticks % tick_hz) * 1000) / tick_hz
+    librekey_core::time::ticks_to_ms_hz(Instant::now().as_ticks(), embassy_time::TICK_HZ)
 }
 
 /// Shared CTAPHID reader/device-loop body for both embassy-usb wrappers.

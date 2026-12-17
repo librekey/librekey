@@ -30,11 +30,10 @@ include!(concat!(env!("OUT_DIR"), "/board_gen.rs"));
 /// Monotonic millisecond timebase from `embassy-time`.
 #[cfg(target_arch = "riscv32")]
 pub fn now_ms() -> u64 {
-    // TICK_HZ can be any rate (e.g. 32_768 Hz RTC1 on nRF52), so convert
-    // in u64 without assuming ticks/ms.
-    let ticks = embassy_time::Instant::now().as_ticks();
-    let tick_hz = embassy_time::TICK_HZ;
-    (ticks / tick_hz) * 1000 + ((ticks % tick_hz) * 1000) / tick_hz
+    librekey_board::ticks_to_ms_hz(
+        embassy_time::Instant::now().as_ticks(),
+        embassy_time::TICK_HZ,
+    )
 }
 
 #[cfg(target_arch = "riscv32")]

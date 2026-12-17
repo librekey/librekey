@@ -128,10 +128,8 @@ pub fn flash_size_kb() -> u16 {
 
 /// USB device identity and HID descriptors for the passkey authenticator.
 pub mod usb {
-    pub use librekey_core::usb::{MAX_POWER_MA, VID};
+    pub use librekey_core::usb::{MANUFACTURER, MAX_POWER_MA, VID};
 
     pub const PID: u16 = 0x0007;
-    pub const MANUFACTURER: &str = "LibreKey";
     pub const PRODUCT: &str = "LibreKey Passkey (CH32V307)";
-    pub const HID_REPORT_DESCRIPTOR: &[u8] = &librekey_core::usb::HID_REPORT_DESCRIPTOR;
 }

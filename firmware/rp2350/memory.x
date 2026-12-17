@@ -2,10 +2,12 @@
  * for LibreKey.
  *
  *   flash offsets:
- *   0x0000_0000 .. 0x003F_CFFF   IMAGE_DEF + FLASH  firmware code (4 MiB - 12 KiB)
- *   0x003F_D000 .. 0x003F_DFFF   credential store bank 0 (4 KiB sector)
- *   0x003F_E000 .. 0x003F_EFFF   credential store bank 1 (4 KiB sector)
- *   0x003F_F000 .. 0x003F_FFFF   hot metadata region     (4 KiB sector)
+ *   0x0000_0000 .. 0x003F_AFFF   IMAGE_DEF + FLASH  firmware code (4 MiB - 20 KiB)
+ *   0x003F_B000 .. 0x003F_BFFF   credential store bank 0 (4 KiB sector)
+ *   0x003F_C000 .. 0x003F_CFFF   credential store bank 1 (4 KiB sector)
+ *   0x003F_D000 .. 0x003F_DFFF   hot metadata region     (4 KiB sector)
+ *   0x003F_E000 .. 0x003F_EFFF   large-blob bank 0       (4 KiB sector)
+ *   0x003F_F000 .. 0x003F_FFFF   large-blob bank 1       (4 KiB sector)
  *
  * The last 20 KiB is intentionally NOT part of the code FLASH region.
  * The RP2350 bootrom expects the IMAGE_DEF `.start_block` at the start of the

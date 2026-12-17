@@ -4,7 +4,7 @@
 //! The CH32V203 is selected by Cargo feature (`ch32v203c8t6` / `ch32v203rbt6`)
 //! which fixes the flash size and therefore the store offset.
 //!
-//! The code region is tight on the 127.5 KiB part, so CH32 uses a compact
+//! The code region is tight on the CH32V203RBT6 (120.5 KiB), so CH32 uses a compact
 //! geometry: 14-page snapshot banks (14 × 240 = 3360 bytes, above the core's
 //! `MAX_STATE_LEN`) and a 2-page hot log, 7.5 KiB in total. Flash erase
 //! granularity is 256 bytes, so every bank page and hot page is its own erase

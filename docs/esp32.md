@@ -579,9 +579,9 @@ only.
 | --- | --- |
 | Chip / target | ESP32-P4 (dual-core RV32IMAFC, 768 KiB SRAM, USB 2.0 OTG FS/HS, hardware RNG, no BLE/Wi-Fi) · `riscv32imafc-unknown-none-elf` |
 | Chip crate | `chips/esp32p4` — 4 KiB flash-sector store geometry, `HwFlash<FlashRegion>`, `Entropy` over `esp-hal::rng::Rng`, USB PID `0x0005`, product `LibreKey Passkey (ESP32-P4)` |
-| Board crate | `boards/esp32p4-devkit` — KDL-generated `BOARD_INFO`/pin macros; finds the 16 KiB `storage` partition (custom type `0x40`, subtype `0x00`) via `esp-bootloader-esp-idf` + `esp-hal::flash::Flash`, `ButtonPlatform`, status LED; hands `USB_FS` + GPIO26/27 to firmware |
+| Board crate | `boards/esp32p4-devkit` — KDL-generated `BOARD_INFO`/pin macros; finds the 24 KiB `storage` partition (custom type `0x40`, subtype `0x00`) via `esp-bootloader-esp-idf` + `esp-hal::flash::Flash`, `ButtonPlatform`, status LED; hands `USB_FS` + GPIO26/27 to firmware |
 | Firmware | `firmware/esp32p4` — `esp-hal` 1.3 + `esp-rtos` 0.5 (`#[esp_hal::main]`, `TimerGroup`), `Usb::new_fs(USB_FS, GPIO27, GPIO26)` (D+ = GPIO27, D− = GPIO26), `esp_hal::usb::otg::embassy_usb_device::Driver`, `librekey-usb::next::run_ctaphid`, `esp_bootloader_esp_idf::esp_app_desc!()`, `linkall.x` |
-| Partition table | `firmware/esp32p4/partitions.csv` — 16 KiB `storage` partition at the end, 2 MiB app region (`0x1D0000`), fits 2/4/8/16 MiB flash |
+| Partition table | `firmware/esp32p4/partitions.csv` — 24 KiB `storage` partition at the end, 2 MiB app region (`0x1D0000`), fits 2/4/8/16 MiB flash |
 | USB stack | `esp-hal` 1.3's OTG driver implements `embassy-usb-driver` 0.3, so `librekey-usb` has a `usb-next` feature enabling `librekey-usb::next` built on `embassy-usb` 0.7; legacy CH32/STM32/RP ports keep the pinned `embassy-usb` 0.6 git revision |
 | Status LED | lit while the engine is waiting for user presence (`Activity != Idle`) or on WINK |
 

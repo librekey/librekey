@@ -4,8 +4,9 @@
 //! Composition (see `librekey_board`):
 //!
 //! * **chip** — `librekey-ch32v203` (SHA-256 DRBG entropy seeded from UID +
-//!   ADC noise/timing jitter; 127.5 KiB internal flash, store at the top);
-//! * **storage** — `FlashStore<HwFlash>` in the top 16 KiB of flash;
+//!   ADC noise/timing jitter; 128 KiB internal flash, compact store at the
+//!   top);
+//! * **storage** — `FlashStore<HwFlash>` in the top 7.5 KiB of flash;
 //! * **peripherals** — 4x3 keypad (PC0..PC3 × PC4..PC6), SSD1306 128x64 OLED
 //!   over I2C1 remap (PB8/PB9), confirm/cancel buttons (PA0/PA2), status LED
 //!   (PC13), no fingerprint sensor (`NoFingerprint`).
@@ -29,10 +30,10 @@ include!(concat!(env!("OUT_DIR"), "/board_gen.rs"));
 /// Monotonic millisecond timebase from `embassy-time`.
 #[cfg(target_arch = "riscv32")]
 pub fn now_ms() -> u64 {
-    const TICKS_PER_MS: u32 = (embassy_time::TICK_HZ / 1_000) as u32;
-    const _: () = assert!(embassy_time::TICK_HZ.is_multiple_of(1_000));
-    const _: () = assert!(TICKS_PER_MS <= 0xffff);
-    librekey_board::ticks_to_ms(embassy_time::Instant::now().as_ticks(), TICKS_PER_MS)
+    librekey_board::ticks_to_ms_hz(
+        embassy_time::Instant::now().as_ticks(),
+        embassy_time::TICK_HZ,
+    )
 }
 
 #[cfg(target_arch = "riscv32")]

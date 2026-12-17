@@ -24,7 +24,7 @@
 //! * **chip** — `librekey-esp32` (hardware RNG, native BLE controller +
 //!   `trouble-host` backend);
 //! * **storage** — `FlashStore<HwFlash>` in a dedicated `storage` partition
-//!   with a 4 KiB BLE bond log at offset 12 KiB;
+//!   with a 4 KiB BLE bond log at offset 20 KiB;
 //! * **peripherals** — BOOT button, serial console (USB Serial/JTAG and/or
 //!   UART0 according to the profile) and optional status LEDs; profiles may
 //!   leave LEDs absent (`StatusLeds::none()` compiles to no-ops).
@@ -187,7 +187,7 @@ mod board {
     /// `'static` (the credential store lives for the whole program).
     static FLASH: StaticCell<Flash<'static, Blocking>> = StaticCell::new();
     /// One `FlashRegion` for the `storage` partition, shared by the credential
-    /// store (first 12 KiB) and the BLE bond log (last 4 KiB) through
+    /// store (first 20 KiB) and the BLE bond log (last 4 KiB) through
     /// separate [`HwFlash`] base-offset views.
     static SHARED_REGION: StaticCell<RefCell<FlashRegion<'static, 'static>>> = StaticCell::new();
 
@@ -254,17 +254,18 @@ mod board {
     const USB_WRITE_TIMEOUT: Duration = Duration::from_millis(50);
 
     /// Result of waiting for one byte on the console.
+    ///
+    /// Read errors/EOF are reported as `Timeout` (no byte this tick): the
+    /// console is best-effort and a failed transport (e.g. USB Serial/JTAG
+    /// with no host attached on a C3 board that also has UART0) must not
+    /// cancel an active Passkey Entry prompt.
     enum ConsoleRead {
         Byte(u8),
         Timeout,
-        Closed,
     }
 
     fn now_ms() -> u64 {
-        const TICKS_PER_MS: u32 = (embassy_time::TICK_HZ / 1_000) as u32;
-        const _: () = assert!(embassy_time::TICK_HZ.is_multiple_of(1_000));
-        const _: () = assert!(TICKS_PER_MS <= 0xffff);
-        librekey_board::ticks_to_ms(Instant::now().as_ticks(), TICKS_PER_MS)
+        librekey_board::ticks_to_ms_hz(Instant::now().as_ticks(), embassy_time::TICK_HZ)
     }
 
     /// Serial console: async log output and 6-digit Passkey Entry input for
@@ -406,8 +407,7 @@ mod board {
                 {
                     Either::First(Either::First(Ok(1))) => ConsoleRead::Byte(usb_byte[0]),
                     Either::First(Either::Second(Ok(1))) => ConsoleRead::Byte(uart_byte[0]),
-                    Either::First(_) => ConsoleRead::Closed,
-                    Either::Second(_) => ConsoleRead::Timeout,
+                    Either::First(_) | Either::Second(_) => ConsoleRead::Timeout,
                 }
             }
             #[cfg(feature = "esp32c2")]
@@ -415,8 +415,7 @@ mod board {
                 let mut byte = [0u8; 1];
                 match select(timeout, self.uart.read_async(&mut byte)).await {
                     Either::Second(Ok(1)) => ConsoleRead::Byte(byte[0]),
-                    Either::Second(_) => ConsoleRead::Closed,
-                    Either::First(_) => ConsoleRead::Timeout,
+                    Either::Second(_) | Either::First(_) => ConsoleRead::Timeout,
                 }
             }
             #[cfg(not(any(feature = "esp32c2", feature = "esp32c3")))]
@@ -424,8 +423,7 @@ mod board {
                 let mut byte = [0u8; 1];
                 match select(timeout, self.usb.read_async(&mut byte)).await {
                     Either::Second(Ok(1)) => ConsoleRead::Byte(byte[0]),
-                    Either::Second(_) => ConsoleRead::Closed,
-                    Either::First(_) => ConsoleRead::Timeout,
+                    Either::Second(_) | Either::First(_) => ConsoleRead::Timeout,
                 }
             }
         }
@@ -473,11 +471,6 @@ mod board {
                     PasskeyInput::Ignore => PasskeyPoll::Pending,
                 },
                 ConsoleRead::Timeout => PasskeyPoll::Pending,
-                ConsoleRead::Closed => {
-                    self.write(b"\r\nLibreKey: passkey entry cancelled\r\n")
-                        .await;
-                    PasskeyPoll::Cancelled
-                }
             }
         }
     }

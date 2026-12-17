@@ -108,10 +108,8 @@ const _: () = {
 
 /// USB device identity for the ESP32-P4 authenticator (HID CTAPHID).
 pub mod usb {
-    /// OpenMoko/pid.codes allocated LibreKey USB vendor ID.
-    pub const VID: u16 = librekey_core::usb::VID;
+    pub use librekey_core::usb::{MANUFACTURER, MAX_POWER_MA, VID};
+
     pub const PID: u16 = 0x0005;
-    pub const MANUFACTURER: &str = "LibreKey";
     pub const PRODUCT: &str = "LibreKey Passkey (ESP32-P4)";
-    pub const MAX_POWER_MA: u16 = librekey_core::usb::MAX_POWER_MA;
 }

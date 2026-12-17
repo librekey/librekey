@@ -71,13 +71,7 @@ async fn main(_spawner: Spawner) {
     // Bus powered dongle: VBUS is always present, so no VBUS-detect wiring.
     let vbus = SoftwareVbusDetect::new(true, true);
     let driver = Driver::new(p.USBD, Irqs, &vbus);
-    let identity = UsbIdentity {
-        vid: usb_ident::VID,
-        pid: usb_ident::PID,
-        manufacturer: usb_ident::MANUFACTURER,
-        product: usb_ident::PRODUCT,
-        max_power_ma: usb_ident::MAX_POWER_MA,
-    };
+    let identity = UsbIdentity::from_parts(usb_ident::PID, usb_ident::PRODUCT);
     let mut buffers = TransportBuffers::new();
 
     run_ctaphid(

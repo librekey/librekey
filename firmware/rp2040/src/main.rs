@@ -3,8 +3,8 @@
 //! Architecture (same core as CH32V203 / ESP32-C3 / STM32F411, ARM + RP USB):
 //!
 //! * `librekey-core` — CTAPHID + CTAP2 engine, hardware agnostic.
-//! * `librekey-rp` — chip layer: QSPI flash store driver (top 12 KiB of the
-//!   2 MiB flash, one 4 KiB erase sector per bank), UID/JEDEC/jitter-seeded
+//! * `librekey-rp` — chip layer: QSPI flash store driver (top 20 KiB of the
+//!   2 MiB flash, one 4 KiB erase sector per region), UID/JEDEC/jitter-seeded
 //!   DRBG entropy and USB identity.
 //! * `librekey-board` — board abstraction (chip/storage/peripherals traits,
 //!   board platforms, board metadata).
@@ -40,7 +40,7 @@ embassy_rp::bind_interrupts!(struct Irqs {
 async fn main(_spawner: Spawner) {
     let p = embassy_rp::init(Default::default());
 
-    // --- board: QSPI flash store (last 12 KiB) + entropy + button + LED ---
+    // --- board: QSPI flash store (last 20 KiB) + entropy + button + LED ---
     let board = Rp2040PicoBoard::new(Rp2040PicoPins {
         flash: board_flash_pin!(p),
         confirm: board_confirm_pin!(p),
@@ -55,13 +55,7 @@ async fn main(_spawner: Spawner) {
 
     // --- USB device HID (CTAPHID) via the shared transport -----------------
     let driver = embassy_rp::usb::Driver::new(p.USB, Irqs);
-    let identity = UsbIdentity {
-        vid: usb_ident::VID,
-        pid: usb_ident::PID,
-        manufacturer: usb_ident::MANUFACTURER,
-        product: usb_ident::PRODUCT,
-        max_power_ma: usb_ident::MAX_POWER_MA,
-    };
+    let identity = UsbIdentity::from_parts(usb_ident::PID, usb_ident::PRODUCT);
     let mut buffers = TransportBuffers::new();
 
     run_ctaphid(

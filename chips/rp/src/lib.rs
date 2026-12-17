@@ -1,9 +1,9 @@
 //! Raspberry Pi RP2040 (ARM Cortex-M0+) chip support layer for LibreKey.
 //!
 //! * [`store`] — the shared two-bank [`librekey_store::FlashStore`] placed at
-//!   the end of the 2 MiB QSPI flash (external NOR flash on the Pico): two
-//!   contiguous 4 KiB sectors, one bank per sector, matching the store's
-//!   256-byte program page exactly;
+//!   the end of the 2 MiB QSPI flash (external NOR flash on the Pico): five
+//!   contiguous 4 KiB sectors (two snapshot banks, hot log and two large-blob
+//!   banks), each region matching one erase sector;
 //! * `hw` (ARM builds only) — binds the store to `embassy-rp`'s flash driver
 //!   (XIP-safe RAM helpers), exposes the UID-seeded DRBG (`Entropy`) and the
 //!   USB identity/HID descriptors.

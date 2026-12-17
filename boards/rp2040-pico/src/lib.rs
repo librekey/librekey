@@ -4,9 +4,10 @@
 //! Composition (see `librekey_board`):
 //!
 //! * **chip** — `librekey-rp` (Cortex-M0+, 2 MiB QSPI flash, no hardware TRNG);
-//! * **storage** — `FlashStore<HwFlash>`: the last 12 KiB of the 2 MiB flash,
-//!   one 4 KiB erase sector each (bank 0 at `0x1F_D000`, bank 1 at
-//!   `0x1F_E000`, hot region at `0x1F_F000` in flash offsets);
+//! * **storage** — `FlashStore<HwFlash>`: the last 20 KiB of the 2 MiB flash,
+//!   one 4 KiB erase sector each (bank 0 at `0x1F_B000`, bank 1 at
+//!   `0x1F_C000`, hot region at `0x1F_D000`, large-blob banks at
+//!   `0x1F_E000`/`0x1F_F000` in flash offsets);
 //! * **peripherals** — confirm button on GPIO15 (external button to GND,
 //!   internal pull-up, active low); status LED on GPIO25 (active high, the
 //!   on-board LED); no display/keypad/fingerprint, so the board uses
@@ -30,10 +31,10 @@ include!(concat!(env!("OUT_DIR"), "/board_gen.rs"));
 /// Monotonic millisecond timebase from `embassy-time`.
 #[cfg(target_arch = "arm")]
 pub fn now_ms() -> u64 {
-    const TICKS_PER_MS: u32 = (embassy_time::TICK_HZ / 1_000) as u32;
-    const _: () = assert!(embassy_time::TICK_HZ.is_multiple_of(1_000));
-    const _: () = assert!(TICKS_PER_MS <= 0xffff);
-    librekey_board::ticks_to_ms(embassy_time::Instant::now().as_ticks(), TICKS_PER_MS)
+    librekey_board::ticks_to_ms_hz(
+        embassy_time::Instant::now().as_ticks(),
+        embassy_time::TICK_HZ,
+    )
 }
 
 #[cfg(target_arch = "arm")]
@@ -61,27 +62,6 @@ mod board {
         pub confirm: Peri<'d, PIN_15>,
         /// Status LED: GPIO25 (on-board LED), active high.
         pub led: Peri<'d, PIN_25>,
-    }
-
-    /// Gather boot-time entropy from timer/loop timing jitter. RP2040 has no
-    /// hardware TRNG, so jitter plus the flash UID/JEDEC ID seeds the DRBG.
-    fn gather_boot_jitter(out: &mut [u8]) {
-        let mut acc: u64 = 0xD1B5_4A32_D192_ED03;
-        for (i, slot) in out.iter_mut().enumerate() {
-            let mut mix: u64 = 0;
-            for k in 0..8u64 {
-                let t = Instant::now().as_ticks();
-                let mut z = k.wrapping_mul(37).wrapping_add(i as u64 * 13 + 5);
-                let iters = (i as u64 * 11 + k * 5 + 1) % 53;
-                for _ in 0..iters {
-                    z = z.wrapping_mul(6364136223846793005).wrapping_add(t);
-                    core::hint::black_box(z);
-                }
-                mix ^= t.rotate_left((k * 9) as u32 % 64) ^ z;
-            }
-            acc = acc.wrapping_mul(6364136223846793005).wrapping_add(mix);
-            *slot = (acc >> 32) as u8;
-        }
     }
 
     /// Board entropy source: newtype wrapper around the chip's `Entropy` so
@@ -167,7 +147,7 @@ mod board {
 
     impl<'d> Rp2040PicoBoard<'d> {
         /// Wire the board from its chip pins: read the QSPI flash unique/JEDEC
-        /// ID, sample boot jitter, open the flash store in the top 12 KiB.
+        /// ID, sample boot jitter, open the flash store in the top 20 KiB.
         pub fn new(pins: Rp2040PicoPins<'d>) -> Self {
             let mut flash = Flash::new_blocking(pins.flash);
             let mut uid = [0u8; 8];
@@ -175,7 +155,9 @@ mod board {
             let jedec_id = flash.blocking_jedec_id().unwrap_or(0);
 
             let mut jitter = [0u8; 32];
-            gather_boot_jitter(&mut jitter);
+            librekey_board::gather_timing_jitter(&mut jitter, 0xD1B5_4A32_D192_ED03, || {
+                Instant::now().as_ticks()
+            });
 
             let storage = FlashStore::new(HwFlash::new(flash));
             let platform = ButtonPlatform::new(

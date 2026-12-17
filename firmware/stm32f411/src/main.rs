@@ -3,8 +3,9 @@
 //! Architecture (same core as CH32V203 / ESP32-C3, ARM + USB OTG FS):
 //!
 //! * `librekey-core` — CTAPHID + CTAP2 engine, hardware agnostic.
-//! * `librekey-stm32f4` — chip layer: flash store driver (bank 0 in sector 6,
-//!   bank 1 in sector 7), hardware TRNG entropy and USB identity.
+//! * `librekey-stm32f4` — chip layer: flash store driver (bank 0 in sector 5,
+//!   bank 1 in sector 6, hot log in sector 7), UID+jitter entropy and USB
+//!   identity.
 //! * `librekey-board` — board abstraction (chip/storage/peripherals traits,
 //!   board platforms, board metadata).
 //! * `librekey-board-stm32f411-blackpill` — the STM32F411CEU6 "Black Pill"
@@ -57,7 +58,7 @@ async fn main(_spawner: Spawner) {
     cfg.rcc.sys = Sysclk::PLL1_P;
     let p = embassy_stm32::init(cfg);
 
-    // --- board: flash store (sectors 6/7) + entropy + KEY button + LED -----
+    // --- board: flash store (sectors 5-7) + entropy + KEY button + LED -----
     let board = Stm32f411BlackPillBoard::new(Stm32f411BlackPillPins {
         flash: board_flash_pin!(p),
         confirm: board_confirm_pin!(p),
@@ -80,13 +81,7 @@ async fn main(_spawner: Spawner) {
         &mut ep_out_buffer,
         usb::Config::default(),
     );
-    let identity = UsbIdentity {
-        vid: usb_ident::VID,
-        pid: usb_ident::PID,
-        manufacturer: usb_ident::MANUFACTURER,
-        product: usb_ident::PRODUCT,
-        max_power_ma: usb_ident::MAX_POWER_MA,
-    };
+    let identity = UsbIdentity::from_parts(usb_ident::PID, usb_ident::PRODUCT);
     let mut buffers = TransportBuffers::new();
 
     run_ctaphid(

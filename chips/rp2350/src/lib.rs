@@ -1,9 +1,9 @@
 //! Raspberry Pi RP2350 (ARM Cortex-M33) chip support layer for LibreKey.
 //!
 //! * [`store`] — the shared two-bank [`librekey_store::FlashStore`] placed at
-//!   the end of the 4 MiB QSPI flash (external NOR flash on the Pico 2): three
-//!   contiguous 4 KiB sectors (2 banks + hot log), matching the store's
-//!   256-byte program page exactly;
+//!   the end of the 4 MiB QSPI flash (external NOR flash on the Pico 2): five
+//!   contiguous 4 KiB sectors (2 snapshot banks + hot log + 2 large-blob
+//!   banks), each region matching one erase sector;
 //! * `hw` (ARM builds only) — binds the store to `embassy-rp`'s flash driver
 //!   (XIP-safe RAM helpers), exposes the hardware TRNG (`Entropy`) and the
 //!   USB identity/HID descriptors.

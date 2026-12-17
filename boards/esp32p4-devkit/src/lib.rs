@@ -5,9 +5,9 @@
 //!
 //! * **chip** — `librekey-esp32p4` (dual-core RISC-V, 4 KiB flash sectors,
 //!   hardware RNG, USB identity);
-//! * **storage** — `FlashStore<HwFlash>` in a dedicated 16 KiB `storage`
-//!   partition (custom type 0x40, subtype 0x00), 12 KiB credential store with
-//!   one spare 4 KiB sector;
+//! * **storage** — `FlashStore<HwFlash>` in a dedicated 24 KiB `storage`
+//!   partition (custom type 0x40, subtype 0x00), 20 KiB credential store
+//!   (banks + hot log + large-blob banks) with one spare 4 KiB sector;
 //! * **peripherals** — confirm button on GPIO35 (active low, the BOOT button
 //!   on common ESP32-P4 boards), status LED on GPIO2 (active high, configurable
 //!   in `boards/esp32p4-devkit.kdl`), no display/keypad/fingerprint;

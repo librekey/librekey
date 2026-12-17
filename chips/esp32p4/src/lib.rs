@@ -5,8 +5,8 @@
 //! OTG controller, so LibreKey uses the USB HID CTAPHID transport here.
 //!
 //! * [`store`] — the shared two-bank [`librekey_store::FlashStore`] placed in
-//!   a dedicated 16 KiB `storage` flash partition (three 4 KiB sectors for the
-//!   12 KiB credential store, one spare sector);
+//!   a dedicated 24 KiB `storage` flash partition (five 4 KiB sectors for the
+//!   20 KiB credential store incl. large-blob banks, one spare sector);
 //! * [`hw`] — binds the store to the partition table ([`HwFlash`]), exposes the
 //!   hardware RNG (`Entropy`) and the USB identity/HID descriptors.
 

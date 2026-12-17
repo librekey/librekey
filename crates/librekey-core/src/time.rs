@@ -32,6 +32,25 @@ pub fn ticks_to_ms(ticks: u64, ticks_per_ms: u32) -> u64 {
     div_mod_u64_u32(ticks, ticks_per_ms).0
 }
 
+/// Convert `ticks` at an arbitrary embassy-time `tick_hz` into milliseconds.
+///
+/// When `tick_hz` is a multiple of 1000 with at most 65 ticks/ms (the 1 MHz
+/// timebase used by every LibreKey firmware except the nRF52 RTC1 at
+/// 32 768 Hz), this forwards to [`ticks_to_ms`] and emits no 64-bit runtime
+/// division. The fallback branch is constant-folded away by LLVM when
+/// `tick_hz` is a compile-time constant.
+#[inline]
+pub fn ticks_to_ms_hz(ticks: u64, tick_hz: u64) -> u64 {
+    debug_assert!(tick_hz > 0);
+    let ticks_per_ms = tick_hz / 1_000;
+    if tick_hz.is_multiple_of(1_000) && ticks_per_ms <= 0xffff {
+        ticks_to_ms(ticks, ticks_per_ms as u32)
+    } else {
+        // Avoid overflow for high tick rates: whole seconds + fraction.
+        (ticks / tick_hz) * 1_000 + ((ticks % tick_hz) * 1_000) / tick_hz
+    }
+}
+
 /// True while `(now_ms / period_ms)` is even (blink "off" half-cycle).
 #[inline]
 pub fn blink_even(now_ms: u64, period_ms: u32) -> bool {
@@ -40,7 +59,31 @@ pub fn blink_even(now_ms: u64, period_ms: u32) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{blink_even, div_mod_u64_u32, ticks_to_ms};
+    use super::{blink_even, div_mod_u64_u32, ticks_to_ms, ticks_to_ms_hz};
+
+    #[test]
+    fn ticks_to_ms_hz_matches_definition() {
+        for &hz in &[1_000u64, 16_000, 1_000_000, 32_768, 32_000_000] {
+            for &t in &[
+                0u64,
+                1,
+                999,
+                1_000,
+                u32::MAX as u64,
+                (u32::MAX as u64) << 32,
+                0x1234_5678_9abc_def0,
+            ] {
+                let got = ticks_to_ms_hz(t, hz);
+                let want = (t / hz) * 1_000 + ((t % hz) * 1_000) / hz;
+                assert_eq!(got, want, "hz={hz} ticks={t:#x}");
+            }
+        }
+        // Common multiples-of-1000 timebase equals ticks / ticks_per_ms.
+        for &t in &[0u64, 1, 999, 1_000, 1_001, u64::MAX] {
+            assert_eq!(ticks_to_ms_hz(t, 1_000_000), t / 1_000);
+            assert_eq!(ticks_to_ms_hz(t, 16_000), t / 16);
+        }
+    }
 
     #[test]
     fn ticks_to_ms_matches_u64_division() {

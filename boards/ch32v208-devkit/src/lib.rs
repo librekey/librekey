@@ -31,11 +31,10 @@ include!(concat!(env!("OUT_DIR"), "/board_gen.rs"));
 /// Monotonic millisecond timebase from `embassy-time`.
 #[cfg(target_arch = "riscv32")]
 pub fn now_ms() -> u64 {
-    // TICK_HZ can be any rate (e.g. 32_768 Hz RTC1 on nRF52), so convert
-    // in u64 without assuming ticks/ms.
-    let ticks = embassy_time::Instant::now().as_ticks();
-    let tick_hz = embassy_time::TICK_HZ;
-    (ticks / tick_hz) * 1000 + ((ticks % tick_hz) * 1000) / tick_hz
+    librekey_board::ticks_to_ms_hz(
+        embassy_time::Instant::now().as_ticks(),
+        embassy_time::TICK_HZ,
+    )
 }
 
 #[cfg(target_arch = "riscv32")]
@@ -63,29 +62,6 @@ mod board {
         pub confirm: Peri<'d, PA0>,
         /// Status LED: PC13, active low (0 = lit).
         pub led: Peri<'d, PC13>,
-    }
-
-    /// Gather boot-time entropy from timer/loop timing jitter. The CH32V208
-    /// has no hardware TRNG, so this jitter plus the 96-bit UID seeds the
-    /// SHA-256 DRBG in `Entropy`.
-    fn gather_boot_jitter(out: &mut [u8]) {
-        let mut acc: u64 = 0x9E37_79B9_7F4A_7C15;
-        for (i, slot) in out.iter_mut().enumerate() {
-            let mut mix: u64 = 0;
-            for k in 0..8u64 {
-                let t = Instant::now().as_ticks();
-                // Vary the amount of work so the timer sampling point drifts.
-                let mut z = k.wrapping_mul(31).wrapping_add(i as u64 * 17 + 3);
-                let iters = (i as u64 * 7 + k * 3 + 1) % 61;
-                for _ in 0..iters {
-                    z = z.wrapping_mul(6364136223846793005).wrapping_add(t);
-                    core::hint::black_box(z);
-                }
-                mix ^= t.rotate_left((k * 7) as u32 % 64) ^ z;
-            }
-            acc = acc.wrapping_mul(6364136223846793005).wrapping_add(mix);
-            *slot = (acc >> 32) as u8;
-        }
     }
 
     /// Board entropy source: newtype wrapper around the chip's `Entropy` so
@@ -175,7 +151,9 @@ mod board {
         /// source, confirm button and PC13 LED.
         pub fn new(pins: Ch32v208DevkitPins<'d>) -> Self {
             let mut jitter = [0u8; 32];
-            gather_boot_jitter(&mut jitter);
+            librekey_board::gather_timing_jitter(&mut jitter, 0x9E37_79B9_7F4A_7C15, || {
+                Instant::now().as_ticks()
+            });
             let storage = FlashStore::new(HwFlash::new(Flash::new_blocking(pins.flash)));
             let platform = ButtonPlatform::new(
                 BoardEntropy::new(&jitter),

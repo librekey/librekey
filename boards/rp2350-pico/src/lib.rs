@@ -5,9 +5,10 @@
 //!
 //! * **chip** — `librekey-rp2350` (Cortex-M33, 4 MiB QSPI flash, hardware
 //!   TRNG);
-//! * **storage** — `FlashStore<HwFlash>`: the last 12 KiB of the 4 MiB flash,
-//!   one 4 KiB erase sector each (bank 0 at `0x3F_D000`, bank 1 at
-//!   `0x3F_E000`, hot region at `0x3F_F000` in flash offsets);
+//! * **storage** — `FlashStore<HwFlash>`: the last 20 KiB of the 4 MiB flash,
+//!   one 4 KiB erase sector each (bank 0 at `0x3F_B000`, bank 1 at
+//!   `0x3F_C000`, hot region at `0x3F_D000`, large-blob banks at
+//!   `0x3F_E000`/`0x3F_F000` in flash offsets);
 //! * **peripherals** — confirm button on GPIO15 (external button to GND,
 //!   internal pull-up, active low); status LED on GPIO25 (active high, the
 //!   on-board LED); no display/keypad/fingerprint, so the board uses
@@ -31,10 +32,10 @@ include!(concat!(env!("OUT_DIR"), "/board_gen.rs"));
 /// Monotonic millisecond timebase from `embassy-time`.
 #[cfg(target_arch = "arm")]
 pub fn now_ms() -> u64 {
-    const TICKS_PER_MS: u32 = (embassy_time::TICK_HZ / 1_000) as u32;
-    const _: () = assert!(embassy_time::TICK_HZ.is_multiple_of(1_000));
-    const _: () = assert!(TICKS_PER_MS <= 0xffff);
-    librekey_board::ticks_to_ms(embassy_time::Instant::now().as_ticks(), TICKS_PER_MS)
+    librekey_board::ticks_to_ms_hz(
+        embassy_time::Instant::now().as_ticks(),
+        embassy_time::TICK_HZ,
+    )
 }
 
 #[cfg(target_arch = "arm")]
@@ -155,7 +156,7 @@ mod board {
 
     impl<'d> Rp2350PicoBoard<'d> {
         /// Wire the board from its chip pins: start the hardware TRNG, open the
-        /// flash store in the top 12 KiB of the 4 MiB QSPI flash.
+        /// flash store in the top 20 KiB of the 4 MiB QSPI flash.
         pub fn new(pins: Rp2350PicoPins<'d>) -> Self {
             let flash = Flash::new_blocking(pins.flash);
             let trng = Trng::new(pins.trng, TrngIrqs, Config::default());

@@ -47,7 +47,7 @@ impl Default for Entropy {
 ///
 /// `FlashRegion` needs `&mut self` for every operation, so the board places
 /// it in a `RefCell` and hands out two [`HwFlash`] views with disjoint base
-/// offsets: base 0 is the 12 KiB credential store, and
+/// offsets: base 0 is the 20 KiB credential store, and
 /// [`crate::store::STORE_BYTES`] is the 4 KiB BLE bond sector.
 pub struct HwFlash {
     region: &'static core::cell::RefCell<

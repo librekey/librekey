@@ -1,7 +1,8 @@
 //! Linker-script helper for the RP2350 firmware.
 //!
-//! The top 12 KiB of the 4 MiB QSPI flash is reserved for the two credential
-//! store banks and the hot region (see `librekey-rp2350::store`), so the
+//! The top 20 KiB of the 4 MiB QSPI flash is reserved for the credential
+//! store (two banks, hot log and two large-blob banks; see
+//! `librekey-rp2350::store`), so the
 //! firmware `FLASH` region ends before it. RP2350 images start at the XIP
 //! origin with the bootrom `IMAGE_DEF` block (emitted by `embassy-rp`), not a
 //! 256-byte boot2 stage.

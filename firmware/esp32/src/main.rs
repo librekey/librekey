@@ -67,10 +67,7 @@ esp_bootloader_esp_idf::esp_app_desc!();
 static RESOURCES: StaticCell<BleHostResources> = StaticCell::new();
 
 fn now_ms() -> u64 {
-    const TICKS_PER_MS: u32 = (embassy_time::TICK_HZ / 1_000) as u32;
-    const _: () = assert!(embassy_time::TICK_HZ.is_multiple_of(1_000));
-    const _: () = assert!(TICKS_PER_MS <= 0xffff);
-    librekey_board::ticks_to_ms(Instant::now().as_ticks(), TICKS_PER_MS)
+    librekey_board::ticks_to_ms_hz(Instant::now().as_ticks(), embassy_time::TICK_HZ)
 }
 
 fn apply_action(ble: &mut NativeBle, action: PolicyAction) {

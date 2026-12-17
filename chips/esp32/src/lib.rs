@@ -21,8 +21,8 @@
 //! controller is not used by this BLE firmware).
 //!
 //! Layout mirrors `librekey-ch32v203`:
-//! * [`store`] — credentials snapshot in a dedicated 16 KiB `storage` partition
-//!   (same two-bank `librekey-store` format as CH32V203);
+//! * [`store`] — credentials snapshot in a dedicated 24 KiB `storage` partition
+//!   (20 KiB store + 4 KiB BLE bond sector);
 //! * [`hw`] — flash/RNG glue (`HwFlash`, `Entropy`);
 //! * [`ble`] — FIDO BLE GATT server + `NativeBle: BleBackend` bridging the
 //!   async `trouble-host` stack to the synchronous `Router` loop.

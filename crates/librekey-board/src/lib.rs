@@ -38,10 +38,10 @@ pub use peripherals::{
 pub use platform::{
     ButtonPlatform, CONFIRM_HOLD_MS, DISPLAY_RETRY_MS, KeypadOledPlatform, MESSAGE_MS, MsgTag,
 };
-pub use random::RandomSource;
+pub use random::{RandomSource, gather_timing_jitter};
 
 pub use librekey_core::storage::Storage;
-pub use librekey_core::time::{blink_even, ticks_to_ms};
+pub use librekey_core::time::{blink_even, ticks_to_ms, ticks_to_ms_hz};
 
 /// A fully wired board.
 ///
