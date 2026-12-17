@@ -341,3 +341,11 @@ just package            # 打包 9 个 ELF + 文档
 * **板级驱动**：`boards/esp32-devkit` 新增 `StatusLeds`/`Esp32Leds`：C3 使用 LuatOS CORE-ESP32-C3 的 D4 = GPIO12、D5 = GPIO13（均高电平点亮，初始低电平关闭）；其他芯片为空操作。`BOARD_INFO.peripherals.led` 在 C3 为 `true`，`BoardParts` 新增 `leds`。
 * **指示语义**：`firmware/esp32` 每 10 ms 主循环更新：D4 为 1 Hz 心跳（固件运行中）；D5 在空闲时熄灭、发现窗口/广播时 2 Hz 闪烁、BLE 主机连接后常亮、配对提示期间 5 Hz 快闪。策略层新增 `BleSecurityPolicy::is_connected()`（含单测）。
 * **验证**：宿主测试全部通过；ESP32-C3/C2/C6 release 构建通过；C3 实机烧录后串口启动日志正常（D4/D5 视觉状态待用户确认）。
+
+
+## ESP32 BLE 改为无 PIN 的 Just Works 配对（2026-12-17）
+
+* **需求**：LuatOS ESP32-C3 板没有屏幕和键盘，配对不应要求输入 6 位 passkey。
+* **改动**：`chips/esp32/src/ble.rs` 将 SMP IO 能力设为 `IoCapabilities::NoInputNoOutput`（LE Secure Connections → Just Works，主机只确认配对，无 PIN）；`fidoControlPoint`/`fidoStatus`/`fidoServiceRevisionBitfield` 的 GATT 权限从 `authenticated` 降为 `encrypted`；`secure_link()` 改为 `encrypted && is_bonded_peer()`。`BleSecurityPolicy` 仍要求 `bonded && encrypted`；`PairingIo`/串口 6 位码输入代码保留给未来的带键盘板。
+* **安全权衡**：链路仍加密并绑定，但没有 MITM 认证；首次配对期间无法防御主动中间人。README、`docs/esp32.md`、`docs/security-limitations.md`、`docs/roadmap.md` 已同步说明。
+* **验证**：`librekey-ble` 30 项测试通过，C3 固件构建并烧录成功；待主机配对实测（应无 passkey 提示，直接配对成功）。

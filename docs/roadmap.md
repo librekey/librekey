@@ -46,9 +46,10 @@
 * P4b native BLE backend on **ESP32-C3** (`chips/esp32` + `firmware/esp32`,
   this milestone): `esp-hal` 1.3 + `esp-radio` BLE controller + `trouble-host`
   0.8 stack; FIDO service `0xFFFD` (control point 512 B, status notify,
-  control point length, revision `0x20`) with authenticated permissions and an
-  extra `encrypted && authenticated` check; LE Secure Connections via
-  KeyboardOnly Passkey Entry (6-digit code typed on the USB Serial/JTAG
+  control point length, revision `0x20`) with encrypted permissions and an
+  extra `encrypted && is_bonded_peer()` check; LE Secure Connections with
+  NoInputNoOutput Just Works (no PIN/passkey prompt on headless boards; the
+  KeyboardOnly Passkey Entry path remains for keypad boards, 6-digit code typed on the USB Serial/JTAG
   console); `NativeBle: BleBackend` bridging the async stack to the sync
   `Router` loop; `CtapBleBridge` + FIDO frame codec in `librekey-ble::fido`
   (core unchanged); shared `crates/librekey-store` extracted from the

@@ -258,8 +258,8 @@ The ESP32 RISC-V family has BLE 5.x but no USB-OTG: the host transport is
 FIDO2 over BLE, exposed as a native GATT service (`0xFFFD`) by `esp-radio`'s
 BLE controller + `trouble-host`; USB Serial/JTAG (C3/C5/C6/C61/H2) or UART0
 (C2, and mirrored on C3 TX GPIO21 / RX GPIO20 for the LuatOS CORE-ESP32-C3
-CH343 USB-UART bridge) is only a console for logs and the 6-digit Passkey
-Entry pairing code. ESP32-C3 images require `--flash-mode dio` on LuatOS
+CH343 USB-UART bridge) is a console for logs; BLE pairing uses Just Works
+(no PIN/passkey prompt, headless board). ESP32-C3 images require `--flash-mode dio` on LuatOS
 boards (GPIO12/13 are not wired to flash). On the LuatOS CORE-ESP32-C3 board
 those pins drive the active-high status LEDs: D4 (GPIO12) is a 1 Hz heartbeat,
 D5 (GPIO13) is off when idle, blinks at 2 Hz while advertising, is solid when
@@ -325,11 +325,11 @@ test counts, firmware sizes and next steps are tracked in
   authenticated with HMAC-SHA256, so forged or modified IDs are rejected. See
   `docs/security-limitations.md` for the full list of known gaps.
 * ESP32 RISC-V BLE: traffic only passes the GATT layer on an encrypted +
-  authenticated link (`permissions(authenticated)` plus a
-  `SecurityLevel::encrypted() && authenticated()` check), pairing is LE Secure
-  Connections Passkey Entry (never Just Works). Bonds are currently kept in
-  RAM only and the BLE address is a per-boot static random address, not an
-  RPA — see `docs/esp32.md`.
+  bonded link (`permissions(encrypted)` plus `SecurityLevel::encrypted()` and
+  `is_bonded_peer()`), pairing is LE Secure Connections Just Works
+  (`NoInputNoOutput`, no PIN/passkey prompt; no MITM authentication). Bonds
+  persist in the last 4 KiB of the `storage` partition and the local IRK
+  enables RPA advertising — see `docs/esp32.md`.
 * Flash writes are not yet protected against read-out or fault injection, and
   there is no secure boot. Do not ship this for high-value accounts as-is
   (details and hardening plan: `docs/security-limitations.md`).

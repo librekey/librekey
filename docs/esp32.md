@@ -36,10 +36,9 @@ Notes:
 * **ESP32-C3** drives both its USB Serial/JTAG controller and UART0
   (TX GPIO21 / RX GPIO20) at 115200 8N1: the official devkit uses USB, while
   the LuatOS CORE-ESP32-C3 classic board routes a CH343 USB-UART bridge to
-  UART0. Output is mirrored to both and passkey digits are accepted from
-  either. USB writes are flushed after every line with a 50 ms timeout so the
-  64-byte FIFO never holds back short log lines and an absent USB host does
-  not stall the loop. LuatOS CORE-ESP32-C3 also has no flash wiring on
+  UART0. Output is mirrored to both. USB writes are flushed after every line
+  with a 50 ms timeout so the 64-byte FIFO never holds back short log lines
+  and an absent USB host does not stall the loop. LuatOS CORE-ESP32-C3 also has no flash wiring on
   GPIO12/13, so C3 images **must** be built/flashed with flash mode `dio`
   (`just flash-esp32` and `just package` pass `--flash-mode dio`; QIO
   boot-loops on that board).
@@ -108,7 +107,7 @@ crates/
                      (4 KiB sectors).
   librekey-ble/      Adds `fido`: FIDO over BLE frame assembler/splitter and
                      the `CtapBleBridge` (FIDO frames <-> internal CTAPHID
-                     reports), plus `BleBackend::pairing_passkey`, the security
+                     reports), plus the legacy `BleBackend::pairing_passkey`, the security
                      policy and `bond_log`: a host-tested, append-only bond +
                      local-IRK record log for one 4 KiB flash sector.
 chips/
@@ -168,7 +167,8 @@ firmware/
   firmware's 10 ms `Router` loop: `send_report` pushes to `TX_REPORTS`
   (capacity 16), `poll_report` pops from `RX_REPORTS` (capacity 4),
   `poll_control` pops from `CONTROLS`; `set_discoverable` / `pairing_io` /
-  `pairing_passkey` / `unbind_all` raise the corresponding `Signal`s consumed
+  `unbind_all` raises the corresponding `Signal` (the passkey signal is kept
+  for boards that opt into Passkey Entry; these ESP32 builds use Just Works)
   by the BLE task.
 * `ble::run(controller, resources, address)` builds the trouble-host stack
   (`KeyboardOnly` IO capabilities, static random address) and joins the stack
@@ -186,18 +186,20 @@ Service `0000fffd-0000-1000-8000-00805f9b34fb` (`0xFFFD`):
 
 | Characteristic | UUID | Properties | Permissions | Value |
 | --- | --- | --- | --- | --- |
-| `fidoControlPoint` | `f1d0fff1-deaa-ecee-b42f-c9ba7ed623bb` | write, write without response | authenticated | `[u8; 512]` |
-| `fidoStatus` | `f1d0fff2-deaa-ecee-b42f-c9ba7ed623bb` | notify | authenticated | `[u8; 64]` (notification payload buffer; chunk size = min(ATT MTU − 3, 512)) |
+| `fidoControlPoint` | `f1d0fff1-deaa-ecee-b42f-c9ba7ed623bb` | write, write without response | encrypted | `[u8; 512]` |
+| `fidoStatus` | `f1d0fff2-deaa-ecee-b42f-c9ba7ed623bb` | notify | encrypted | `[u8; 64]` (notification payload buffer; chunk size = min(ATT MTU − 3, 512)) |
 | `fidoControlPointLength` | `f1d0fff3-deaa-ecee-b42f-c9ba7ed623bb` | read | open | `[0x00, 0x02]` = 512 (u16 LE) |
-| `fidoServiceRevisionBitfield` | `f1d0fff4-deaa-ecee-b42f-c9ba7ed623bb` | read, write | read open, write authenticated | `0x20` (FIDO2) |
+| `fidoServiceRevisionBitfield` | `f1d0fff4-deaa-ecee-b42f-c9ba7ed623bb` | read, write | read open, write encrypted | `0x20` (FIDO2) |
 
 * GATT table: `attribute_table_size = 32`, `connections_max = 1`,
   `L2CAP_CHANNELS_MAX = 2` (ATT + SMP), `CONNECTIONS_MAX = 1`.
 * `control_point` and `status` are protected with
-  `permissions(authenticated)`; in addition the write path checks
-  `link_security()` (`SecurityLevel::encrypted() && authenticated()`) before
-  forwarding anything, so unencrypted or Just-Works links never reach the
-  application layer.
+  `permissions(encrypted)`; in addition the write path checks
+  `link_security()` (`SecurityLevel::encrypted()`) and `is_bonded_peer()`
+  before forwarding anything, so unencrypted or non-bonded links never reach
+  the application layer. The link is encrypted by LE Secure Connections but
+  is **not MITM-authenticated** (Just Works, because these headless boards
+  have no display/keypad).
 * On connection, if the link is not encrypted the firmware calls
   `raw.request_security()` to trigger pairing.
 
@@ -239,25 +241,26 @@ On the BLE link the host speaks the FIDO CTAP2-over-BLE framing
 ## Security and pairing
 
 * Pairing uses **LE Secure Connections** from trouble-host's SMP with
-  `IoCapabilities::KeyboardOnly` → **Passkey Entry**: the host displays a
-  6-digit code, the device keyboard (here: the serial console) enters it.
-* No just-works fallback: trouble is configured with `KeyboardOnly`, and the
-  `BleSecurityPolicy` answers `Reject` when the capability does not match.
-* Passkey Entry flow on these headless boards:
-  1. Host initiates pairing; trouble emits `PassKeyInput`.
+  `IoCapabilities::NoInputNoOutput` → **Just Works**: no display and no
+  keypad, so there is **no PIN / 6-digit passkey prompt**. The host only
+  confirms pairing. The resulting link is encrypted and bonded but not
+  MITM-authenticated.
+* Security trade-off: Just Works protects against passive eavesdropping but
+  not against an active MITM during the initial pairing. A future
+  display/keypad board can switch back to Numeric Comparison / Passkey
+  Entry (`PairingIo::DisplayYesNo` / `KeyboardOnly`); the policy and console
+  passkey input code remain available for that.
+* Passkey Entry (legacy, not used by these firmware builds):
+  1. Host initiates pairing; trouble would emit `PassKeyInput`.
   2. The BLE task sends `BleControl::PairingPasskeyInput` to the main loop;
      the policy answers `PairingIo::KeyboardOnly`.
   3. The firmware prints `LibreKey: enter 6-digit pairing passkey:` on the
-     serial console (USB Serial/JTAG on C5/C6/C61/H2 and on C3 together
-     with UART0 GPIO21/20, all 115200 8N1; UART0 GPIO20/19 on C2) and reads
-     6 digits + Enter
-     (backspace supported). 30 s timeout → `PairingIo::Reject` →
-     `pass_key_cancel()`.
-  4. `ble.pairing_passkey(code)` delivers the code (`PairingIo`
-     `pairing_passkey` default method added to `BleBackend`).
+     serial console and reads 6 digits + Enter (30 s timeout).
+  4. `ble.pairing_passkey(code)` delivers the code.
 * Numeric Comparison (`PassKeyConfirm`/`PassKeyDisplay`) is only possible if
   the backend answers `DisplayYesNo`; these boards have no display, so the
-  policy rejects it. `BleSecurityPolicy::new(PairingIo::KeyboardOnly)`.
+  policy rejects it. The GATT control point is writable once the link is
+  encrypted and bonded; no pin/authenticated level is required.
 * **Persistent bonds + privacy:** the last 4 KiB sector of the `storage`
   partition is an append-only `BleBondLog` (`librekey-ble::bond_log`). Each
   352-byte record holds a CRC32-protected snapshot: the local IRK plus up to
@@ -438,8 +441,8 @@ LibreKey ESP32-C6 ready. Press BOOT (GPIO9) to open the 60 s BLE discovery windo
 
 Press BOOT → `LibreKey: discovery window open for 60 s` → BLE advertising
 starts (`BLE advertising`). Pair from the host (e.g. `bluetoothctl` or a
-FIDO2 BLE client); the console prompts for the 6-digit passkey shown by the
-host.
+FIDO2 BLE client); these headless builds use Just Works, so there is no
+passkey/PIN prompt — just accept the pairing on the host.
 
 ### Host-side build/tests
 
@@ -492,9 +495,9 @@ For each chip (replace `<chip>` and the BOOT GPIO from the table above):
 2. Press BOOT; D5 starts blinking at 2 Hz and a BLE scanner should see the
    chip's name (`LibreKey-C3`, `LibreKey-C2`, `LibreKey-C5`, `LibreKey-C6`,
    `LibreKey-C61`, `LibreKey-H2`) advertising service `0xFFFD`.
-3. Pair from a host: confirm the console asks for the 6-digit passkey, enter
-   the code shown on the host, and that the link reaches encrypted +
-   authenticated (`BLE host connected (bonded, encrypted)`).
+3. Pair from a host (Just Works, no PIN): accept the host pairing prompt and
+   confirm the link reaches encrypted + bonded
+   (`BLE host connected (bonded, encrypted)`).
 4. Use a FIDO2-over-BLE client to call `authenticatorGetInfo` (expect
    `versions: ["FIDO_2_0"]`, `pinUvAuthProtocols: [2, 1]`, `maxMsgSize: 1024`),
    then `makeCredential` (touch BOOT to confirm) and `getAssertion`.

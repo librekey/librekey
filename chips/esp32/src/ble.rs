@@ -22,12 +22,11 @@
 //!   response, authenticated), `fidoStatus` (notify, authenticated),
 //!   `fidoControlPointLength` (read, 512) and `fidoServiceRevisionBitfield`
 //!   (read/write, `0x20` = FIDO2).
-//! * Security: pairing uses LE Secure Connections; the IO capability comes
-//!   from the `PairingIo` answer (`KeyboardOnly` = Passkey Entry with the
-//!   6-digit code supplied through [`BleBackend::pairing_passkey`],
-//!   `DisplayYesNo` = Numeric Comparison confirm, `Reject` = cancel).
-//!   CTAP traffic is only forwarded while the link is encrypted and
-//!   authenticated (MITM protected).
+//! * Security: pairing uses LE Secure Connections with `NoInputNoOutput`
+//!   IO capability, i.e. Just Works (no passkey prompt): the boards have no
+//!   display or keypad. The link is encrypted and bonded, though without
+//!   MITM authentication; CTAP traffic is only forwarded while the link is
+//!   encrypted and bonded.
 //! * Advertising: off by default; the application opens a discovery window
 //!   through [`BleBackend::set_discoverable`]; the BLE task advertises only
 //!   while that flag is set, and stops on connection or withdrawal.
@@ -157,7 +156,7 @@ pub struct FidoService {
         write,
         write_without_response,
         value = [0u8; CONTROL_POINT_MAX],
-        permissions(authenticated),
+        permissions(encrypted),
     )]
     pub control_point: [u8; CONTROL_POINT_MAX],
 
@@ -166,7 +165,7 @@ pub struct FidoService {
         uuid = "f1d0fff2-deaa-ecee-b42f-c9ba7ed623bb",
         notify,
         value = [0u8; 64],
-        permissions(authenticated),
+        permissions(encrypted),
     )]
     pub status: [u8; 64],
 
@@ -184,7 +183,7 @@ pub struct FidoService {
         read,
         write,
         value = SERVICE_REVISION_FIDO2,
-        permissions(read, write = authenticated),
+        permissions(read, write = encrypted),
     )]
     pub revision_bitfield: u8,
 }
@@ -250,11 +249,12 @@ fn link_security(conn: &GattConnection<'_, '_, DefaultPacketPool>) -> (bool, boo
 }
 
 fn secure_link(conn: &GattConnection<'_, '_, DefaultPacketPool>) -> bool {
-    // Match BleSecurityPolicy::allows_ctaphid: only a bonded, encrypted and
-    // MITM-authenticated link may carry CTAP messages. A merely paired
-    // (non-bonded) connection is not enough.
-    let (encrypted, authenticated) = link_security(conn);
-    encrypted && authenticated && conn.raw().is_bonded_peer()
+    // Match BleSecurityPolicy::allows_ctaphid: only a bonded, encrypted link
+    // may carry CTAP messages. ESP32 boards pair with Just Works
+    // (NoInputNoOutput, no MITM authentication), so authentication is not
+    // required here; a merely paired (non-bonded) connection is not enough.
+    let (encrypted, _) = link_security(conn);
+    encrypted && conn.raw().is_bonded_peer()
 }
 
 /// Notify one complete FIDO frame, split to the negotiated ATT payload size.
@@ -657,7 +657,7 @@ pub async fn peripheral_task<'values, 'server, C: Controller, F: BondFlash>(
             encrypted,
         });
         if !encrypted {
-            // Prompt the central to pair; FIDO requires an authenticated link.
+            // Prompt the central to pair; Just Works on this headless board.
             let _ = raw.request_security();
         }
 
@@ -716,7 +716,8 @@ where
     let stack = trouble_host::new(controller, resources)
         .set_random_address(Address::random(address))
         .enable_privacy(local_irk)
-        .set_io_capabilities(IoCapabilities::KeyboardOnly)
+        // No display/keypad: SMP chooses Just Works with LE Secure Connections.
+        .set_io_capabilities(IoCapabilities::NoInputNoOutput)
         .build();
     for i in 0..(stored.count as usize).min(MAX_BONDS_USIZE) {
         if let Some(bond) = stored_to_bond(&stored.bonds[i]) {

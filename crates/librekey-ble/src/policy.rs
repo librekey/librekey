@@ -4,7 +4,8 @@
 //!   closed automatically on timeout or after pairing completes;
 //! * CTAPHID access: only bonded + encrypted links, never while pairing;
 //! * pairing: Numeric Comparison on display-equipped boards, Passkey Entry
-//!   on keypad-only boards, never Just Works; 3 failures lock pairing for
+//!   on keypad-only boards; the ESP32 firmware uses Just Works
+//!   (`NoInputNoOutput`, no screen/keypad); 3 failures lock pairing for
 //!   30 s;
 //! * up to 8 bonds; `reset` clears every bond.
 

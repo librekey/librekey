@@ -96,13 +96,18 @@ rewrite the counter. Meaningful protection needs one of:
 * ESP32 BLE bonds live in RAM only (lost on reboot) and cannot be listed or
   removed from the device menu; the device uses a per-boot static random
   address instead of RPA.
-* **Done**: the GATT write path now requires
-  `encrypted && authenticated && is_bonded_peer()`, matching
-  `BleSecurityPolicy::allows_ctaphid()`; pairing completion allocates real bond
-  slots instead of always slot 0; `authenticatorReset` now triggers
-  `policy.on_reset()` in the ESP32 firmware to clear bonds and advertising.
-* **Plan**: persist bonds (e.g. a small bond record in the flash store or the
-  security manager's bond storage) and bind `unpair` menu action to it.
+* **Done**: the GATT write path now requires `encrypted && is_bonded_peer()`,
+  matching `BleSecurityPolicy::allows_ctaphid()`; pairing completion
+  allocates real bond slots; bonds and the local IRK persist in the flash
+  bond log; `authenticatorReset` triggers `policy.on_reset()` to clear bonds
+  and advertising.
+* **Accepted trade-off**: ESP32 boards are headless, so SMP uses
+  `NoInputNoOutput` / Just Works. The link is encrypted and bonded but not
+  MITM-authenticated (no PIN/passkey prompt); an active attacker during
+  first-time pairing is not mitigated. Boards with display/keypad can use
+  Numeric Comparison / Passkey Entry instead.
+* **Plan**: bind `unpair` menu action to the persistent bond store when a UI
+  board is added.
 
 ## 5. Internal-PIN (keypad/OLED) mode
 
