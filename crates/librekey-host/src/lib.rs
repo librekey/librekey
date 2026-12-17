@@ -15,8 +15,8 @@ use librekey_core::authenticator::{
 };
 use librekey_core::crypto::Drbg;
 use librekey_core::platform::{
-    Operation, PinBuffer, PinInput, PinPurpose, Prompt, Rng, TRANSPORT_BLE, TRANSPORT_USB,
-    TransportId, UiPlatform, UserEvent,
+    Operation, PinBuffer, PinInput, PinPurpose, Prompt, PromptSink, Rng, TRANSPORT_BLE,
+    TRANSPORT_USB, TransportId, UiPlatform, UserEvent, UserInput,
 };
 use librekey_core::router::Router;
 use librekey_core::storage::MemoryStorage;
@@ -125,11 +125,7 @@ impl Rng for HostPlatform {
     }
 }
 
-impl UiPlatform for HostPlatform {
-    fn transport_mask(&self) -> u8 {
-        self.transport_mask
-    }
-
+impl PromptSink for HostPlatform {
     fn set_prompt(&mut self, prompt: Prompt<'_>) {
         let recorded = match prompt {
             Prompt::None => RecordedPrompt::None,
@@ -161,7 +157,9 @@ impl UiPlatform for HostPlatform {
         self.prompt = recorded.clone();
         self.prompt_history.push(recorded);
     }
+}
 
+impl UserInput for HostPlatform {
     fn poll_user(&mut self) -> UserEvent {
         // The router also polls the platform while idle (board-local UI).
         // Scripted events only answer a visible prompt, so leave them queued.
@@ -175,6 +173,12 @@ impl UiPlatform for HostPlatform {
             return UserEvent::Confirm;
         }
         UserEvent::None
+    }
+}
+
+impl UiPlatform for HostPlatform {
+    fn transport_mask(&self) -> u8 {
+        self.transport_mask
     }
 }
 

@@ -3,7 +3,7 @@
 //! Serialized as a versioned snapshot with a small explicit layout (no serde):
 //!
 //! ```text
-//! magic "LKS" + version u8 (currently 6) | epoch u32 | device_key 32 | pin_set u8 | pin_retries u8 | uv_mode u8 | next_seq u32 | cred_count u8
+//! magic "LKS" + version u8 (currently 7) | epoch u32 | device_key 32 | pin_set u8 | pin_retries u8 | uv_mode u8 | next_seq u32 | cred_count u8
 //! | min_pin_length u8 | pin_len_codepoints u8 | flags u8 | global_sign_count u32
 //! | rp_count u8 | rp_hashes[32 x rp_count]
 //! [pin_hash 16 bytes if pin_set]
@@ -12,18 +12,22 @@
 //!     user_id_len u8 | user_id | user_name_len u8 | user_name | user_display_len u8 | user_display
 //!     cred_blob_len u8 | cred_blob
 //! }
-//! large_blob_len u16 | large_blob
 //! ```
 //!
-//! `flags` bit 0 = forcePINChange, bit 1 = alwaysUv. `large_blob` holds the
-//! serialized large-blob array (magic byte + entries + 16-byte SHA-256 prefix).
+//! `flags` bit 0 = forcePINChange, bit 1 = alwaysUv. The serialized large-blob
+//! array (magic byte + entries + 16-byte SHA-256 prefix) lives in
+//! [`LargeBlob`], outside [`State`]. Storage with a dedicated large-blob region
+//! commits it through [`Storage::commit_large_blob`] and persists the v7
+//! snapshot without a blob suffix. Storage without such a region (flash
+//! geometries with no spare erase unit) still writes the legacy v6 snapshot
+//! (`"LKS\x06"`), whose body is the v7 body followed by
+//! `large_blob_len u16 | large_blob`.
 //!
 //! All integers are big-endian. The layout is internal to the firmware.
 //! Format changes bump the version byte in the header; the loader keeps an
-//! explicit path for the older layout so an upgrade can migrate the state
-//! instead of silently locking/erasing it. The previous header `"LKS5"` has a
-//! body layout identical to v6 and is therefore accepted and rewritten as v6
-//! on the next full commit.
+//! explicit path for the older layouts (v6 and v5, identical bodies containing
+//! an embedded blob) so an upgrade migrates the blob into the dedicated region
+//! instead of silently locking/erasing it.
 //!
 //! `epoch` is bumped by every full snapshot commit. It is mirrored in the
 //! separate hot-metadata record (sign counter + PIN retries) so a hot record
@@ -60,19 +64,22 @@ const CRED_MAX_SERIALIZED_LEN: usize = 32
     + (1 + MAX_USER_DISPLAY_NAME_LEN)
     + (1 + MAX_CRED_BLOB_LEN);
 
-/// Largest snapshot the core will ever produce with [`MAX_CREDENTIALS`],
-/// derived from the field limits so it cannot drift from the encoder.
-pub const MAX_STATE_LEN: usize = STATE_HEADER_LEN
+/// Largest v7 snapshot (large-blob array stored separately), derived from the
+/// field limits so it cannot drift from the encoder.
+pub const MAX_STATE_SNAPSHOT_LEN: usize = STATE_HEADER_LEN
     + 32 * MAX_MIN_PIN_LENGTH_RP_IDS
     + PIN_HASH_LEN
-    + MAX_CREDENTIALS * CRED_MAX_SERIALIZED_LEN
-    + 2
-    + LARGE_BLOB_MAX_LEN;
+    + MAX_CREDENTIALS * CRED_MAX_SERIALIZED_LEN;
+/// Largest snapshot with the large-blob array embedded (legacy v6 layout used
+/// by storage without a dedicated large-blob region).
+pub const MAX_STATE_LEN: usize = MAX_STATE_SNAPSHOT_LEN + 2 + LARGE_BLOB_MAX_LEN;
 
 /// Current snapshot format version (4th byte of the header).
-pub const STATE_FORMAT_VERSION: u8 = 6;
+pub const STATE_FORMAT_VERSION: u8 = 7;
 /// Snapshot header: `LKS` + version byte.
 pub const STATE_MAGIC: [u8; 4] = [b'L', b'K', b'S', STATE_FORMAT_VERSION];
+/// Legacy v6 header: snapshot body with an embedded large-blob suffix.
+pub const LEGACY_MAGIC_LKS6: [u8; 4] = *b"LKS\x06";
 /// Legacy v5 header, accepted on load (identical body layout to v6).
 pub const LEGACY_MAGIC_LKS5: [u8; 4] = *b"LKS5";
 
@@ -89,6 +96,51 @@ pub const MAX_MIN_PIN_LENGTH_RP_IDS: usize = 2;
 pub const INITIAL_MIN_PIN_LENGTH: u8 = 4;
 /// Maximum PIN length in Unicode code points.
 pub const MAX_PIN_LENGTH: u8 = crate::authenticator::MAX_PIN_LEN;
+
+/// Serialized large-blob array (CTAP 2.1 §6.10.3), kept outside [`State`] so
+/// credential commits no longer rewrite it and large-blob updates no longer
+/// rewrite the credential snapshot.
+pub struct LargeBlob {
+    len: u16,
+    data: [u8; LARGE_BLOB_MAX_LEN],
+}
+
+impl LargeBlob {
+    pub fn fresh() -> Self {
+        let mut b = Self {
+            len: LARGE_BLOB_MIN_LEN as u16,
+            data: [0; LARGE_BLOB_MAX_LEN],
+        };
+        // Empty large-blob array: magic byte 0x80 followed by the 16-byte
+        // SHA-256 prefix of the preceding bytes.
+        b.data[0] = 0x80;
+        b.data[1..LARGE_BLOB_MIN_LEN].copy_from_slice(&crate::crypto::sha256(&[0x80])[..16]);
+        b
+    }
+
+    /// Validate and replace the stored array.
+    pub fn set(&mut self, data: &[u8]) -> Result<(), StorageError> {
+        if data.len() < LARGE_BLOB_MIN_LEN || data.len() > LARGE_BLOB_MAX_LEN {
+            return Err(StorageError::Corrupt);
+        }
+        self.data[..data.len()].copy_from_slice(data);
+        self.data[data.len()..].fill(0);
+        self.len = data.len() as u16;
+        Ok(())
+    }
+
+    pub fn as_bytes(&self) -> &[u8] {
+        &self.data[..self.len as usize]
+    }
+
+    pub fn len(&self) -> usize {
+        self.len as usize
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+}
 
 /// UV entry mode (persisted configuration).
 pub const UV_MODE_CLIENT_PIN: u8 = 0;
@@ -209,14 +261,11 @@ pub struct State {
     pub min_pin_length_rp_count: u8,
     /// SHA-256 hashes of RP IDs allowed to receive the minPINLength output.
     pub min_pin_length_rp_hashes: [[u8; 32]; MAX_MIN_PIN_LENGTH_RP_IDS],
-    pub large_blob_len: u16,
-    /// Serialized large-blob array (see CTAP 2.1 §6.10.3).
-    pub large_blob: [u8; LARGE_BLOB_MAX_LEN],
 }
 
 impl State {
     pub fn fresh() -> Self {
-        let mut s = Self {
+        Self {
             epoch: 0,
             device_key: [0; 32],
             pin_set: false,
@@ -233,14 +282,7 @@ impl State {
             global_sign_count: 0,
             min_pin_length_rp_count: 0,
             min_pin_length_rp_hashes: [[0; 32]; MAX_MIN_PIN_LENGTH_RP_IDS],
-            large_blob_len: LARGE_BLOB_MIN_LEN as u16,
-            large_blob: [0; LARGE_BLOB_MAX_LEN],
-        };
-        // Empty large-blob array: magic byte 0x80 followed by the 16-byte
-        // SHA-256 prefix of the preceding bytes.
-        s.large_blob[0] = 0x80;
-        s.large_blob[1..LARGE_BLOB_MIN_LEN].copy_from_slice(&crate::crypto::sha256(&[0x80])[..16]);
-        s
+        }
     }
 
     pub fn uv_internal(&self) -> bool {
@@ -255,10 +297,6 @@ impl State {
         self.min_pin_length_rp_hashes()
             .iter()
             .any(|h| h == rp_id_hash)
-    }
-
-    pub fn large_blob(&self) -> &[u8] {
-        &self.large_blob[..self.large_blob_len as usize]
     }
 
     /// Fill `device_key` with platform randomness if it has not been
@@ -276,11 +314,16 @@ impl State {
         }
     }
 
-    /// Encoded size of the current state, derived from the same field walk
-    /// that [`State::commit`] uses.
+    /// Encoded v7 size of the current state (without the large-blob suffix).
     pub fn serialized_len(&self) -> usize {
         let mut sink = SizeSink(0);
-        self.emit(&mut sink);
+        self.emit(&mut sink, None);
+        sink.0
+    }
+
+    fn embedded_serialized_len(&self, blob: &LargeBlob) -> usize {
+        let mut sink = SizeSink(0);
+        self.emit(&mut sink, Some(blob));
         sink.0
     }
 
@@ -365,9 +408,13 @@ impl State {
         *self = Self::fresh();
     }
 
-    /// Walk the state fields once and push them into `sink`.
-    fn emit(&self, sink: &mut dyn ByteSink) {
-        sink.push(&STATE_MAGIC);
+    /// Walk the state fields once and push them into `sink`. `blob` selects
+    /// the legacy embedded v6 layout when `Some`; `None` emits v7.
+    fn emit(&self, sink: &mut dyn ByteSink, blob: Option<&LargeBlob>) {
+        sink.push(match blob {
+            Some(_) => &LEGACY_MAGIC_LKS6,
+            None => &STATE_MAGIC,
+        });
         sink.push(&self.epoch.to_be_bytes());
         sink.push(&self.device_key);
         sink.push(&[u8::from(self.pin_set), self.pin_retries, self.uv_mode]);
@@ -402,19 +449,28 @@ impl State {
             sink.push(&[c.cred_blob_len]);
             sink.push(c.cred_blob());
         }
-        sink.push(&self.large_blob_len.to_be_bytes());
-        sink.push(self.large_blob());
+        if let Some(blob) = blob {
+            sink.push(&blob.len.to_be_bytes());
+            sink.push(blob.as_bytes());
+        }
     }
 
-    /// Serialize and atomically commit to `storage`.
-    pub fn commit<S: Storage>(&self, storage: &mut S) -> Result<(), StorageError> {
-        let total = self.serialized_len();
-        if total > storage.capacity() || total > MAX_STATE_LEN {
+    fn commit_bytes<S: Storage>(
+        &self,
+        storage: &mut S,
+        blob: Option<&LargeBlob>,
+        max_len: usize,
+    ) -> Result<(), StorageError> {
+        let total = match blob {
+            Some(b) => self.embedded_serialized_len(b),
+            None => self.serialized_len(),
+        };
+        if total > storage.capacity() || total > max_len {
             return Err(StorageError::Full);
         }
         storage.begin_commit(total)?;
         let mut sink = PageSink::new(storage);
-        self.emit(&mut sink);
+        self.emit(&mut sink, blob);
         let r = sink.finish();
         match r {
             Ok(()) => storage.finish_commit(),
@@ -425,12 +481,44 @@ impl State {
         }
     }
 
+    /// Serialize and atomically commit a v7 (split) snapshot; the large-blob
+    /// array must be committed separately via [`Storage::commit_large_blob`].
+    pub(crate) fn commit_split<S: Storage>(&self, storage: &mut S) -> Result<(), StorageError> {
+        self.commit_bytes(storage, None, MAX_STATE_SNAPSHOT_LEN)
+    }
+
+    /// Serialize and atomically commit the legacy v6 snapshot with the
+    /// large-blob array embedded.
+    pub(crate) fn commit_embedded<S: Storage>(
+        &self,
+        storage: &mut S,
+        blob: &LargeBlob,
+    ) -> Result<(), StorageError> {
+        self.commit_bytes(storage, Some(blob), MAX_STATE_LEN)
+    }
+
+    /// Commit state and large-blob according to the storage capability.
+    pub fn commit<S: Storage>(
+        &self,
+        storage: &mut S,
+        blob: &LargeBlob,
+    ) -> Result<(), StorageError> {
+        if storage.supports_large_blobs() {
+            storage.commit_large_blob(blob.as_bytes())?;
+            self.commit_split(storage)
+        } else {
+            self.commit_embedded(storage, blob)
+        }
+    }
+
     /// Load the latest committed snapshot. A device with no stored snapshot
-    /// yields [`State::fresh`].
-    pub fn load<S: Storage>(storage: &mut S) -> Result<Self, StorageError> {
+    /// yields `(State::fresh(), None)`. Legacy v6/v5 snapshots also return
+    /// their embedded large-blob array; v7 returns `None` and the caller reads
+    /// the blob from the storage's dedicated region.
+    pub fn load<S: Storage>(storage: &mut S) -> Result<(Self, Option<LargeBlob>), StorageError> {
         let total = storage.state_len();
         if total == 0 {
-            return Ok(Self::fresh());
+            return Ok((Self::fresh(), None));
         }
         if total > storage.capacity() || total > MAX_STATE_LEN {
             return Err(StorageError::Corrupt);
@@ -438,12 +526,16 @@ impl State {
         let mut rd = StateReader::new(storage, total);
         let mut magic = [0u8; 4];
         rd.read_exact(&mut magic)?;
-        // v6 and legacy v5 share the same body layout. When a future version
-        // changes the layout, add a dedicated decode path here for each older
-        // header instead of reusing the new parser.
-        if magic != STATE_MAGIC && magic != LEGACY_MAGIC_LKS5 {
+        let embedded = if magic == STATE_MAGIC {
+            if total > MAX_STATE_SNAPSHOT_LEN {
+                return Err(StorageError::Corrupt);
+            }
+            false
+        } else if magic == LEGACY_MAGIC_LKS6 || magic == LEGACY_MAGIC_LKS5 {
+            true
+        } else {
             return Err(StorageError::Corrupt);
-        }
+        };
         let mut tmp4 = [0u8; 4];
         rd.read_exact(&mut tmp4)?;
         let epoch = u32::from_be_bytes(tmp4);
@@ -545,17 +637,23 @@ impl State {
             state.creds[i] = c;
             state.cred_count = i + 1;
         }
-        let mut tmp2 = [0u8; 2];
-        rd.read_exact(&mut tmp2)?;
-        state.large_blob_len = u16::from_be_bytes(tmp2);
-        if (state.large_blob_len as usize) < LARGE_BLOB_MIN_LEN
-            || state.large_blob_len as usize > LARGE_BLOB_MAX_LEN
-        {
-            return Err(StorageError::Corrupt);
-        }
-        rd.read_exact(&mut state.large_blob[..state.large_blob_len as usize])?;
+        let blob = if embedded {
+            let mut tmp2 = [0u8; 2];
+            rd.read_exact(&mut tmp2)?;
+            let len = u16::from_be_bytes(tmp2) as usize;
+            if !(LARGE_BLOB_MIN_LEN..=LARGE_BLOB_MAX_LEN).contains(&len) {
+                return Err(StorageError::Corrupt);
+            }
+            let mut b = LargeBlob::fresh();
+            rd.read_exact(&mut b.data[..len])?;
+            b.data[len..].fill(0);
+            b.len = len as u16;
+            Some(b)
+        } else {
+            None
+        };
         rd.finish()?;
-        Ok(state)
+        Ok((state, blob))
     }
 }
 

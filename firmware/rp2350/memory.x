@@ -7,14 +7,14 @@
  *   0x003F_E000 .. 0x003F_EFFF   credential store bank 1 (4 KiB sector)
  *   0x003F_F000 .. 0x003F_FFFF   hot metadata region     (4 KiB sector)
  *
- * The last 12 KiB is intentionally NOT part of the code FLASH region.
+ * The last 20 KiB is intentionally NOT part of the code FLASH region.
  * The RP2350 bootrom expects the IMAGE_DEF `.start_block` at the start of the
  * XIP window, so it is placed first in FLASH ahead of the vector table.
  */
 MEMORY
 {
 	BOOT  : ORIGIN = 0x10000000, LENGTH = 0x200
-	FLASH : ORIGIN = 0x10000200, LENGTH = 4096K - 12K - 0x200
+	FLASH : ORIGIN = 0x10000200, LENGTH = 4096K - 20K - 0x200
 	RAM   : ORIGIN = 0x20000000, LENGTH = 520K
 }
 

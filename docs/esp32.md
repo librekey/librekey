@@ -84,7 +84,7 @@ Current profiles:
 
 | Profile | Chip | Flash | Console | BOOT | LEDs | Notes |
 | --- | --- | --- | --- | --- | --- | --- |
-| `luatos-core-esp32c3` (C3 default) | `esp32c3` | 4 MiB, `dio` | USB Serial/JTAG GPIO19/18 + UART0 GPIO21/20 | GPIO9, active low | D4 GPIO12 heartbeat + D5 GPIO13 BLE status, active high | Just Works pairing, 12 KiB + 4 KiB storage |
+| `luatos-core-esp32c3` (C3 default) | `esp32c3` | 4 MiB, `dio` | USB Serial/JTAG GPIO19/18 + UART0 GPIO21/20 | GPIO9, active low | D4 GPIO12 heartbeat + D5 GPIO13 BLE status, active high | Just Works pairing, 20 KiB + 4 KiB storage |
 | `esp32c3-devkit` | `esp32c3` | 4 MiB, default mode | USB Serial/JTAG GPIO19/18 + UART0 GPIO21/20 | GPIO9 | none | optional via `ESP32C3_BOARD=esp32c3-devkit` |
 | `esp32c2-devkit` | `esp32c2` | 4 MiB | UART0 GPIO20/19 | GPIO9 | none | C2 has no USB Serial/JTAG |
 | `esp32c5-devkit` | `esp32c5` | 4 MiB | USB Serial/JTAG GPIO14/13 | GPIO28 | none | |
@@ -92,11 +92,11 @@ Current profiles:
 | `esp32c61-devkit` | `esp32c61` | 4 MiB | USB Serial/JTAG GPIO13/12 | GPIO9 | none | |
 | `esp32h2-devkit` | `esp32h2` | 4 MiB | USB Serial/JTAG GPIO27/26 | GPIO9 | none | |
 | `esp32s3-devkit` (ESP32-S3 default) | `esp32s3` | 8 MiB | USB Serial/JTAG GPIO20/19 | GPIO0 | none | Xtensa LX7; DevKitC RGB LED pin varies by revision (GPIO48/38), so no LED by default |
-| `ch32v203-ref` (CH32V203 default) | `ch32v203` | 128 KiB | none (USB HID only) | confirm PA0 + cancel PA2, active high | status PC13, active low | 4×3 keypad PC0..PC3 × PC4..PC6, SSD1306 I2C1 PB8/PB9, ADC noise PA1, 7.5 KiB storage |
-| `stm32f411-blackpill` (STM32F411 default) | `stm32f411` | 512 KiB | none (USB HID only) | confirm PA0, active high | status PC13, active low | 12 KiB storage |
-| `rp2040-pico` (RP2040 default) | `rp2040` | 2 MiB | none (USB HID only) | confirm GPIO15, active low | status GPIO25, active high | 12 KiB storage |
-| `rp2350-pico` (RP2350 default) | `rp2350` | 4 MiB | none (USB HID only) | confirm GPIO15, active low | status GPIO25, active high | 12 KiB storage, hardware TRNG |
-| `esp32p4-devkit` (ESP32-P4 default) | `esp32p4` | 16 MiB | none (USB HID only) | confirm GPIO35, active low | status GPIO2, active high | 12 KiB storage in 16 KiB custom partition, hardware RNG, USB FS GPIO26/27 |
+| `ch32v203-ref` (CH32V203 default) | `ch32v203` | 128 KiB | none (USB HID only) | confirm PA0 + cancel PA2, active high | status PC13, active low | 4×3 keypad PC0..PC3 × PC4..PC6, SSD1306 I2C1 PB8/PB9, ADC noise PA1, 7.5 KiB embedded storage |
+| `stm32f411-blackpill` (STM32F411 default) | `stm32f411` | 512 KiB | none (USB HID only) | confirm PA0, active high | status PC13, active low | 12 KiB embedded storage |
+| `rp2040-pico` (RP2040 default) | `rp2040` | 2 MiB | none (USB HID only) | confirm GPIO15, active low | status GPIO25, active high | 20 KiB storage |
+| `rp2350-pico` (RP2350 default) | `rp2350` | 4 MiB | none (USB HID only) | confirm GPIO15, active low | status GPIO25, active high | 20 KiB storage, hardware TRNG |
+| `esp32p4-devkit` (ESP32-P4 default) | `esp32p4` | 16 MiB | none (USB HID only) | confirm GPIO35, active low | status GPIO2, active high | 20 KiB storage in 24 KiB custom partition, hardware RNG, USB FS GPIO26/27 |
 
 A profile declares `name`, `chip`, `target`, `flash { size; mode }`,
 `transports { ble; usb-hid }`, `console` (`usb-serial-jtag { dp; dm }` and/or
@@ -203,7 +203,7 @@ chips/
                      lib.rs     CHIP_NAME per chip + compile-time guard that
                                 exactly one chip feature is enabled
                      store.rs   re-exports librekey-store with the shared
-                                geometry (SECTOR_SIZE 4096, STORE_BYTES 12 KiB)
+                                geometry (SECTOR_SIZE 4096, STORE_BYTES 20 KiB, two large-blob banks)
                      hw.rs      Entropy (hardware RNG) + HwFlash (shared
                                 FlashRegion -> PageFlash + BondFlash, 4 KiB
                                 sector erase; two views: store base 0 and
@@ -454,18 +454,19 @@ One ESP-IDF partition table works for every chip and fits 2 MiB, 4 MiB and
 | `nvs` | data / nvs | 0x9000 | 0x4000 | unused |
 | `phy_init` | data / phy | 0xd000 | 0x1000 | RF calibration |
 | `factory` | app / factory | 0x10000 | 0x1D0000 (1.8125 MiB) | firmware |
-| `storage` | custom `0x40`/`0x00` | next free (0x1E0000) | 0x4000 (16 KiB, fully used) | credential store (12 KiB) + BLE bond log (4 KiB) |
+| `storage` | custom `0x40`/`0x00` | next free (0x1E0000) | 0x6000 (24 KiB, fully used) | credential store (20 KiB) + BLE bond log (4 KiB) |
 
-The credential store uses the shared `librekey-store` two-bank format: 2 banks
-× 16 pages × 256 B = 4 KiB each plus a 16-page (4 KiB) hot log = 12 KiB; each
-bank and the hot log are exactly one 4 KiB sector, so `HwFlash` erases the
-inactive bank's sector per page-erase request (only the inactive bank is ever
-erased, so the active snapshot stays intact). The remaining 4 KiB sector
-(offset 12 KiB) is the BLE bond log (see above). The board places one
-`FlashRegion` in a `RefCell` and hands the store and the BLE stack two
-`HwFlash` views with disjoint base offsets (0 and 12 KiB), so both share the
-same partition without touching each other's sectors. The board init requires
-the partition to be at least 16 KiB. The largest image (C5/C61) is ~700 KiB,
+The credential store uses the shared `librekey-store` format: 2 snapshot banks
+× 16 pages × 256 B = 4 KiB each, a 16-page (4 KiB) hot log, and 2 large-blob
+banks × 16 pages = 4 KiB each, 20 KiB total; each bank, the hot log and the
+blob banks are exactly one 4 KiB sector, so `HwFlash` erases the target
+sector per page-erase request (only the inactive bank/region is ever erased,
+so the active state stays intact). The remaining 4 KiB sector (offset 20 KiB)
+is the BLE bond log (see above). The board places one `FlashRegion` in a
+`RefCell` and hands the store and the BLE stack two `HwFlash` views with
+disjoint base offsets (0 and 20 KiB), so both share the same partition without
+touching each other's sectors. The board init requires the partition to be at
+least 24 KiB. The largest image (C5/C61) is ~700 KiB,
 well inside the 1.8125 MiB `factory` slot.
 
 ## Build and flash
@@ -587,7 +588,7 @@ only.
 Default board profile (`boards/esp32p4-devkit.kdl`): confirm/BOOT on GPIO35
 (active low, common on ESP32-P4 devkits), status LED on GPIO2 (active high —
 adjust the KDL profile if your board differs), no console, pairing `none`,
-12 KiB credential store + 4 KiB spare sector. The dedicated USB FS pins are
+20 KiB credential store + 4 KiB spare sector. The dedicated USB FS pins are
 GPIO26 (D−) / GPIO27 (D+); there is no USB Serial/JTAG console on the P4.
 
 ```sh

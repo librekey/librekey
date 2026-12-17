@@ -55,6 +55,7 @@ trait PageFlash {
     // Optional geometry / erase granularity:
     const BANK_PAGES: usize = 16; // override for tighter flash (CH32V203: 14)
     const HOT_PAGES: usize = 16;  // override for tighter flash (CH32V203: 2)
+    const LARGE_BLOB_BANK_PAGES: usize = 16; // 0 = no dedicated blob region (embedded v6)
     fn bank_offset(&self, bank: usize) -> usize { bank * Self::BANK_PAGES * 256 }
     fn hot_offset(&self) -> usize { BANKS * Self::BANK_PAGES * 256 }
     fn erase_size(&self) -> usize { 256 }
@@ -62,15 +63,20 @@ trait PageFlash {
 ```
 
 Constants to adapt: `BANK_PAGES` (16 default, 14 on CH32V203),
-`HOT_PAGES` (16 default, 2 on CH32V203), `STORE_BYTES` (12 KiB default,
-7.5 KiB on CH32V203), `FLASH_BYTES` (chip flash size), `is_erased()` (erased
-word pattern: `0xFFFFFFFF`, `0xE339E339` for CH32V203) and the store offset
-inside flash. The store logic is host-testable with a fake flash; port its
-unit tests too.
+`HOT_PAGES` (16 default, 2 on CH32V203), `LARGE_BLOB_BANK_PAGES` (16 default,
+0 on CH32V203/STM32F411), `STORE_BYTES` (20 KiB default, 7.5 KiB on CH32V203,
+12 KiB logical on STM32F411), `FLASH_BYTES` (chip flash size), `is_erased()`
+(erased word pattern: `0xFFFFFFFF`, `0xE339E339` for CH32V203) and the store
+offset inside flash. The store logic is host-testable with a fake flash; port
+its unit tests too.
 
-`BANK_PAGES * 240` is the snapshot capacity and must be ≥ `MAX_STATE_LEN`
-(3314); two banks are required for atomic bank switching, plus `HOT_PAGES`
-erase-unit-isolated pages for the hot metadata log. Erase granularity
+`BANK_PAGES * 240` is the snapshot capacity: with a dedicated blob region it
+must be ≥ `MAX_STATE_SNAPSHOT_LEN` (2288), otherwise ≥ `MAX_STATE_LEN`
+(3314). Two banks are required for atomic bank switching, plus `HOT_PAGES`
+erase-unit-isolated pages for the hot metadata log. `LARGE_BLOB_BANK_PAGES`
+> 0 adds two ping-pong blob banks after the hot region (each at least 5 pages
+so 1024 bytes + framing fit, and each isolated in its own erase units);
+setting it to 0 keeps the large-blob array embedded in the v6 snapshot. Erase granularity
 is handled by the two optional methods:
 
 * `erase(offset)` must erase the whole erase unit containing `offset`, and
@@ -92,9 +98,10 @@ Examples: `chips/stm32f4/src/hw.rs` (`bank_offset = bank * 128 KiB`,
 ## 2. Board crate and Platform
 
 `librekey-core` now talks to hardware through two traits:
-`Rng` (`fill_random`) and `UiPlatform` (`set_prompt`, `poll_user`,
-`transport_mask`); a type implementing both automatically satisfies the
-combined `Platform` bound. Do **not** implement the prompt
+`Rng` (`fill_random`), `PromptSink` (`set_prompt`), `UserInput`
+(`poll_user`) and `UiPlatform: PromptSink + UserInput` (`transport_mask`,
+`set_time`); a type implementing `Rng + UiPlatform` satisfies the combined
+`Platform` bound. Do **not** implement the prompt
 state machine from scratch: `crates/librekey-board` provides two generic
 platforms on top of small peripheral traits, and a new port is expected to be a
 thin `boards/<name>` crate that wires pins and drivers:
@@ -169,7 +176,7 @@ loop {
 
 Keep the credential store out of the linker's code region. The CH32V203 and
 RP2040 `build.rs` files render `memory.x` with the code region shortened by
-12 KiB default (`RP2040` also reserves the 256-byte `BOOT2` region and links
+20 KiB default (`RP2040` also reserves the 256-byte `BOOT2` region and links
 `link-rp.x`); STM32F411 reserves flash sectors 5/6/7 (384 KiB) and links a
 128 KiB `FLASH` region (sectors 0..4). For a new chip:
 

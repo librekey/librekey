@@ -49,16 +49,24 @@ Snapshot semantics:
   `clear_hot()` — optional hot-metadata log (12-byte record: global sign
   counter, PIN retries, snapshot epoch; default no-op/`false` for stores that
   only support full snapshots).
-* `wipe()` — factory reset (including the hot log).
+* `supports_large_blobs()`, `commit_large_blob(&[u8])`, `read_large_blob(&mut [u8])`
+  — optional dedicated region for the CTAP large-blob array (default
+  `false`/unsupported for flash geometries without a spare erase unit).
+* `wipe()` — factory reset (including the hot log and large-blob region).
 
-The core serializes the whole state (epoch, device key, PIN hash/retries, up to
-`MAX_CREDENTIALS` = 8 stored discoverable credentials, sequence counter,
-large-blob array) into a single snapshot of at most `MAX_STATE_LEN = 3314`
-bytes. The header is `LKS` + a format version byte (currently 6); the loader
-also accepts the legacy `LKS5` header (identical body layout) and the next
-full commit rewrites it as the current version. Cold state changes go through `State::commit` via
+The core serializes the credential state (epoch, device key, PIN hash/retries,
+up to `MAX_CREDENTIALS` = 8 stored discoverable credentials, sequence counter)
+into a v7 snapshot of at most `MAX_STATE_SNAPSHOT_LEN = 2288` bytes. The
+large-blob array lives in a separate `LargeBlob` value outside `State`: when
+`Storage::supports_large_blobs()` is true the v7 snapshot omits it and it is
+committed through the dedicated two-bank region; otherwise the legacy v6
+layout (`LKS\x06`, body + `large_blob_len u16 | large_blob`, max
+`MAX_STATE_LEN = 3314`) is still written. The loader accepts v7, v6 and the
+older `LKS5` header (identical body layout to v6); loading a v6/v5 snapshot on
+split-capable storage migrates the blob on the next full commit (blob first,
+then v7 snapshot). Cold state changes go through `State::commit` via
 `Authenticator::commit_state_changes` (transactional: on commit failure the
-in-memory state reloads from flash). Frequent small changes (global sign
+in-memory state reloads from flash, including the large-blob array). Frequent small changes (global sign
 counter, PIN retries) append a 12-byte hot record through `persist_hot()`
 instead of rewriting the snapshot; the record is tagged with the snapshot
 `epoch`, folded into a full commit when the hot log fills, and stale epochs
@@ -70,11 +78,16 @@ counter yet (see `docs/security-limitations.md`). `FlashStore` in
 `crates/librekey-store` implements these semantics on a two-bank append log
 plus hot log (shared by all flash-backed chips; `chips/ch32v203/src/store.rs`,
 `chips/esp32/src/store.rs`, `chips/stm32f4/src/store.rs` and
-`chips/rp/src/store.rs` are thin geometry shims). Default geometry is 12 KiB:
-two 16-page snapshot banks (4 KiB each) plus a 16-page hot log (4 KiB);
-`PageFlash::BANK_PAGES` / `HOT_PAGES` let a chip override the geometry
-(CH32V203 uses 14-page banks + 2 hot pages = 7.5 KiB to fit its tight code
-region). See `docs/ch32v203.md` for the on-flash format.
+`chips/rp/src/store.rs` are thin geometry shims). Default geometry is 20 KiB:
+two 16-page snapshot banks (4 KiB each), a 16-page hot log (4 KiB) and two
+16-page large-blob banks (4 KiB each). `PageFlash::BANK_PAGES`, `HOT_PAGES`
+and `LARGE_BLOB_BANK_PAGES` let a chip override the geometry; setting
+`LARGE_BLOB_BANK_PAGES = 0` disables the dedicated region and keeps the blob
+embedded in v6. CH32V203 uses 14-page banks + 2 hot pages = 7.5 KiB embedded
+(its code region cannot absorb the extra split path), STM32F411 keeps the
+12 KiB embedded layout because all three spare 128 KiB sectors are already
+used, and RP2040/RP2350/ESP32 use the 20 KiB split layout. See
+`docs/ch32v203.md` for the on-flash format.
 
 `PageFlash` (the hardware seam under `FlashStore`) is ISA-agnostic and models
 two flash-family differences explicitly:
@@ -86,8 +99,9 @@ two flash-family differences explicitly:
   space (default contiguous by `BANK_PAGES * 256`); STM32F4 overrides it to
   put bank 0 and bank 1 at the start of two separate 128 KiB sectors, because
   two banks may never share an erase unit (erasing the inactive bank must not
-  touch the active snapshot). `hot_offset()` places the hot log in its own
-  erase unit(s); `BANK_PAGES` / `HOT_PAGES` may be overridden per chip.
+  touch the active snapshot). `hot_offset()` and `large_blob_bank_offset(bank)` place the hot log and the
+  two large-blob banks in their own erase units; `BANK_PAGES`, `HOT_PAGES` and
+  `LARGE_BLOB_BANK_PAGES` may be overridden per chip.
 
 ### Board layer (`librekey-board` + `boards/*`)
 
@@ -115,9 +129,10 @@ wiring, not new logic:
   PeripheralsInfo, storage: StorageInfo }` — static metadata (display kind,
   keypad/buttons/led/fingerprint/console flags, `usb_hid`/`ble` transports,
   hardware-RNG flag, flash size, storage kind/capacity);
-* reusable **board platforms** implementing `core::platform::Rng` and
-  `core::platform::UiPlatform` (together forming the blanket `Platform`
-  bound) on top of those traits:
+* reusable **board platforms** implementing `core::platform::Rng`,
+  `PromptSink` (output/rendering), `UserInput` (polling semantic events) and
+  `UiPlatform: PromptSink + UserInput` (transport/time metadata) — together
+  forming the blanket `Platform` bound:
   * `ButtonPlatform<R, B, F = NoFingerprint>` — headless boards: single
     confirm button (short press = Confirm, optional fingerprint), idle press
     sets a discovery request, PIN prompts are not answered;
@@ -126,7 +141,10 @@ wiring, not new logic:
     including owned prompt copy, PIN entry/cancel, settings menu (`Change PIN`,
     `Unpair BLE`, `Factory reset` with confirmation, `Back`), toasts, screen
     renderer and LED patterns
-    (`Off/Solid/SlowBlink 400 ms/FastBlink 120 ms`, WINK 80 ms). The loop calls
+    (`Off/Solid/SlowBlink 400 ms/FastBlink 120 ms`, WINK 80 ms). Rendering
+    peripherals, framebuffer, redraw generation and retry state live in a
+    separate `UiRenderer<D, L>` so keypad/button input polling stays independent
+    of display code. The loop calls
     `set_time(now)` before `Router::tick`/`on_report` and `present(now, wink)`
     once per iteration; `present` flushes the display only when the UI
     generation changed (1 s retry after a failed flush).
@@ -147,28 +165,30 @@ files via the CLI. USB boards also share `crates/librekey-usb`
 supply pins, drivers and the post-init hook. ESP32-P4's `esp-hal` 1.3 USB OTG
 driver implements `embassy-usb-driver` 0.3, so `librekey-usb` also exposes
 `next` (feature `usb-next`, `embassy-usb` 0.7). Both wrappers expand the same
-`ctaphid_loop!` macro (packet queue, 5 ms tick, response drain), so only the
-descriptor-builder glue differs between the two embassy-usb versions.
+macros: `usb_config!` (device descriptor fields), `declare_transport_buffers!`,
+`ctaphid_hid_config!` (only the 0.7 `interface_name` field differs) and
+`ctaphid_run!`/`ctaphid_loop!` (builder, HID function, packet queue, 5 ms tick,
+response drain). Neither embassy-usb version maintains its own glue copy.
 
 | Board crate | Chip crate | Wires | Board platform | Firmware |
 | --- | --- | --- | --- | --- |
 | `librekey-board-ch32v203-ref` | `librekey-ch32v203` (`ch32-hal`) | 128 KiB internal flash (7.5 KiB compact credential store at the top: 14-page banks + 2 hot pages), ADC-noise-seeded `Entropy`, 4×3 keypad PC0..PC3 × PC4..PC6, buttons PA0/PA2, SSD1306 OLED I2C1 PB8/PB9, LED PC13 | `KeypadOledPlatform` | `firmware/ch32v203` adds USB HID |
-| `librekey-board-esp32-devkit` | `librekey-esp32` (`esp-hal` 1.3, feature `esp32c2/c3/c5/c6/c61/h2/s3` + `board-*` profiles) | 12 KiB store in the 16 KiB `storage` flash partition (`FlashRegion`, + 4 KiB BLE bond log), hardware RNG; wiring generated from `boards/*.kdl`: BOOT pin/polarity, console, optional status LEDs, flash mode, `BOARD_INFO`/`READY_BANNER` | `ButtonPlatform` | `firmware/esp32` adds native BLE; `Esp32DevkitBoard::new(peripherals)` returns `BT`/`TIMG0` so main is chip-independent |
-| `librekey-board-stm32f411-blackpill` | `librekey-stm32f4` (`embassy-stm32` 0.6) | 12 KiB logical store at the start of flash sectors 5/6/7 (two 128 KiB bank sectors + one 128 KiB hot-log sector), UID+jitter DRBG (`Entropy`), KEY button PA0, LED PC13 | `ButtonPlatform` | `firmware/stm32f411` adds USB OTG FS HID (PA11/PA12) |
-| `librekey-board-rp2040-pico` | `librekey-rp` (`embassy-rp` 0.10) | 12 KiB store in the top of the 2 MiB QSPI flash (three 4 KiB sectors: two banks + hot log), flash-UID+JEDEC+jitter DRBG (`Entropy`), confirm button GPIO15, LED GPIO25 | `ButtonPlatform` | `firmware/rp2040` adds USB device HID |
-| `librekey-board-rp2350-pico` | `librekey-rp2350` (`embassy-rp` 0.10, `rp235xa`) | 12 KiB store in the top of the 4 MiB QSPI flash on the Pico 2 (three 4 KiB sectors), hardware TRNG (`Entropy`), KDL-generated `BOARD_INFO`/pins, confirm button GPIO15, LED GPIO25 | `ButtonPlatform` | `firmware/rp2350` adds USB device HID via `librekey-usb`; IMAGE_DEF block + aligned vector table for the RP2350 bootrom |
-| `librekey-board-esp32p4-devkit` | `librekey-esp32p4` (`esp-hal` 1.3, dual-core RV32IMAFC) | 12 KiB store in a 16 KiB `storage` flash partition (custom `0x40/0x00`), hardware RNG, KDL-generated `BOARD_INFO`/pins, confirm button GPIO35 (active low), status LED GPIO2; returns `USB_FS` + GPIO26/27 | `ButtonPlatform` | `firmware/esp32p4` adds USB HID via `Usb::new_fs` + esp-hal OTG driver + `librekey-usb::next` |
+| `librekey-board-esp32-devkit` | `librekey-esp32` (`esp-hal` 1.3, feature `esp32c2/c3/c5/c6/c61/h2/s3` + `board-*` profiles) | 20 KiB store in the 24 KiB `storage` flash partition (`FlashRegion`, + 4 KiB BLE bond log), hardware RNG; wiring generated from `boards/*.kdl`: BOOT pin/polarity, console, optional status LEDs, flash mode, `BOARD_INFO`/`READY_BANNER` | `ButtonPlatform` | `firmware/esp32` adds native BLE; `Esp32DevkitBoard::new(peripherals)` returns `BT`/`TIMG0` so main is chip-independent |
+| `librekey-board-stm32f411-blackpill` | `librekey-stm32f4` (`embassy-stm32` 0.6) | 12 KiB logical embedded store at the start of flash sectors 5/6/7 (two 128 KiB bank sectors + one 128 KiB hot-log sector; no spare sector for a dedicated large-blob region), UID+jitter DRBG (`Entropy`), KEY button PA0, LED PC13 | `ButtonPlatform` | `firmware/stm32f411` adds USB OTG FS HID (PA11/PA12) |
+| `librekey-board-rp2040-pico` | `librekey-rp` (`embassy-rp` 0.10) | 20 KiB store in the top of the 2 MiB QSPI flash (five 4 KiB sectors: two banks + hot log + two large-blob banks), flash-UID+JEDEC+jitter DRBG (`Entropy`), confirm button GPIO15, LED GPIO25 | `ButtonPlatform` | `firmware/rp2040` adds USB device HID |
+| `librekey-board-rp2350-pico` | `librekey-rp2350` (`embassy-rp` 0.10, `rp235xa`) | 20 KiB store in the top of the 4 MiB QSPI flash on the Pico 2 (five 4 KiB sectors), hardware TRNG (`Entropy`), KDL-generated `BOARD_INFO`/pins, confirm button GPIO15, LED GPIO25 | `ButtonPlatform` | `firmware/rp2350` adds USB device HID via `librekey-usb`; IMAGE_DEF block + aligned vector table for the RP2350 bootrom |
+| `librekey-board-esp32p4-devkit` | `librekey-esp32p4` (`esp-hal` 1.3, dual-core RV32IMAFC) | 20 KiB store in a 24 KiB `storage` flash partition (custom `0x40/0x00`), hardware RNG, KDL-generated `BOARD_INFO`/pins, confirm button GPIO35 (active low), status LED GPIO2; returns `USB_FS` + GPIO26/27 | `ButtonPlatform` | `firmware/esp32p4` adds USB HID via `Usb::new_fs` + esp-hal OTG driver + `librekey-usb::next` |
 
 ### Chip ports
 
 | Crate | Chip | Transport | Notes |
 | --- | --- | --- | --- |
-| `chips/ch32v203` + `boards/ch32v203-ref` + `firmware/ch32v203` | WCH CH32V203RBT6 (RV32IMAC, 128 KiB flash) | USB HID (`embassy-usb` + `ch32-hal`) | board crate owns store + keypad/OLED/LED platform; firmware only adds USB HID; onboard PIN (`librekey-ui`), 7.5 KiB compact credential store (2 banks × 14 pages + 2 hot pages, LKS v6 state) |
+| `chips/ch32v203` + `boards/ch32v203-ref` + `firmware/ch32v203` | WCH CH32V203RBT6 (RV32IMAC, 128 KiB flash) | USB HID (`embassy-usb` + `ch32-hal`) | board crate owns store + keypad/OLED/LED platform; firmware only adds USB HID; onboard PIN (`librekey-ui`), 7.5 KiB compact credential store (2 banks × 14 pages + 2 hot pages, embedded LKS v6 state) |
 | `chips/esp32` + `boards/esp32-devkit` + `firmware/esp32` | Espressif ESP32 BLE family: RISC-V C2 (RV32IMC, UART0 console), C3 (RV32IMC), C5/C6/C61/H2 (RV32IMAC), Xtensa LX7 S3 (`xtensa-esp32s3-none-elf`, USB Serial/JTAG GPIO20/19, BOOT GPIO0), BLE 5.x | BLE FIDO CTAP2 GATT service (`0xFFFD`) via `esp-radio` BLE controller + `trouble-host` 0.8; USB Serial/JTAG console (UART0 on C2; USB Serial/JTAG + UART0 mirror on C3) | one chip feature selects the HAL/bootloader/DMA/radio features and pin map; board crate owns partition lookup + store + per-chip BOOT platform + console and hands `BT`/`TIMG0` back to the chip-independent firmware; `NativeBle: BleBackend` + `BleSecurityPolicy`; shared `librekey-store`, hardware RNG; see `docs/esp32.md` |
 | `chips/stm32f4` + `boards/stm32f411-blackpill` + `firmware/stm32f411` | ST STM32F411CE (ARM Cortex-M4F, 512 KiB flash, 128 KiB SRAM, USB OTG FS) | USB HID (`embassy-usb` + `embassy-stm32` OTG FS driver, PA11/PA12) | first ARM port; store banks in separate 128 KiB sectors 5/6 plus hot log in sector 7 (`bank_offset` + `erase_size`), UID+jitter DRBG (no hardware TRNG on F411), `ButtonPlatform`; see `docs/stm32f411.md` |
-| `chips/rp` + `boards/rp2040-pico` + `firmware/rp2040` | Raspberry Pi RP2040 (ARM Cortex-M0+, 264 KiB SRAM, 2 MiB QSPI flash, USB device) | USB HID (`embassy-usb` + `embassy-rp` USB driver) | store in top 12 KiB of QSPI flash (4 KiB sectors: two banks + hot log), flash-UID+JEDEC+jitter DRBG (no hardware TRNG on RP2040), `ButtonPlatform`; see `docs/rp2040.md` |
-| `chips/rp2350` + `boards/rp2350-pico` + `firmware/rp2350` | Raspberry Pi RP2350A (ARM Cortex-M33, 520 KiB SRAM, 4 MiB QSPI flash, USB device, hardware TRNG) | USB HID (`librekey-usb` + `embassy-usb` + `embassy-rp` USB driver) | store in top 12 KiB of 4 MiB QSPI flash, hardware TRNG (`embassy-rp::trng`), 512-byte-aligned vector table after the bootrom IMAGE_DEF `.start_block`, `ButtonPlatform`; Pico 2 profile selected from KDL |
-| `chips/esp32p4` + `boards/esp32p4-devkit` + `firmware/esp32p4` | Espressif ESP32-P4 (dual-core RV32IMAFC, 768 KiB SRAM, USB 2.0 OTG, hardware RNG, no BLE radio) | USB HID (`librekey-usb::next` + `embassy-usb` 0.7 + `esp-hal` 1.3 USB OTG driver, GPIO26/27) | store in the 16 KiB `storage` flash partition (4 KiB sectors, 12 KiB + spare), hardware RNG (`esp-hal::rng::Rng`), `ButtonPlatform`, KDL-generated `BOARD_INFO`/pins; see `docs/esp32.md` |
+| `chips/rp` + `boards/rp2040-pico` + `firmware/rp2040` | Raspberry Pi RP2040 (ARM Cortex-M0+, 264 KiB SRAM, 2 MiB QSPI flash, USB device) | USB HID (`embassy-usb` + `embassy-rp` USB driver) | store in top 20 KiB of QSPI flash (4 KiB sectors: two banks + hot log + two large-blob banks), flash-UID+JEDEC+jitter DRBG (no hardware TRNG on RP2040), `ButtonPlatform`; see `docs/rp2040.md` |
+| `chips/rp2350` + `boards/rp2350-pico` + `firmware/rp2350` | Raspberry Pi RP2350A (ARM Cortex-M33, 520 KiB SRAM, 4 MiB QSPI flash, USB device, hardware TRNG) | USB HID (`librekey-usb` + `embassy-usb` + `embassy-rp` USB driver) | store in top 20 KiB of 4 MiB QSPI flash, hardware TRNG (`embassy-rp::trng`), 512-byte-aligned vector table after the bootrom IMAGE_DEF `.start_block`, `ButtonPlatform`; Pico 2 profile selected from KDL |
+| `chips/esp32p4` + `boards/esp32p4-devkit` + `firmware/esp32p4` | Espressif ESP32-P4 (dual-core RV32IMAFC, 768 KiB SRAM, USB 2.0 OTG, hardware RNG, no BLE radio) | USB HID (`librekey-usb::next` + `embassy-usb` 0.7 + `esp-hal` 1.3 USB OTG driver, GPIO26/27) | store in the 24 KiB `storage` flash partition (4 KiB sectors, 20 KiB + 4 KiB spare), hardware RNG (`esp-hal::rng::Rng`), `ButtonPlatform`, KDL-generated `BOARD_INFO`/pins; see `docs/esp32.md` |
 
 RP2040 and RP2350 share their `embassy-rp` QSPI flash-to-`PageFlash` glue in
 `chips/rp-common` (`HwFlash<FLASH_BYTES, STORE_OFFSET, SECTOR_SIZE>`); only the
@@ -282,11 +302,11 @@ Credential model (current implementation):
 
 ### State snapshot format (`state.rs`)
 
-Header `"LKS"` + format version byte (currently `6`), all integers big-endian;
+Header `"LKS"` + format version byte (currently `7`), all integers big-endian;
 every full commit bumps `epoch`:
 
 ```
-"LKS" + version 6 | epoch u32 | device_key 32 | pin_set u8 | pin_retries u8 | uv_mode u8 | next_seq u32 | cred_count u8
+"LKS" + version 7 | epoch u32 | device_key 32 | pin_set u8 | pin_retries u8 | uv_mode u8 | next_seq u32 | cred_count u8
 | min_pin_length u8 | pin_len_codepoints u8 | flags u8 | global_sign_count u32
 | rp_count u8 | rp_hashes[32 x rp_count]
 [pin_hash 16 B if pin_set]
@@ -295,8 +315,14 @@ cred_count x {
   user_id_len u8 | user_id | user_name_len u8 | user_name | user_display_len u8 | user_display
   cred_blob_len u8 | cred_blob
 }
-large_blob_len u16 | large_blob
 ```
+
+Legacy v6 (`"LKS\x06"`) and v5 (`"LKS5"`) append `large_blob_len u16 |
+large_blob` and are used only when the storage has no dedicated large-blob
+region. On split storage the blob is a standalone page record written
+ping-pong into two banks (same `LK` page header + CRC32, magic/seq namespace
+separate by region), so updating largeBlobs never rewrites credentials and
+credential commits never carry the 1 KiB array.
 
 Hot record (12 bytes, little-endian):
 `global_sign_count u32 | pin_retries u8 | reserved [3] | epoch u32`.
@@ -307,9 +333,10 @@ when no erased page remains `write_hot` returns `StorageError::Full` and the
 core performs a full commit, then clears the hot region.
 
 Format changes bump the version byte. The loader keeps an explicit path for
-older headers: the legacy `LKS5` snapshot (same body layout as v6) is accepted
-and rewritten as v6 on the next full commit, so a firmware update does not
-lock or wipe credentials/PIN merely because the header changed. A future layout
+older headers: v6/v5 snapshots are accepted and migrated to v7 + dedicated
+blob region on split storage (or rewritten as v6 on embedded storage) on the
+next full commit, so a firmware update does not lock or wipe
+credentials/PIN/blob merely because the header changed. A future layout
 change must add its own decode/migration arm instead of reusing the new parser;
 unknown headers remain `Corrupt` and lock the device until reset.
 

@@ -22,7 +22,8 @@
 //! pages (with retry on bus failure).
 
 use librekey_core::platform::{
-    Operation, PinBuffer, PinInput, PinPurpose, Prompt, Rng, TransportId, UiPlatform, UserEvent,
+    Operation, PinBuffer, PinInput, PinPurpose, Prompt, PromptSink, Rng, TransportId, UiPlatform,
+    UserEvent, UserInput,
 };
 use librekey_core::ui::{self, LedMode, UiProfile, UiView};
 use librekey_ui::{
@@ -145,15 +146,88 @@ struct Message {
     until_ms: u64,
 }
 
+/// Display/LED renderer extracted from [`KeypadOledPlatform`].
+///
+/// Owns the output peripherals, the framebuffer and the redraw scheduling
+/// state, but no input state. `KeypadOledPlatform` feeds it the current UI
+/// model and treats keypad/button polling as a separate responsibility.
+struct UiRenderer<D, L> {
+    display: D,
+    led: L,
+    generation: u32,
+    drawn_generation: u32,
+    fb: DisplayBuffer,
+    pending_draw: bool,
+    retry_at: u64,
+}
+
+impl<D: Display, L: Led> UiRenderer<D, L> {
+    fn new(display: D, led: L) -> Self {
+        Self {
+            display,
+            led,
+            generation: 0,
+            drawn_generation: u32::MAX,
+            fb: DisplayBuffer::new(),
+            pending_draw: false,
+            retry_at: 0,
+        }
+    }
+
+    fn generation(&self) -> u32 {
+        self.generation
+    }
+
+    fn mark_dirty(&mut self) {
+        self.generation = self.generation.wrapping_add(1);
+    }
+
+    /// Drive the LED and flush the display when the UI generation changed or
+    /// a failed flush is due for retry. `draw` fills the framebuffer from the
+    /// platform's current UI model.
+    fn present(
+        &mut self,
+        now_ms: u64,
+        wink: bool,
+        led_mode: LedMode,
+        draw: impl FnOnce(&mut DisplayBuffer, u64),
+    ) {
+        let on = if wink {
+            librekey_core::time::blink_even(now_ms, 80)
+        } else {
+            match led_mode {
+                LedMode::Off => false,
+                LedMode::Solid => true,
+                LedMode::SlowBlink => librekey_core::time::blink_even(now_ms, 400),
+                LedMode::FastBlink => librekey_core::time::blink_even(now_ms, 120),
+            }
+        };
+        self.led.set(on);
+
+        let due = self.generation != self.drawn_generation
+            || (self.pending_draw && now_ms >= self.retry_at);
+        if due {
+            draw(&mut self.fb, now_ms);
+            match self.display.flush(&self.fb) {
+                Ok(()) => self.pending_draw = false,
+                Err(()) => {
+                    self.pending_draw = true;
+                    self.retry_at = now_ms.saturating_add(DISPLAY_RETRY_MS);
+                }
+            }
+            self.drawn_generation = self.generation;
+        }
+    }
+}
+
 /// Board platform built from a random source and the board's input, display,
 /// LED and (optional) fingerprint peripherals.
 pub struct KeypadOledPlatform<R, B, K, D, L, F = NoFingerprint> {
     random: R,
     buttons: B,
     keypad: K,
-    display: D,
-    led: L,
     fingerprint: F,
+    renderer: UiRenderer<D, L>,
     time_ms: u64,
     scanner: KeypadScanner,
     confirm_down: bool,
@@ -167,11 +241,6 @@ pub struct KeypadOledPlatform<R, B, K, D, L, F = NoFingerprint> {
     menu_action: Option<MenuAction>,
     lang: Lang,
     message: Option<Message>,
-    generation: u32,
-    drawn_generation: u32,
-    fb: DisplayBuffer,
-    pending_draw: bool,
-    retry_at: u64,
 }
 
 fn copy_str<const N: usize>(dst: &mut [u8; N], src: Option<&str>) -> u8 {
@@ -322,9 +391,8 @@ where
             random,
             buttons,
             keypad,
-            display,
-            led,
             fingerprint,
+            renderer: UiRenderer::new(display, led),
             time_ms: 0,
             scanner: KeypadScanner::new(),
             confirm_down: false,
@@ -338,11 +406,6 @@ where
             menu_action: None,
             lang: Lang::En,
             message: None,
-            generation: 0,
-            drawn_generation: u32::MAX,
-            fb: DisplayBuffer::new(),
-            pending_draw: false,
-            retry_at: 0,
         }
     }
 
@@ -354,12 +417,12 @@ where
     }
 
     fn bump(&mut self) {
-        self.generation = self.generation.wrapping_add(1);
+        self.renderer.mark_dirty();
     }
 
     /// Monotonic counter bumped whenever the screen content may have changed.
     pub fn ui_generation(&self) -> u32 {
-        self.generation
+        self.renderer.generation()
     }
 
     /// Currently visible toast at `now_ms`, if any.
@@ -439,52 +502,29 @@ where
     /// failed flush is due for retry.
     pub fn present(&mut self, now_ms: u64, wink: bool) {
         self.time_ms = now_ms;
-        let on = if wink {
-            librekey_core::time::blink_even(now_ms, 80)
-        } else {
-            match self.led_mode() {
-                LedMode::Off => false,
-                LedMode::Solid => true,
-                LedMode::SlowBlink => librekey_core::time::blink_even(now_ms, 400),
-                LedMode::FastBlink => librekey_core::time::blink_even(now_ms, 120),
-            }
-        };
-        self.led.set(on);
-
-        let due = self.generation != self.drawn_generation
-            || (self.pending_draw && now_ms >= self.retry_at);
-        if due {
-            {
-                let Self {
-                    fb,
-                    prompt,
-                    menu,
-                    pin_entry,
-                    pin_notice,
-                    message,
-                    lang,
-                    ..
-                } = self;
-                render_state(
-                    fb,
-                    prompt,
-                    menu,
-                    pin_entry,
-                    *pin_notice,
-                    *message,
-                    now_ms,
-                    *lang,
-                );
-            }
-            match self.display.flush(&self.fb) {
-                Ok(()) => self.pending_draw = false,
-                Err(()) => {
-                    self.pending_draw = true;
-                    self.retry_at = now_ms.saturating_add(DISPLAY_RETRY_MS);
-                }
-            }
-            self.drawn_generation = self.generation;
-        }
+        let led_mode = self.led_mode();
+        let Self {
+            renderer,
+            prompt,
+            menu,
+            pin_entry,
+            pin_notice,
+            message,
+            lang,
+            ..
+        } = self;
+        renderer.present(now_ms, wink, led_mode, |fb, now_ms| {
+            render_state(
+                fb,
+                prompt,
+                menu,
+                pin_entry,
+                *pin_notice,
+                *message,
+                now_ms,
+                *lang,
+            );
+        });
     }
 
     fn set_prompt_impl(&mut self, prompt: Prompt<'_>) {
@@ -748,7 +788,7 @@ where
     }
 }
 
-impl<R, B, K, D, L, F> UiPlatform for KeypadOledPlatform<R, B, K, D, L, F>
+impl<R, B, K, D, L, F> PromptSink for KeypadOledPlatform<R, B, K, D, L, F>
 where
     R: RandomSource,
     B: Buttons,
@@ -760,11 +800,31 @@ where
     fn set_prompt(&mut self, prompt: Prompt<'_>) {
         self.set_prompt_impl(prompt);
     }
+}
 
+impl<R, B, K, D, L, F> UserInput for KeypadOledPlatform<R, B, K, D, L, F>
+where
+    R: RandomSource,
+    B: Buttons,
+    K: KeyMatrix,
+    D: Display,
+    L: Led,
+    F: Fingerprint,
+{
     fn poll_user(&mut self) -> UserEvent {
         self.poll(self.time_ms)
     }
+}
 
+impl<R, B, K, D, L, F> UiPlatform for KeypadOledPlatform<R, B, K, D, L, F>
+where
+    R: RandomSource,
+    B: Buttons,
+    K: KeyMatrix,
+    D: Display,
+    L: Led,
+    F: Fingerprint,
+{
     fn set_time(&mut self, now_ms: u64) {
         KeypadOledPlatform::set_time(self, now_ms);
     }

@@ -20,11 +20,7 @@ use embassy_futures::select::{Either, select};
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel::Channel;
 use embassy_time::{Duration, Instant, Ticker};
-use embassy_usb::Builder;
-use embassy_usb::class::hid::device::{
-    Config as HidConfig, HidReaderWriter, ReadError, State as HidState,
-};
-use embassy_usb::class::hid::{HidBootProtocol, HidSubclass};
+use embassy_usb::class::hid::device::{ReadError, State as HidState};
 use embassy_usb::driver::{Driver, EndpointError};
 use librekey_core::authenticator::HID_PACKET_SIZE;
 use librekey_core::platform::{Platform, TransportId};
@@ -41,13 +37,17 @@ pub struct UsbIdentity {
     pub max_power_ma: u16,
 }
 
-impl UsbIdentity {
-    /// Build the embassy-usb device configuration for a CTAPHID HID device.
-    pub fn usb_config(&self) -> embassy_usb::Config<'static> {
-        let mut cfg = embassy_usb::Config::new(self.vid, self.pid);
-        cfg.manufacturer = Some(self.manufacturer);
-        cfg.product = Some(self.product);
-        cfg.max_power = self.max_power_ma;
+/// Build the embassy-usb device configuration from a [`UsbIdentity`].
+///
+/// Expanded with the crate that owns the `Config` type (`embassy_usb` 0.6 or
+/// `embassy_usb_next` 0.7) so both versions share one set of descriptor
+/// fields and cannot drift apart.
+macro_rules! usb_config {
+    ($usb:ident, $identity:ident) => {{
+        let mut cfg = $usb::Config::new($identity.vid, $identity.pid);
+        cfg.manufacturer = Some($identity.manufacturer);
+        cfg.product = Some($identity.product);
+        cfg.max_power = $identity.max_power_ma;
         cfg.max_packet_size_0 = 64;
         // Class is defined at the interface level by the HID function.
         cfg.device_class = 0x00;
@@ -55,37 +55,54 @@ impl UsbIdentity {
         cfg.device_protocol = 0x00;
         cfg.composite_with_iads = false;
         cfg
+    }};
+}
+
+impl UsbIdentity {
+    /// Build the embassy-usb device configuration for a CTAPHID HID device.
+    pub fn usb_config(&self) -> embassy_usb::Config<'static> {
+        usb_config!(embassy_usb, self)
     }
 }
 
-/// Buffers required for the lifetime of the USB transport.
-///
-/// Declare one `mut TransportBuffers::new()` in the firmware's `main` and
-/// pass it to [`run_ctaphid`]. Keeping the buffers caller-owned lets the
-/// builder borrow them for the driver lifetime without `static mut`.
-pub struct TransportBuffers<'d> {
-    config_descriptor: [u8; 256],
-    bos_descriptor: [u8; 256],
-    control_buf: [u8; 64],
-    hid_state: HidState<'d>,
-}
-
-impl<'d> TransportBuffers<'d> {
-    pub const fn new() -> Self {
-        Self {
-            config_descriptor: [0; 256],
-            bos_descriptor: [0; 256],
-            control_buf: [0; 64],
-            hid_state: HidState::new(),
+/// Declare the caller-owned USB transport buffers for a given embassy-usb
+/// `HidState` type. Both embassy-usb versions use identical buffer sizes; only
+/// the `HidState` type comes from their respective crate.
+macro_rules! declare_transport_buffers {
+    ($hid_state:ident) => {
+        /// Buffers required for the lifetime of the USB transport.
+        ///
+        /// Declare one `mut TransportBuffers::new()` in the firmware's `main`
+        /// and pass it to [`run_ctaphid`]. Keeping the buffers caller-owned
+        /// lets the builder borrow them for the driver lifetime without
+        /// `static mut`.
+        pub struct TransportBuffers<'d> {
+            pub(crate) config_descriptor: [u8; 256],
+            pub(crate) bos_descriptor: [u8; 256],
+            pub(crate) control_buf: [u8; 64],
+            pub(crate) hid_state: $hid_state<'d>,
         }
-    }
+
+        impl<'d> TransportBuffers<'d> {
+            pub const fn new() -> Self {
+                Self {
+                    config_descriptor: [0; 256],
+                    bos_descriptor: [0; 256],
+                    control_buf: [0; 64],
+                    hid_state: $hid_state::new(),
+                }
+            }
+        }
+
+        impl<'d> Default for TransportBuffers<'d> {
+            fn default() -> Self {
+                Self::new()
+            }
+        }
+    };
 }
 
-impl<'d> Default for TransportBuffers<'d> {
-    fn default() -> Self {
-        Self::new()
-    }
-}
+declare_transport_buffers!(HidState);
 
 fn now_ms() -> u64 {
     const TICKS_PER_MS: u32 = (embassy_time::TICK_HZ / 1_000) as u32;
@@ -166,6 +183,75 @@ macro_rules! ctaphid_loop {
     }};
 }
 
+/// HID function configuration shared by both embassy-usb versions. 0.7 adds
+/// `interface_name`; every other descriptor field is identical.
+macro_rules! ctaphid_hid_config {
+    ($usb:ident, v06) => {
+        $usb::class::hid::device::Config {
+            report_descriptor: &librekey_core::usb::HID_REPORT_DESCRIPTOR,
+            request_handler: None,
+            poll_ms: 1,
+            max_packet_size: 64,
+            hid_subclass: $usb::class::hid::HidSubclass::No,
+            hid_boot_protocol: $usb::class::hid::HidBootProtocol::None,
+        }
+    };
+    ($usb:ident, v07) => {
+        $usb::class::hid::device::Config {
+            report_descriptor: &librekey_core::usb::HID_REPORT_DESCRIPTOR,
+            request_handler: None,
+            poll_ms: 1,
+            max_packet_size: 64,
+            hid_subclass: $usb::class::hid::HidSubclass::No,
+            hid_boot_protocol: $usb::class::hid::HidBootProtocol::None,
+            interface_name: None,
+        }
+    };
+}
+
+/// Build the device/HID stack and run the shared CTAPHID loop against the
+/// chosen embassy-usb crate. `$ver` is `v06` or `v07` and only selects the
+/// HID config layout (0.7's extra `interface_name` field).
+macro_rules! ctaphid_run {
+    ($usb:ident, $ver:ident, $driver:ident, $identity:ident, $buffers:ident, $router:ident, $after_event:ident) => {{
+        let TransportBuffers {
+            config_descriptor,
+            bos_descriptor,
+            control_buf,
+            hid_state,
+        } = $buffers;
+
+        let cfg = usb_config!($usb, $identity);
+        let mut builder = $usb::Builder::new(
+            $driver,
+            cfg,
+            config_descriptor,
+            bos_descriptor,
+            &mut [],
+            control_buf,
+        );
+        let hid_config = ctaphid_hid_config!($usb, $ver);
+        let (mut hid_reader, mut hid_writer) = $usb::class::hid::device::HidReaderWriter::<
+            _,
+            HID_PACKET_SIZE,
+            HID_PACKET_SIZE,
+        >::new(&mut builder, hid_state, hid_config)
+        .split();
+        let mut usb = builder.build();
+        let usb_fut = usb.run();
+
+        ctaphid_loop!(
+            usb_fut,
+            hid_reader,
+            hid_writer,
+            $router,
+            $after_event,
+            ReadError,
+            EndpointError
+        );
+    }};
+}
+
 /// Run the CTAPHID USB transport until the futures are cancelled (never).
 ///
 /// `driver` is the chip-specific embassy-usb driver already constructed by
@@ -185,49 +271,14 @@ pub async fn run_ctaphid<'d, D, S, P, F>(
     P: Platform,
     F: FnMut(&mut Router<S, P>, u64),
 {
-    let TransportBuffers {
-        config_descriptor,
-        bos_descriptor,
-        control_buf,
-        hid_state,
-    } = buffers;
-
-    let mut builder = Builder::new(
+    ctaphid_run!(
+        embassy_usb,
+        v06,
         driver,
-        identity.usb_config(),
-        config_descriptor,
-        bos_descriptor,
-        &mut [],
-        control_buf,
-    );
-
-    let hid_config = HidConfig {
-        report_descriptor: &librekey_core::usb::HID_REPORT_DESCRIPTOR,
-        request_handler: None,
-        poll_ms: 1,
-        max_packet_size: 64,
-        hid_subclass: HidSubclass::No,
-        hid_boot_protocol: HidBootProtocol::None,
-    };
-
-    let (mut hid_reader, mut hid_writer) =
-        HidReaderWriter::<_, HID_PACKET_SIZE, HID_PACKET_SIZE>::new(
-            &mut builder,
-            hid_state,
-            hid_config,
-        )
-        .split();
-    let mut usb = builder.build();
-    let usb_fut = usb.run();
-
-    ctaphid_loop!(
-        usb_fut,
-        hid_reader,
-        hid_writer,
+        identity,
+        buffers,
         router,
-        after_event,
-        ReadError,
-        EndpointError
+        after_event
     );
 }
 

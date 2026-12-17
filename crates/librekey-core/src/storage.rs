@@ -100,6 +100,31 @@ pub trait Storage {
     fn clear_hot(&mut self) -> Result<(), StorageError> {
         Ok(())
     }
+
+    /// Whether the storage exposes a dedicated region for the large-blob
+    /// array (CTAP 2.1 §6.10).
+    ///
+    /// Returning `true` lets the core keep large-blob updates out of the
+    /// credential snapshot: the snapshot omits the blob (format version 7)
+    /// and the blob is committed through [`Storage::commit_large_blob`].
+    /// Returning `false` (default, used by flash geometries without a spare
+    /// erase unit) keeps the blob embedded in the legacy v6 snapshot.
+    fn supports_large_blobs(&self) -> bool {
+        false
+    }
+
+    /// Atomically replace the dedicated large-blob array. Implementations
+    /// must keep the previous array intact until the new one is complete so
+    /// a power loss cannot lose both.
+    fn commit_large_blob(&mut self, _data: &[u8]) -> Result<(), StorageError> {
+        Err(StorageError::Io)
+    }
+
+    /// Copy the committed large-blob array into `out`, returning its length
+    /// (0 when no array has been stored).
+    fn read_large_blob(&mut self, _out: &mut [u8]) -> Result<usize, StorageError> {
+        Err(StorageError::Io)
+    }
 }
 
 /// In-RAM reference implementation, used by host tests and simulation.
@@ -112,6 +137,7 @@ pub struct MemoryStorage {
     in_progress: bool,
     capacity: usize,
     hot: Option<[u8; HOT_DATA_LEN]>,
+    large_blob: Option<alloc::vec::Vec<u8>>,
 }
 
 #[cfg(feature = "memory-storage")]
@@ -123,6 +149,7 @@ impl MemoryStorage {
             in_progress: false,
             capacity,
             hot: None,
+            large_blob: None,
         }
     }
 }
@@ -188,7 +215,29 @@ impl Storage for MemoryStorage {
         self.pending.clear();
         self.in_progress = false;
         self.hot = None;
+        self.large_blob = None;
         Ok(())
+    }
+
+    fn supports_large_blobs(&self) -> bool {
+        true
+    }
+
+    fn commit_large_blob(&mut self, data: &[u8]) -> Result<(), StorageError> {
+        if data.is_empty() || data.len() > crate::state::LARGE_BLOB_MAX_LEN {
+            return Err(StorageError::Full);
+        }
+        self.large_blob = Some(data.to_vec());
+        Ok(())
+    }
+
+    fn read_large_blob(&mut self, out: &mut [u8]) -> Result<usize, StorageError> {
+        let Some(blob) = self.large_blob.as_ref() else {
+            return Ok(0);
+        };
+        let n = core::cmp::min(out.len(), blob.len());
+        out[..n].copy_from_slice(&blob[..n]);
+        Ok(n)
     }
 
     fn supports_hot(&self) -> bool {

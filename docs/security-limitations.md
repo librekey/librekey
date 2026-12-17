@@ -8,8 +8,9 @@ trust model. Items marked "Done" are already implemented in code.
 
 **Current state**
 
-* The snapshot (`state.rs`, header `LKS` + format version byte, currently v6;
-  legacy `LKS5` is accepted and migrated on the next commit) is stored in plaintext. Resident
+* The snapshot (`state.rs`, header `LKS` + format version byte, currently v7;
+  legacy v6/v5 snapshots and the dedicated large-blob region are accepted and
+  migrated on the next commit) is stored in plaintext. Resident
   credential private keys, the device key (which wraps non-discoverable
   credential IDs), the PIN hash (`SHA-256(pin)[..16]`) and all metadata are
   directly readable from flash. Non-discoverable credentials are not in the

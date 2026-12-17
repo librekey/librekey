@@ -294,9 +294,9 @@ const BANK_STRIDE: usize = SECTOR * 2;
 
 impl SectorFlash {
     fn new() -> Self {
-        // 4 sector units for the two separated banks + 2 for the hot region.
+        // Two separated bank strides + hot sector + two large-blob sectors.
         Self {
-            units: vec![[0xFFu8; SECTOR]; 6],
+            units: vec![[0xFFu8; SECTOR]; 7],
             erases: 0,
         }
     }
@@ -472,4 +472,39 @@ fn wipe_clears_hot_record_too() {
     assert!(!s.read_hot(&mut out));
     let mut s = reboot(s.into_inner());
     assert!(!s.read_hot(&mut out));
+}
+
+#[test]
+fn large_blob_uses_dedicated_ping_pong_banks_and_falls_back() {
+    let mut store = FlashStore::new(FakeFlash::new());
+    assert!(store.supports_large_blobs());
+    assert_eq!(store.read_large_blob(&mut [0u8; 8]).unwrap(), 0);
+
+    let first = vec![0x11u8; 32];
+    store.commit_large_blob(&first).unwrap();
+    let mut out = [0u8; 64];
+    assert_eq!(store.read_large_blob(&mut out).unwrap(), first.len());
+    assert_eq!(&out[..first.len()], first.as_slice());
+
+    // A full-size update goes to the other bank and survives a reboot.
+    let second: Vec<u8> = (0..1024u32).map(|i| (i % 251) as u8).collect();
+    store.commit_large_blob(&second).unwrap();
+    let mut flash = store.into_inner();
+    // Corrupt the newest blob record (bank 1) -> reboot must fall back to
+    // the previous complete record in bank 0.
+    let blob_bank1_page = BANK_PAGES * 2 + HOT_PAGES + LARGE_BLOB_BANK_PAGES;
+    flash.pages[blob_bank1_page][100] ^= 0xFF;
+    let mut s = reboot(flash);
+    out.fill(0);
+    assert_eq!(s.read_large_blob(&mut out).unwrap(), first.len());
+    assert_eq!(&out[..first.len()], first.as_slice());
+    // And a fresh commit can still move forward after the torn record.
+    let third = vec![0x33u8; 17];
+    s.commit_large_blob(&third).unwrap();
+    out.fill(0);
+    assert_eq!(s.read_large_blob(&mut out).unwrap(), third.len());
+    assert_eq!(&out[..third.len()], third.as_slice());
+    // Wipe clears the dedicated blob region too.
+    s.wipe().unwrap();
+    assert_eq!(s.read_large_blob(&mut out).unwrap(), 0);
 }

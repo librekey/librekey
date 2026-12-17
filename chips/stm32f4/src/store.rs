@@ -19,9 +19,16 @@
 //! region is therefore 128 KiB (sectors 0..4).
 
 pub use librekey_store::{
-    BANK_PAGES, BANKS, FLASH_HEADER_SIZE, FLASH_PAGE_SIZE, FlashStore, PageFlash, STORE_BYTES,
-    STORE_CAPACITY, STORE_PAGES,
+    BANK_PAGES, BANKS, FLASH_HEADER_SIZE, FLASH_PAGE_SIZE, FlashStore, PageFlash,
 };
+
+/// Logical pages in the STM32 store (two snapshot banks + hot log; no
+/// dedicated large-blob banks because there is no spare erase sector).
+pub const STORE_PAGES: usize = BANK_PAGES * BANKS + librekey_store::HOT_PAGES;
+/// Logical store bytes (12 KiB; the three 128 KiB sectors hold it at offset 0).
+pub const STORE_BYTES: usize = STORE_PAGES * FLASH_PAGE_SIZE;
+/// Largest snapshot the store accepts.
+pub const STORE_CAPACITY: usize = BANK_PAGES * librekey_core::storage::PAGE_PAYLOAD;
 
 /// Total internal flash size of the STM32F411CE.
 pub const FLASH_BYTES: usize = 512 * 1024;

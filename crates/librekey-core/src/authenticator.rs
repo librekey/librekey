@@ -290,6 +290,15 @@ pub struct Authenticator<S: Storage, P: Platform> {
     pub(crate) storage: S,
     pub(crate) platform: P,
     pub(crate) state: State,
+    /// Serialized large-blob array, persisted outside the v7 credential
+    /// snapshot when the storage provides a dedicated region.
+    pub(crate) large_blob: crate::state::LargeBlob,
+    /// True when the in-memory large-blob array differs from storage.
+    pub(crate) large_blob_dirty: bool,
+    /// True when the dedicated large-blob region has not been populated yet
+    /// (fresh device, post-reset, or migration from an embedded v6 snapshot);
+    /// the blob must be committed before the v7 snapshot references it.
+    pub(crate) large_blob_migrate: bool,
 
     // Outgoing responses/keepalives (consumed by the Router).
     outbox: [Option<OutMsg>; OUTBOX_LEN],
@@ -348,12 +357,13 @@ impl<S: Storage, P: Platform> Authenticator<S, P> {
     /// local factory reset and PIN-independent UI work continue, and no
     /// commit may overwrite the damaged snapshot until the reset succeeds.
     pub fn new(mut storage: S, platform: P) -> Self {
-        let (mut state, state_corrupt) = match State::load(&mut storage) {
-            Ok(s) => (s, false),
-            // Empty medium (fresh device) is `Ok(State::fresh())`; anything
-            // else is a damaged snapshot and locks the engine.
-            Err(_) => (State::fresh(), true),
-        };
+        let (mut state, large_blob, large_blob_migrate, state_corrupt) =
+            match Self::load_persisted(&mut storage) {
+                Ok((s, blob, migrate)) => (s, blob, migrate, false),
+                // Empty medium (fresh device) is `Ok`; anything else is a
+                // damaged snapshot and locks the engine.
+                Err(_) => (State::fresh(), crate::state::LargeBlob::fresh(), true, true),
+            };
         if !state_corrupt {
             let mut hot = [0u8; HOT_DATA_LEN];
             if storage.read_hot(&mut hot) {
@@ -364,6 +374,9 @@ impl<S: Storage, P: Platform> Authenticator<S, P> {
             storage,
             platform,
             state,
+            large_blob,
+            large_blob_dirty: false,
+            large_blob_migrate,
             outbox: [const { None }; OUTBOX_LEN],
             key_agreement: None,
             pin_token: None,
@@ -380,6 +393,41 @@ impl<S: Storage, P: Platform> Authenticator<S, P> {
             wink_until_ms: 0,
             reset_performed: false,
             state_corrupt,
+        }
+    }
+
+    /// Load the credential snapshot and large-blob array, validating the
+    /// blob region when the storage supports the split v7 layout.
+    fn load_persisted(
+        storage: &mut S,
+    ) -> Result<(State, crate::state::LargeBlob, bool), StorageError> {
+        let has_state = storage.state_len() != 0;
+        let (state, legacy_blob) = State::load(storage)?;
+        if storage.supports_large_blobs() {
+            if let Some(blob) = legacy_blob {
+                // v6/v5 snapshot: the blob region still needs to be populated.
+                return Ok((state, blob, true));
+            }
+            if !has_state {
+                // Fresh device: write the default array before the first v7
+                // snapshot lands.
+                return Ok((state, crate::state::LargeBlob::fresh(), true));
+            }
+            let mut raw = [0u8; crate::state::LARGE_BLOB_MAX_LEN];
+            let n = storage.read_large_blob(&mut raw)?;
+            if n == 0 {
+                return Err(StorageError::Corrupt);
+            }
+            let mut blob = crate::state::LargeBlob::fresh();
+            blob.set(&raw[..n]).map_err(|_| StorageError::Corrupt)?;
+            Ok((state, blob, false))
+        } else {
+            match legacy_blob {
+                Some(blob) => Ok((state, blob, false)),
+                None if !has_state => Ok((state, crate::state::LargeBlob::fresh(), false)),
+                // A v7 snapshot without a large-blob region is unsupported.
+                None => Err(StorageError::Corrupt),
+            }
         }
     }
 
@@ -416,6 +464,11 @@ impl<S: Storage, P: Platform> Authenticator<S, P> {
         &self.state
     }
 
+    /// Current serialized large-blob array.
+    pub fn large_blob(&self) -> &[u8] {
+        self.large_blob.as_bytes()
+    }
+
     pub fn state_mut(&mut self) -> &mut State {
         &mut self.state
     }
@@ -434,15 +487,51 @@ impl<S: Storage, P: Platform> Authenticator<S, P> {
 
     /// Persist the full state snapshot. Bumps the snapshot epoch so hot
     /// records written for the previous snapshot are ignored after reboot.
-    #[inline(never)]
     fn commit_full(&mut self) -> CtapResult<()> {
         let epoch = self.state.epoch;
         self.state.epoch = epoch.wrapping_add(1);
-        if let Err(e) = self.state.commit(&mut self.storage) {
-            self.state.epoch = epoch;
-            return Err(e.as_ctap());
+        let split = self.storage.supports_large_blobs();
+        let mut snapshot_committed = false;
+        let result = if split {
+            if self.large_blob_migrate {
+                // Populate the dedicated blob region *before* writing the v7
+                // snapshot that stops embedding it; a crash in between leaves
+                // the old v6 snapshot authoritative.
+                match self.storage.commit_large_blob(self.large_blob.as_bytes()) {
+                    Ok(()) => {
+                        let r = self.state.commit_split(&mut self.storage);
+                        snapshot_committed = r.is_ok();
+                        r
+                    }
+                    Err(e) => Err(e),
+                }
+            } else {
+                let r = self.state.commit_split(&mut self.storage);
+                snapshot_committed = r.is_ok();
+                if r.is_ok() && self.large_blob_dirty {
+                    self.storage.commit_large_blob(self.large_blob.as_bytes())
+                } else {
+                    r
+                }
+            }
+        } else {
+            snapshot_committed = true;
+            self.state
+                .commit_embedded(&mut self.storage, &self.large_blob)
+        };
+        match result {
+            Ok(()) => {
+                self.large_blob_dirty = false;
+                self.large_blob_migrate = false;
+                Ok(())
+            }
+            Err(e) => {
+                if !snapshot_committed {
+                    self.state.epoch = epoch;
+                }
+                Err(e.as_ctap())
+            }
         }
-        Ok(())
     }
 
     /// Persist the current state snapshot.
@@ -481,12 +570,15 @@ impl<S: Storage, P: Platform> Authenticator<S, P> {
     /// Reload the committed snapshot and matching hot record, discarding
     /// uncommitted in-memory changes.
     pub(crate) fn reload_state(&mut self) {
-        if let Ok(mut s) = State::load(&mut self.storage) {
+        if let Ok((mut s, blob, migrate)) = Self::load_persisted(&mut self.storage) {
             let mut hot = [0u8; HOT_DATA_LEN];
             if self.storage.read_hot(&mut hot) {
                 s.apply_hot(&hot);
             }
             self.state = s;
+            self.large_blob = blob;
+            self.large_blob_dirty = false;
+            self.large_blob_migrate = migrate;
         }
     }
 
@@ -1347,6 +1439,11 @@ impl<S: Storage, P: Platform> Authenticator<S, P> {
         // reset clears credentials, PIN and pairing state but keeps the
         // board-selected UV mode configuration.
         self.state.uv_mode = mode;
+        self.large_blob = crate::state::LargeBlob::fresh();
+        self.large_blob_dirty = false;
+        // The wipe removed the dedicated blob region too; repopulate it before
+        // the next v7 snapshot is written.
+        self.large_blob_migrate = self.storage.supports_large_blobs();
         if let Some(mut k) = self.key_agreement.take() {
             crate::crypto::zeroize(&mut k);
         }

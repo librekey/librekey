@@ -12,7 +12,8 @@
 //!
 //! # Layout
 //!
-//! The store occupies a [`STORE_BYTES`] (12 KiB) region of flash:
+//! The store occupies a [`STORE_BYTES`] region of flash (20 KiB in the default
+//! geometry):
 //!
 //! * two snapshot banks of [`BANK_PAGES`] pages each (8 KiB). Each bank is
 //!   4 KiB = one 4 KiB sector on sector-erase parts (ESP32-C3), which erase a
@@ -20,7 +21,13 @@
 //!   partition base + offset);
 //! * a [`HOT_BYTES`] (4 KiB) hot-metadata region of [`HOT_PAGES`] pages,
 //!   located at [`PageFlash::hot_offset`] (directly after the banks by
-//!   default, or in its own erase sector on large-sector parts).
+//!   default, or in its own erase sector on large-sector parts);
+//! * two large-blob banks of [`LARGE_BLOB_BANK_PAGES`] pages each (2.5 KiB on
+//!   contiguous-page chips, 2 x 4 KiB sectors on sector-erase parts),
+//!   located after the hot region. They store the CTAP large-blob array
+//!   independently of the credential snapshot; chips with no spare erase unit
+//!   set `LARGE_BLOB_BANK_PAGES = 0` and the core keeps the blob embedded in
+//!   the legacy v6 snapshot.
 //!
 //! A commit always appends to the *active* bank (the one that holds the
 //! newest complete snapshot). When the active bank cannot
@@ -78,14 +85,23 @@ pub const BANKS: usize = 2;
 pub const HOT_PAGES: usize = 16;
 /// Bytes in the hot-metadata region.
 pub const HOT_BYTES: usize = HOT_PAGES * FLASH_PAGE_SIZE;
-/// Pages in the whole store region (two snapshot banks + hot region).
-pub const STORE_PAGES: usize = BANK_PAGES * BANKS + HOT_PAGES;
-/// Total flash bytes reserved for the store (12 KiB).
+/// Pages per large-blob bank. Defaults to a full 4 KiB sector so it can live
+/// in its own erase unit on sector-erase parts; chips with 256-byte erase
+/// units can shrink it. `0` disables the dedicated region (blob stays embedded
+/// in the v6 snapshot).
+pub const LARGE_BLOB_BANK_PAGES: usize = 16;
+/// Two ping-pong large-blob banks keep the previous array intact until the new
+/// one is fully written.
+pub const LARGE_BLOB_BANKS: usize = 2;
+/// Pages in the whole store region (snapshot banks + hot + large-blob banks).
+pub const STORE_PAGES: usize =
+    BANK_PAGES * BANKS + HOT_PAGES + LARGE_BLOB_BANK_PAGES * LARGE_BLOB_BANKS;
+/// Total flash bytes reserved for the store (20 KiB with the default geometry).
 pub const STORE_BYTES: usize = STORE_PAGES * FLASH_PAGE_SIZE;
-/// Largest snapshot the store accepts.
+/// Largest snapshot the store accepts (large-blob banks are not part of it).
 pub const STORE_CAPACITY: usize = BANK_PAGES * PAGE_PAYLOAD;
 const _: () = assert!(STORE_CAPACITY >= librekey_core::state::MAX_STATE_LEN);
-const _: () = assert!(STORE_BYTES == 12 * 1024);
+const _: () = assert!(STORE_BYTES == 20 * 1024);
 
 const MAGIC: [u8; 2] = *b"LK";
 const FORMAT_VERSION: u8 = 1;
@@ -125,6 +141,9 @@ pub trait PageFlash {
     const BANK_PAGES: usize = crate::BANK_PAGES;
     /// Number of 256-byte hot-record pages. Defaults to [`HOT_PAGES`].
     const HOT_PAGES: usize = crate::HOT_PAGES;
+    /// Pages per dedicated large-blob bank. `0` disables the region and keeps
+    /// the large-blob array embedded in the legacy v6 snapshot.
+    const LARGE_BLOB_BANK_PAGES: usize = crate::LARGE_BLOB_BANK_PAGES;
 
     /// Copy flash contents at `offset` into `out`.
     fn read(&mut self, offset: usize, out: &mut [u8]);
@@ -150,6 +169,14 @@ pub trait PageFlash {
     /// after the two banks (`8192`).
     fn hot_offset(&self) -> usize {
         BANKS * Self::BANK_PAGES * FLASH_PAGE_SIZE
+    }
+    /// Offset of large-blob `bank` in the store address space. Defaults to
+    /// directly after the hot region, with each bank occupying its own erase
+    /// units.
+    fn large_blob_bank_offset(&self, bank: usize) -> usize {
+        self.hot_offset()
+            + Self::HOT_PAGES * FLASH_PAGE_SIZE
+            + bank * Self::LARGE_BLOB_BANK_PAGES * FLASH_PAGE_SIZE
     }
 }
 
@@ -340,6 +367,10 @@ pub struct FlashStore<F: PageFlash> {
     hot: Option<[u8; HOT_DATA_LEN]>,
     /// First hot page that may still be erased.
     hot_cursor: usize,
+    /// Active dedicated large-blob record (None when no region or empty).
+    blob_active: Option<Active>,
+    /// Sequence number of `blob_active` (0 when empty).
+    blob_seq: u32,
 }
 
 impl<F: PageFlash> FlashStore<F> {
@@ -355,9 +386,12 @@ impl<F: PageFlash> FlashStore<F> {
             pending: None,
             hot: None,
             hot_cursor: 0,
+            blob_active: None,
+            blob_seq: 0,
         };
         store.rescan();
         store.rescan_hot();
+        store.rescan_large_blob();
         store
     }
 
@@ -366,13 +400,26 @@ impl<F: PageFlash> FlashStore<F> {
         self.flash
     }
 
-    /// Scan the whole store region and locate the newest complete snapshot.
-    fn rescan(&mut self) {
+    /// Scan `bank_count` banks of `max_pages` pages each for the newest
+    /// complete page record. Snapshot banks allow a record to start at any
+    /// page (skipping torn writes); large-blob banks always start at page 0.
+    fn scan_banks(
+        &mut self,
+        large_blob: bool,
+        bank_count: usize,
+        max_pages: usize,
+        allow_start_offsets: bool,
+    ) -> Option<Active> {
         let mut best: Option<Active> = None;
         let mut raw = [0u8; FLASH_PAGE_SIZE];
-        for bank in 0..BANKS {
-            let bank_base = self.flash.bank_offset(bank);
-            for start in 0..F::BANK_PAGES {
+        for bank in 0..bank_count {
+            let bank_base = if large_blob {
+                self.flash.large_blob_bank_offset(bank)
+            } else {
+                self.flash.bank_offset(bank)
+            };
+            let starts = if allow_start_offsets { max_pages } else { 1 };
+            for start in 0..starts {
                 self.flash
                     .read(bank_base + start * FLASH_PAGE_SIZE, &mut raw);
                 let Some(first) = decode_page(&raw) else {
@@ -382,7 +429,7 @@ impl<F: PageFlash> FlashStore<F> {
                     continue;
                 }
                 let pages = first.total_pages as usize;
-                if start + pages > F::BANK_PAGES {
+                if pages > max_pages || start + pages > max_pages {
                     continue;
                 }
                 let mut complete = true;
@@ -415,7 +462,13 @@ impl<F: PageFlash> FlashStore<F> {
                 }
             }
         }
+        best
+    }
 
+    /// Scan the whole store region and locate the newest complete snapshot.
+    fn rescan(&mut self) {
+        let best = self.scan_banks(false, BANKS, F::BANK_PAGES, true);
+        let mut raw = [0u8; FLASH_PAGE_SIZE];
         self.active = best;
         self.seq = best.map(|b| b.seq).unwrap_or(0);
         self.state_len = best.map(|b| b.len).unwrap_or(0);
@@ -463,9 +516,29 @@ impl<F: PageFlash> FlashStore<F> {
     /// Erase every erase unit that overlaps the hot region.
     fn erase_hot_region(&mut self) -> Result<(), StorageError> {
         let base = self.flash.hot_offset();
+        self.erase_span(base, F::HOT_PAGES * FLASH_PAGE_SIZE)
+    }
+
+    /// Locate the newest complete large-blob record across both banks.
+    fn rescan_large_blob(&mut self) {
+        let best = if F::LARGE_BLOB_BANK_PAGES == 0 {
+            None
+        } else {
+            self.scan_banks(
+                true,
+                crate::LARGE_BLOB_BANKS,
+                F::LARGE_BLOB_BANK_PAGES,
+                false,
+            )
+        };
+        self.blob_seq = best.map(|b| b.seq).unwrap_or(0);
+        self.blob_active = best;
+    }
+
+    /// Erase every erase unit overlapping `[base, base + span)`.
+    fn erase_span(&mut self, base: usize, span: usize) -> Result<(), StorageError> {
         let unit = core::cmp::max(self.flash.erase_size(), FLASH_PAGE_SIZE);
         let mut off = base;
-        let span = F::HOT_PAGES * FLASH_PAGE_SIZE;
         while off < base + span {
             self.flash.erase(off)?;
             off += unit;
@@ -473,19 +546,45 @@ impl<F: PageFlash> FlashStore<F> {
         Ok(())
     }
 
+    /// Erase every erase unit that overlaps large-blob `bank`.
+    fn erase_large_blob_bank(&mut self, bank: usize) -> Result<(), StorageError> {
+        if F::LARGE_BLOB_BANK_PAGES == 0 {
+            return Ok(());
+        }
+        let base = self.flash.large_blob_bank_offset(bank);
+        self.erase_span(base, F::LARGE_BLOB_BANK_PAGES * FLASH_PAGE_SIZE)
+    }
+
     /// Erase every erase unit that overlaps `bank`. Banks are the unit of
     /// atomic switching, so hardware must never map two banks to one erase
     /// unit (see [`PageFlash::bank_offset`]).
     fn erase_bank(&mut self, bank: usize) -> Result<(), StorageError> {
         let base = self.flash.bank_offset(bank);
-        let span = F::BANK_PAGES * FLASH_PAGE_SIZE;
-        let unit = core::cmp::max(self.flash.erase_size(), FLASH_PAGE_SIZE);
-        let mut off = base;
-        while off < base + span {
-            self.flash.erase(off)?;
-            off += unit;
+        self.erase_span(base, F::BANK_PAGES * FLASH_PAGE_SIZE)
+    }
+    fn read_record(
+        &mut self,
+        active: Option<Active>,
+        bank_base: usize,
+        offset: usize,
+        out: &mut [u8],
+    ) -> usize {
+        let Some(a) = active else { return 0 };
+        if offset >= a.len {
+            return 0;
         }
-        Ok(())
+        let n = core::cmp::min(out.len(), a.len - offset);
+        let mut done = 0;
+        while done < n {
+            let pos = offset + done;
+            let page = a.start_page + pos / PAGE_PAYLOAD;
+            let within = pos % PAGE_PAYLOAD;
+            let take = core::cmp::min(n - done, PAGE_PAYLOAD - within);
+            let flash_off = bank_base + page * FLASH_PAGE_SIZE + FLASH_HEADER_SIZE + within;
+            self.flash.read(flash_off, &mut out[done..done + take]);
+            done += take;
+        }
+        n
     }
 }
 
@@ -591,23 +690,9 @@ impl<F: PageFlash> Storage for FlashStore<F> {
     }
 
     fn read_state(&mut self, offset: usize, out: &mut [u8]) -> Result<usize, StorageError> {
-        let Some(a) = self.active else { return Ok(0) };
-        if offset >= a.len {
-            return Ok(0);
-        }
-        let n = core::cmp::min(out.len(), a.len - offset);
-        let bank_base = self.flash.bank_offset(a.bank);
-        let mut done = 0;
-        while done < n {
-            let pos = offset + done;
-            let page = a.start_page + pos / PAGE_PAYLOAD;
-            let within = pos % PAGE_PAYLOAD;
-            let take = core::cmp::min(n - done, PAGE_PAYLOAD - within);
-            let flash_off = bank_base + page * FLASH_PAGE_SIZE + FLASH_HEADER_SIZE + within;
-            self.flash.read(flash_off, &mut out[done..done + take]);
-            done += take;
-        }
-        Ok(n)
+        let active = self.active;
+        let base = active.map(|a| self.flash.bank_offset(a.bank)).unwrap_or(0);
+        Ok(self.read_record(active, base, offset, out))
     }
 
     fn wipe(&mut self) -> Result<(), StorageError> {
@@ -628,16 +713,84 @@ impl<F: PageFlash> Storage for FlashStore<F> {
         if let Err(e) = self.erase_hot_region() {
             first_err.get_or_insert(e);
         }
+        if F::LARGE_BLOB_BANK_PAGES > 0 {
+            for bank in 0..crate::LARGE_BLOB_BANKS {
+                if let Err(e) = self.erase_large_blob_bank(bank) {
+                    first_err.get_or_insert(e);
+                }
+            }
+        }
         self.seq = 0;
         self.state_len = 0;
         self.cursor_bank = 0;
         self.cursor_page = 0;
         self.hot = None;
         self.hot_cursor = 0;
+        self.blob_active = None;
+        self.blob_seq = 0;
         match first_err {
             Some(e) => Err(e),
             None => Ok(()),
         }
+    }
+
+    fn supports_large_blobs(&self) -> bool {
+        F::LARGE_BLOB_BANK_PAGES > 0
+    }
+
+    fn commit_large_blob(&mut self, data: &[u8]) -> Result<(), StorageError> {
+        if F::LARGE_BLOB_BANK_PAGES == 0 {
+            return Err(StorageError::Io);
+        }
+        let capacity = F::LARGE_BLOB_BANK_PAGES * PAGE_PAYLOAD;
+        if data.is_empty() || data.len() > capacity {
+            return Err(StorageError::Full);
+        }
+        let total_pages = data.len().div_ceil(PAGE_PAYLOAD);
+        let bank = match self.blob_active {
+            Some(a) => 1 - a.bank,
+            None => 0,
+        };
+        // Always erase the target bank before writing: an interrupted earlier
+        // attempt may have left partial pages there, and the other bank still
+        // holds the previous complete record.
+        self.erase_large_blob_bank(bank)?;
+        let seq = self.blob_seq.wrapping_add(1).max(1);
+        let base = self.flash.large_blob_bank_offset(bank);
+        let mut raw = [0u8; FLASH_PAGE_SIZE];
+        for page in 0..total_pages {
+            let start = page * PAGE_PAYLOAD;
+            let len = core::cmp::min(PAGE_PAYLOAD, data.len() - start);
+            let mut payload = [0u8; PAGE_PAYLOAD];
+            payload[..len].copy_from_slice(&data[start..start + len]);
+            let header = PageHeader {
+                page_index: page as u8,
+                seq,
+                total_pages: total_pages as u16,
+                total_len: data.len() as u16,
+            };
+            encode_page(&header, &payload, &mut raw);
+            self.flash.program(base + page * FLASH_PAGE_SIZE, &raw)?;
+        }
+        self.blob_active = Some(Active {
+            bank,
+            start_page: 0,
+            len: data.len(),
+            seq,
+        });
+        self.blob_seq = seq;
+        Ok(())
+    }
+
+    fn read_large_blob(&mut self, out: &mut [u8]) -> Result<usize, StorageError> {
+        if F::LARGE_BLOB_BANK_PAGES == 0 {
+            return Err(StorageError::Io);
+        }
+        let active = self.blob_active;
+        let base = active
+            .map(|a| self.flash.large_blob_bank_offset(a.bank))
+            .unwrap_or(0);
+        Ok(self.read_record(active, base, 0, out))
     }
 
     fn supports_hot(&self) -> bool {

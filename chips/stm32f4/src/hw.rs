@@ -32,6 +32,11 @@ fn flash_offset(offset: usize) -> u32 {
 }
 
 impl PageFlash for HwFlash<'_> {
+    // STM32F411CE has no spare 128 KiB sector: snapshot banks use sectors 5/6
+    // and the hot log uses sector 7, so the large-blob array stays embedded
+    // in the v6 snapshot (see docs/architecture.md).
+    const LARGE_BLOB_BANK_PAGES: usize = 0;
+
     fn read(&mut self, offset: usize, out: &mut [u8]) {
         // Memory-mapped read; only fails on an out-of-bounds request, which
         // would be a bug in the store layout.

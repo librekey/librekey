@@ -81,7 +81,7 @@ pub(crate) fn handle<S: Storage, P: Platform>(
             auth.verify_pin_uv_auth(proto as u8, &msg, param, perm::LBW, None, now_ms)?;
         }
         let start = offset as usize;
-        let blob_len = auth.state.large_blob_len as usize;
+        let blob_len = auth.large_blob.len();
         if start >= blob_len {
             return Err(CtapError::InvalidParameter);
         }
@@ -89,7 +89,7 @@ pub(crate) fn handle<S: Storage, P: Platform>(
         let mut w = cbor::Writer::new(out);
         w.map(1).cbor()?;
         w.uint(1).cbor()?;
-        w.bytes(&auth.state.large_blob[start..end]).cbor()?;
+        w.bytes(&auth.large_blob.as_bytes()[start..end]).cbor()?;
         return Ok(w.len());
     }
 
@@ -172,10 +172,12 @@ pub(crate) fn handle<S: Storage, P: Platform>(
         if !ok {
             return Err(CtapError::IntegrityFailure);
         }
-        auth.state.large_blob[..total].copy_from_slice(&auth.large_blob_pending[..total]);
-        auth.state.large_blob_len = total as u16;
-        // On failure commit_state_changes reloads the committed snapshot,
-        // restoring both the array and its length.
+        auth.large_blob
+            .set(&auth.large_blob_pending[..total])
+            .map_err(|_| CtapError::IntegrityFailure)?;
+        auth.large_blob_dirty = true;
+        // On failure commit_state_changes reloads the committed snapshot and
+        // large-blob array, restoring the previous array.
         auth.commit_state_changes(&mut |_| {})?;
     }
     let mut w = cbor::Writer::new(out);

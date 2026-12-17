@@ -3,14 +3,17 @@
 //! Two orthogonal concerns are separate traits:
 //!
 //! * [`Rng`] — cryptographically strong random bytes;
-//! * [`UiPlatform`] — prompt/event user interaction: the core calls
-//!   [`UiPlatform::set_prompt`] whenever it starts, changes or ends waiting
-//!   for the user (`Prompt::None` when nothing is expected), and polls
-//!   [`UiPlatform::poll_user`] from `tick()` while the board translates
-//!   physical buttons / keypads / screens into semantic [`UserEvent`]s.
+//! * [`PromptSink`] — output side: the core calls
+//!   [`PromptSink::set_prompt`] whenever it starts, changes or ends waiting
+//!   for the user (`Prompt::None` when nothing is expected) so the board can
+//!   render it;
+//! * [`UserInput`] — input side: the core polls [`UserInput::poll_user`] from
+//!   `tick()` while the board translates physical buttons / keypads into
+//!   semantic [`UserEvent`]s;
+//! * [`UiPlatform`] — combines both sides and adds transport/timing metadata.
 //!
 //! [`Platform`] is the combined bound the engine accepts (implemented
-//! automatically for any type that implements both).
+//! automatically for any type that implements `Rng + UiPlatform`).
 //!
 //! The core never touches display or keypad drivers, and the board never
 //! needs to understand CTAP2 state. Storage is a separate trait
@@ -186,22 +189,32 @@ pub trait Rng {
     fn fill_random(&mut self, out: &mut [u8]);
 }
 
-/// User-interaction seam of a platform.
-pub trait UiPlatform {
+/// Output side of the user interface: consume prompts and render them.
+///
+/// Kept separate from [`UserInput`] so GUI rendering code does not also own
+/// input polling. The core calls [`PromptSink::set_prompt`] whenever the
+/// wait state starts, changes or ends; implementations must copy anything
+/// they need to display because the `Prompt` borrows are only valid for the
+/// call.
+pub trait PromptSink {
+    fn set_prompt(&mut self, prompt: Prompt<'_>);
+}
+
+/// Input side of the user interface: translate physical input into semantic
+/// user events.
+pub trait UserInput {
+    /// Non-blocking poll of semantic user input. Called from
+    /// [`crate::Authenticator::tick`].
+    fn poll_user(&mut self) -> UserEvent;
+}
+
+/// Combined user-interaction seam of a platform.
+pub trait UiPlatform: PromptSink + UserInput {
     /// Bitmask of transports this board actually exposes
     /// ([`TRANSPORT_USB`] | [`TRANSPORT_BLE`]). Defaults to USB.
     fn transport_mask(&self) -> u8 {
         TRANSPORT_USB
     }
-
-    /// Core tells the platform what is being waited for. Called whenever the
-    /// wait state starts, changes or ends. The platform must copy anything it
-    /// needs to display; the `Prompt` borrows are only valid for the call.
-    fn set_prompt(&mut self, prompt: Prompt<'_>);
-
-    /// Non-blocking poll of semantic user input. Called from
-    /// [`crate::Authenticator::tick`].
-    fn poll_user(&mut self) -> UserEvent;
 
     /// Update the platform millisecond clock. Firmware transport loops call
     /// this before every `Router::tick` / `Router::on_report`; platforms

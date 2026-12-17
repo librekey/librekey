@@ -30,6 +30,7 @@
 | 安全与传输架构收敛（评审整改） | ✅ 已完成（188 项 host 测试通过；12 个固件目标 release 构建通过） | `30bcf9a` | 密钥 Drop 清零；`getNextAssertion`/largeBlobs 分片绑定 Origin + 30 s 超时；PIN 重试持久化失败 fail-closed；outbox 公平排空（跳过忙链路）/keepalive 槽回收；Router 按 `transport_mask` 只建所需链路；状态快照 `LKS` v6（兼容读取旧 `LKS5` 并在下次提交重写）；PIN/列表上限常量单源；板级 build.rs 共享 driver；抽出 `chips/rp-common`；getInfo 静态 CBOR 预编码与 `Router::tick` 非内联回收 CH32 体积；文档同步 |
 | ESP32 非阻塞 Passkey 输入与文档收敛 | ✅ 已完成（190 项 host 测试通过；ESP32 七款 release 构建通过） | `3adc5b9` | ESP32 配对码输入改为 `PasskeyEntry` 状态机 + 每 10 ms 非阻塞轮询，不再卡住 BLE/CTAPHID 主循环最长 30 s；policy 为 `Reject` 时不再误弹输入；抽离纯逻辑并补 2 项 host 单测；同步 STM32 128 KiB 代码区/阻塞擦除说明与 porting/安全文档 |
 | USB 传输循环单源化 | ✅ 已完成（190 项 host 测试通过；12 个固件目标 release 构建通过） | `904049b` | `librekey-usb` 两个 embassy-usb 版本共用 `ctaphid_loop!` 宏（reader/device 循环、5 ms tick、响应排空），仅保留各自的描述符构建胶水；CH32V203 体积保持 123114 / 123392 B 不变 |
+| USB 胶水统一 / UI 职责拆分 / largeBlobs 独立存储 | ✅ 已完成（192 项 host 测试通过；13 个 board profile 检查、12 个固件目标 release 构建通过） | 工作区改动 | `librekey-usb` 抽出 `usb_config!`、`declare_transport_buffers!`、`ctaphid_hid_config!`、`ctaphid_run!`，0.6/0.7 仅差 0.7 的 `interface_name`；`UiPlatform` 拆为 `PromptSink + UserInput`，`KeypadOledPlatform` 把显示/LED 输出移到 `UiRenderer`；`State` 拆出 `LargeBlob`，状态快照升为 v7（`MAX_STATE_SNAPSHOT_LEN=2288`，不含 blob），`Storage` 增加 `supports_large_blobs/commit_large_blob/read_large_blob`，`FlashStore` 增加两 bank blob 区（默认 20 KiB，RP/ESP32 启用；CH32 7.5 KiB 与 STM32 12 KiB 因代码区/扇区限制保留 v6 嵌入），旧 v6/v5 自动迁移；CH32 代码区 122 820 / 123 392 B（余 572 B）；文档同步 |
 | 时间换算去 64 位除法与 CH32 体积回收 | ✅ 已完成（191 项 host 测试通过；12 个固件目标 release 构建通过） | 工作区改动 | 新增 `librekey-core::time`（32 位分块 div/mod、`ticks_to_ms`、`blink_even`），替换 CH32/USB/RP/STM32/ESP32 的 `Instant::as_millis()` 与 LED 闪烁周期中的 u64 除法，移除 `__udivdi3`/`__umoddi3`/`u64_div_rem`；CH32V203 代码区 122 164 / 123 392 B（余 1 228 B，净省 950 B）；`PinEntry::wipe` 长度写入改为 volatile；同步 CH32/roadmap 文档 |
 
 最新测试计数：core 21、host 53（flows 21 + ui_pin 13 + router 8 + ble_frames 6 + storage_resilience 5）、librekey-store 15、librekey-ble 30、librekey-ui 21、librekey-board 18、librekey-board-config 9、板级 crate 共 8（CH32V203/STM32F411/RP2040/RP2350 各 1，ESP32 devkit 4，ESP32-P4 0）、librekey-schematic 16，共 **191** 项，全部通过（`cargo test --workspace --exclude librekey-fw-esp32`；ESP32 固件为 RISC-V `no_main` 且 `esp-hal` 与 `ch32-hal` 的 `critical-section` restore-state feature 冲突，host 测试需排除）。
@@ -127,13 +128,12 @@
 | 区段 | 大小 (B) |
 | --- | --- |
 | `.vector_table` | 1356 |
-| `.text` | 117632 |
-| `.rodata` | 3144 |
+| `.text` | 118284 |
+| `.rodata` | 3148 |
 | `.data` | 32 |
-| 代码区合计 | **122 164**（上限 123392，余量 1228 B） |
-| `.bss` | 21104 |
+| 代码区合计 | **122 820**（上限 123392，余量 572 B） |
 
-> 本轮 CTAP 2.1 补全后：代码区从 112 KiB 上限改为 120 KiB、固化存储从 16 KiB 缩到 8 KiB（2 bank × 16 页，容量 3840 B ≥ `MAX_STATE_LEN` 3328），常驻凭据表 16 → 8 槽；`sign_der` 改为手写 DER 编码（省掉 `der` 编解码约 4.5 KiB 代码），`.bss` 因凭据表减半反而从 25256 降到 23072。
+> 最新（USB 胶水统一 / UI 职责拆分 / largeBlobs 独立存储）后的代码区合计 122 820 B，余量 572 B；以下为历史基线说明。代码区从 112 KiB 上限改为 120 KiB、固化存储从 16 KiB 缩到 8 KiB（2 bank × 16 页，容量 3840 B ≥ `MAX_STATE_LEN` 3328），常驻凭据表 16 → 8 槽；`sign_der` 改为手写 DER 编码（省掉 `der` 编解码约 4.5 KiB 代码），`.bss` 因凭据表减半反而从 25256 降到 23072。
 板抽象重构后代码 +560 B（板级 crate 拆层与泛型平台 bring-up），`.bss` +4976 B（板对象/平台帧缓冲随 `Board` 移入主 future 布局变化）。相比板级 UI 前（98342 B / .bss 13400 B）：代码 +13.4 KiB（键盘/PIN/菜单状态机、字体与渲染器、SSD1306 驱动、I/O 映射），RAM +7.4 KiB。字体/渲染器若需进一步压缩，可把 `glyph` 改为更小的分段查表或去掉部分符号。C8T6（64 KiB flash）仍放不下。
 
 ## 资源占用（ESP32-C3，release）

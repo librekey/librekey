@@ -12,5 +12,5 @@ fn board_info_describes_rp2040_pico() {
     assert!(BOARD_INFO.peripherals.buttons);
     assert!(BOARD_INFO.peripherals.led);
     assert_eq!(BOARD_INFO.storage.kind, StorageKind::InternalFlash);
-    assert_eq!(BOARD_INFO.storage.capacity, 12 * 1024);
+    assert_eq!(BOARD_INFO.storage.capacity, 20 * 1024);
 }

@@ -1601,7 +1601,18 @@ fn large_blobs_storage_flow() {
     array.extend_from_slice(&crypto::sha256(&body)[..16]);
     large_blobs_set(&mut va, &client, 0, 1016, &array[..960]).unwrap();
     large_blobs_set(&mut va, &client, 960, 1016, &array[960..]).unwrap();
-    assert_eq!(va.inner().state().large_blob(), array.as_slice());
+    assert_eq!(va.inner().large_blob(), array.as_slice());
+    // MemoryStorage supports the split v7 layout: the credential snapshot
+    // stays within the state-only maximum (no embedded blob) and the blob is
+    // committed through the dedicated region.
+    {
+        let storage = va.inner_mut().storage_mut();
+        assert_eq!(&storage.committed_bytes()[..4], &[b'L', b'K', b'S', 7]);
+        assert!(storage.committed_bytes().len() <= librekey_core::state::MAX_STATE_SNAPSHOT_LEN);
+        let mut raw = [0u8; librekey_core::state::LARGE_BLOB_MAX_LEN];
+        let n = librekey_core::storage::Storage::read_large_blob(storage, &mut raw).unwrap();
+        assert_eq!(&raw[..n], array.as_slice());
+    }
 
     let mut readback = large_blobs_get(&mut va, &client, 0, 960).unwrap();
     readback.extend_from_slice(&large_blobs_get(&mut va, &client, 960, 960).unwrap());
@@ -1631,7 +1642,7 @@ fn large_blobs_storage_flow() {
         })
     };
     expect_err(va.ctap2(0x0c, &req), CtapError::IntegrityFailure);
-    assert_eq!(va.inner().state().large_blob(), array.as_slice());
+    assert_eq!(va.inner().large_blob(), array.as_slice());
 
     // Insufficient permission (ask for ACFG instead of LBW) is rejected.
     client
@@ -1693,7 +1704,7 @@ fn large_blob_fragments_are_bound_to_their_channel_and_expire() {
     // The original channel can still complete the transfer.
     va.ctap2_on(TransportId::Usb, usb, 0x0c, &frag_req(960, &array[960..]))
         .unwrap();
-    assert_eq!(va.inner().state().large_blob(), array.as_slice());
+    assert_eq!(va.inner().large_blob(), array.as_slice());
 
     // An abandoned partial set expires after the idle timeout.
     va.ctap2_on(TransportId::Usb, usb, 0x0c, &frag_req(0, &array[..960]))

@@ -37,7 +37,7 @@ board "esp32s3-devkit" {
 
     storage {
         partition "storage"
-        credential-bytes 12288
+        credential-bytes 20480
         bond-bytes 4096
     }
 

@@ -354,26 +354,26 @@ fn toast_expires_and_any_key_dismisses_it() {
 fn present_flushes_only_on_change_and_retries_after_failure() {
     let mut p = platform();
     p.present(0, false);
-    assert_eq!(p.display.flushes, 1);
+    assert_eq!(p.renderer.display.flushes, 1);
     p.present(10, false);
-    assert_eq!(p.display.flushes, 1);
+    assert_eq!(p.renderer.display.flushes, 1);
 
     // State change bumps the generation -> one more flush.
     p.show_message(MsgTag::PinUpdated, 20);
     p.present(20, false);
-    assert_eq!(p.display.flushes, 2);
+    assert_eq!(p.renderer.display.flushes, 2);
 
     // Failed flush is retried after DISPLAY_RETRY_MS.
-    p.display.fail_next = true;
+    p.renderer.display.fail_next = true;
     p.show_message(MsgTag::PinFailed, 30);
     p.present(30, false);
-    assert_eq!(p.display.flushes, 2);
-    assert_eq!(p.display.attempts, 3);
+    assert_eq!(p.renderer.display.flushes, 2);
+    assert_eq!(p.renderer.display.attempts, 3);
     p.present(30 + DISPLAY_RETRY_MS - 1, false);
-    assert_eq!(p.display.attempts, 3);
+    assert_eq!(p.renderer.display.attempts, 3);
     p.present(30 + DISPLAY_RETRY_MS, false);
-    assert_eq!(p.display.flushes, 3);
-    assert!(!p.pending_draw);
+    assert_eq!(p.renderer.display.flushes, 3);
+    assert!(!p.renderer.pending_draw);
 }
 
 #[test]
@@ -382,31 +382,31 @@ fn led_follows_ui_view_blinks_and_wink() {
     // Touch over USB: slow blink (400 ms).
     p.set_prompt(touch_prompt(TransportId::Usb));
     p.present(0, false);
-    assert!(p.led.on);
+    assert!(p.renderer.led.on);
     p.present(400, false);
-    assert!(!p.led.on);
+    assert!(!p.renderer.led.on);
     p.present(800, false);
-    assert!(p.led.on);
+    assert!(p.renderer.led.on);
 
     // Touch over BLE: fast blink (120 ms).
     p.set_prompt(touch_prompt(TransportId::Ble));
     p.present(120, false);
-    assert!(!p.led.on);
+    assert!(!p.renderer.led.on);
     p.present(240, false);
-    assert!(p.led.on);
+    assert!(p.renderer.led.on);
 
     // PIN prompt: solid.
     p.set_prompt(pin_prompt(PinPurpose::Verify));
     p.present(123, false);
-    assert!(p.led.on);
+    assert!(p.renderer.led.on);
     p.present(999, false);
-    assert!(p.led.on);
+    assert!(p.renderer.led.on);
 
     // WINK overrides the prompt pattern (80 ms).
     p.present(80, true);
-    assert!(!p.led.on);
+    assert!(!p.renderer.led.on);
     p.present(160, true);
-    assert!(p.led.on);
+    assert!(p.renderer.led.on);
 }
 
 #[test]

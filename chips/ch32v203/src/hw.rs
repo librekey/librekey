@@ -30,6 +30,7 @@ fn store_offset(offset: usize) -> u32 {
 impl PageFlash for HwFlash<'_> {
     const BANK_PAGES: usize = crate::store::BANK_PAGES;
     const HOT_PAGES: usize = crate::store::HOT_PAGES;
+    const LARGE_BLOB_BANK_PAGES: usize = crate::store::LARGE_BLOB_BANK_PAGES;
 
     fn read(&mut self, offset: usize, out: &mut [u8]) {
         // Memory-mapped read; only fails on an out-of-bounds request, which

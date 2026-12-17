@@ -12,7 +12,7 @@ fn board_info_describes_esp32_devkit() {
     assert_eq!(BOARD_INFO.peripherals.led, BOARD_LED_COUNT > 0);
     assert!(BOARD_INFO.peripherals.console);
     assert_eq!(BOARD_INFO.storage.kind, StorageKind::InternalFlash);
-    assert_eq!(BOARD_INFO.storage.capacity, 12 * 1024);
+    assert_eq!(BOARD_INFO.storage.capacity, 20 * 1024);
     assert_eq!(BOARD_INFO.chip.flash_bytes, FLASH_BYTES);
     assert_eq!(
         BOARD_STORAGE_CREDENTIAL_BYTES,

@@ -161,6 +161,15 @@ impl Storage for BoundedHot {
     fn wipe(&mut self) -> Result<(), StorageError> {
         self.inner.wipe()
     }
+    fn supports_large_blobs(&self) -> bool {
+        self.inner.supports_large_blobs()
+    }
+    fn commit_large_blob(&mut self, data: &[u8]) -> Result<(), StorageError> {
+        self.inner.commit_large_blob(data)
+    }
+    fn read_large_blob(&mut self, out: &mut [u8]) -> Result<usize, StorageError> {
+        self.inner.read_large_blob(out)
+    }
     fn supports_hot(&self) -> bool {
         true
     }
@@ -291,6 +300,15 @@ impl Storage for FailingHot {
     }
     fn wipe(&mut self) -> Result<(), StorageError> {
         self.inner.wipe()
+    }
+    fn supports_large_blobs(&self) -> bool {
+        self.inner.supports_large_blobs()
+    }
+    fn commit_large_blob(&mut self, data: &[u8]) -> Result<(), StorageError> {
+        self.inner.commit_large_blob(data)
+    }
+    fn read_large_blob(&mut self, out: &mut [u8]) -> Result<usize, StorageError> {
+        self.inner.read_large_blob(out)
     }
     fn supports_hot(&self) -> bool {
         true

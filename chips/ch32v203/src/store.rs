@@ -5,10 +5,12 @@
 //! which fixes the flash size and therefore the store offset.
 //!
 //! The code region is tight on the 127.5 KiB part, so CH32 uses a compact
-//! geometry: 14-page snapshot banks (14 × 240 = 3360 bytes, still above the
-//! core's `MAX_STATE_LEN`) and a 2-page hot log, 7.5 KiB in total. Flash erase
-//! granularity is 256 bytes, so every bank page and hot page is still its own
-//! erase unit.
+//! geometry: 14-page snapshot banks (14 × 240 = 3360 bytes, above the core's
+//! `MAX_STATE_LEN`) and a 2-page hot log, 7.5 KiB in total. Flash erase
+//! granularity is 256 bytes, so every bank page and hot page is its own erase
+//! unit. A dedicated large-blob region would need two extra 5-page banks and
+//! push the split code path past the remaining code-region headroom, so CH32
+//! keeps the large-blob array embedded in the v6 snapshot.
 
 pub use librekey_store::{BANKS, FLASH_HEADER_SIZE, FLASH_PAGE_SIZE, FlashStore, PageFlash};
 
@@ -16,9 +18,11 @@ pub use librekey_store::{BANKS, FLASH_HEADER_SIZE, FLASH_PAGE_SIZE, FlashStore, 
 pub const BANK_PAGES: usize = 14;
 /// Hot-log pages.
 pub const HOT_PAGES: usize = 2;
+/// No dedicated large-blob banks on CH32 (see module docs).
+pub const LARGE_BLOB_BANK_PAGES: usize = 0;
 /// Bytes in the hot-metadata region.
 pub const HOT_BYTES: usize = HOT_PAGES * FLASH_PAGE_SIZE;
-/// Pages in the whole store region (two banks + hot log).
+/// Pages in the whole store region (two snapshot banks + hot log).
 pub const STORE_PAGES: usize = BANK_PAGES * BANKS + HOT_PAGES;
 /// Total flash bytes reserved for the store (7.5 KiB).
 pub const STORE_BYTES: usize = STORE_PAGES * FLASH_PAGE_SIZE;

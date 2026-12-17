@@ -21,12 +21,14 @@
   `authnrCfg`, `largeBlobs`) and fields `maxSerializedLargeBlobArray`,
   `minPINLength`, `firmwareVersion`, `forcePINChange`, `maxCredBlobLength`,
   `maxRPIDsForSetMinPINLength`, `remainingDiscoverableCredentials`.
-  State snapshot is now `LKS` v6 (legacy `LKS5` accepted and migrated on next
-  commit, `MAX_STATE_LEN` 3314) with a hot metadata log
-  for the signature counter and PIN retries; the credential table is 8
-  resident slots, the default flash store is 12 KiB (two 4 KiB banks + 4 KiB
-  hot log; CH32V203 uses a compact 7.5 KiB geometry with 14-page banks and 2
-  hot pages) and `sign_der` encodes ASN.1 DER manually. CTAPHID framing
+  State snapshot is now `LKS` v7 (`MAX_STATE_SNAPSHOT_LEN` 2288) with the
+  large-blob array split into an independent two-bank region whenever the
+  storage supports it (legacy v6/v5 embedded snapshots, `MAX_STATE_LEN` 3314,
+  are accepted and migrated on the next commit); the credential table is 8
+  resident slots, the default flash store is 20 KiB (two 4 KiB snapshot banks
+  + 4 KiB hot log + two 4 KiB large-blob banks; CH32V203 uses a compact
+  7.5 KiB embedded geometry with 14-page banks and 2 hot pages, STM32F411 a
+  12 KiB embedded logical store) and `sign_der` encodes ASN.1 DER manually. CTAPHID framing
   follows the spec (initial packet `cmd|0x80`, continuation 7-bit seq, `INIT`
   8-byte nonce). Host tests now cover CBOR/state randomized roundtrips,
   corrupt-snapshot lockout, legacy-snapshot migration, hot-log
@@ -87,7 +89,7 @@
   ADC / timer jitter → SHA-256 DRBG), USB identity + FIDO HID report descriptor.
 * CH32V203RBT6 firmware: embassy-executor + embassy-usb HID over `ch32-hal`,
   5 ms ticker, button/LED/keypad/OLED platform, 96 MHz HSI clock. Release
-  image 122 164 B in the 123 392 B compact-store code region (~1.2 KiB spare;
+  image 122 820 B in the 123 392 B compact-store code region (572 B spare;
   re-enabling the Chinese UI still needs roughly 4 KiB more headroom).
 
 ## Next

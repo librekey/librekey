@@ -11,11 +11,7 @@ use embassy_futures::select::{Either, select};
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel::Channel;
 use embassy_time::{Duration, Ticker};
-use embassy_usb::Builder;
-use embassy_usb::class::hid::device::{
-    Config as HidConfig, HidReaderWriter, ReadError, State as HidState,
-};
-use embassy_usb::class::hid::{HidBootProtocol, HidSubclass};
+use embassy_usb::class::hid::device::{ReadError, State as HidState};
 use embassy_usb::driver::{Driver, EndpointError};
 use embassy_usb_next as embassy_usb;
 
@@ -26,30 +22,7 @@ use librekey_core::storage::Storage;
 
 use crate::UsbIdentity;
 
-/// Buffers required for the lifetime of the USB transport.
-pub struct TransportBuffers<'d> {
-    config_descriptor: [u8; 256],
-    bos_descriptor: [u8; 256],
-    control_buf: [u8; 64],
-    hid_state: HidState<'d>,
-}
-
-impl<'d> TransportBuffers<'d> {
-    pub const fn new() -> Self {
-        Self {
-            config_descriptor: [0; 256],
-            bos_descriptor: [0; 256],
-            control_buf: [0; 64],
-            hid_state: HidState::new(),
-        }
-    }
-}
-
-impl<'d> Default for TransportBuffers<'d> {
-    fn default() -> Self {
-        Self::new()
-    }
-}
+declare_transport_buffers!(HidState);
 
 /// Run the CTAPHID USB transport until the futures are cancelled (never).
 pub async fn run_ctaphid<'d, D, S, P, F>(
@@ -64,59 +37,13 @@ pub async fn run_ctaphid<'d, D, S, P, F>(
     P: Platform,
     F: FnMut(&mut Router<S, P>, u64),
 {
-    let TransportBuffers {
-        config_descriptor,
-        bos_descriptor,
-        control_buf,
-        hid_state,
-    } = buffers;
-
-    let mut cfg = embassy_usb::Config::new(identity.vid, identity.pid);
-    cfg.manufacturer = Some(identity.manufacturer);
-    cfg.product = Some(identity.product);
-    cfg.max_power = identity.max_power_ma;
-    cfg.max_packet_size_0 = 64;
-    cfg.device_class = 0x00;
-    cfg.device_sub_class = 0x00;
-    cfg.device_protocol = 0x00;
-    cfg.composite_with_iads = false;
-
-    let mut builder = Builder::new(
+    ctaphid_run!(
+        embassy_usb,
+        v07,
         driver,
-        cfg,
-        config_descriptor,
-        bos_descriptor,
-        &mut [],
-        control_buf,
-    );
-
-    let hid_config = HidConfig {
-        report_descriptor: &librekey_core::usb::HID_REPORT_DESCRIPTOR,
-        request_handler: None,
-        poll_ms: 1,
-        max_packet_size: 64,
-        hid_subclass: HidSubclass::No,
-        hid_boot_protocol: HidBootProtocol::None,
-        interface_name: None,
-    };
-
-    let (mut hid_reader, mut hid_writer) =
-        HidReaderWriter::<_, HID_PACKET_SIZE, HID_PACKET_SIZE>::new(
-            &mut builder,
-            hid_state,
-            hid_config,
-        )
-        .split();
-    let mut usb = builder.build();
-    let usb_fut = usb.run();
-
-    ctaphid_loop!(
-        usb_fut,
-        hid_reader,
-        hid_writer,
+        identity,
+        buffers,
         router,
-        after_event,
-        ReadError,
-        EndpointError
+        after_event
     );
 }

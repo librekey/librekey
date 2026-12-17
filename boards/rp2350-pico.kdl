@@ -34,7 +34,7 @@ board "rp2350-pico" {
 
     storage {
         partition "internal"
-        credential-bytes 12288
+        credential-bytes 20480
         bond-bytes 0
     }
 

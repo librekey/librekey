@@ -131,5 +131,6 @@ impl librekey_ble::bond_log::BondFlash for HwFlash {
 }
 
 const _: () = {
-    assert!(STORE_BYTES <= 16 * 1024);
+    // Store (20 KiB) + BLE bond sector (4 KiB) fit in the 24 KiB partition.
+    assert!(STORE_BYTES <= 20 * 1024);
 };

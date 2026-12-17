@@ -52,7 +52,7 @@ board "luatos-core-esp32c3" {
 
     storage {
         partition "storage"
-        credential-bytes 12288
+        credential-bytes 20480
         bond-bytes 4096
     }
 

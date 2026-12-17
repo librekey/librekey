@@ -8,6 +8,8 @@ struct TestStorage {
     pending: Vec<u8>,
     in_progress: bool,
     capacity: usize,
+    split: bool,
+    large_blob: Option<Vec<u8>>,
 }
 
 impl Storage for TestStorage {
@@ -52,7 +54,29 @@ impl Storage for TestStorage {
     }
     fn wipe(&mut self) -> Result<(), StorageError> {
         self.committed.clear();
+        self.large_blob = None;
         Ok(())
+    }
+    fn supports_large_blobs(&self) -> bool {
+        self.split
+    }
+    fn commit_large_blob(&mut self, data: &[u8]) -> Result<(), StorageError> {
+        if !self.split || data.is_empty() || data.len() > LARGE_BLOB_MAX_LEN {
+            return Err(StorageError::Io);
+        }
+        self.large_blob = Some(data.to_vec());
+        Ok(())
+    }
+    fn read_large_blob(&mut self, out: &mut [u8]) -> Result<usize, StorageError> {
+        if !self.split {
+            return Err(StorageError::Io);
+        }
+        let Some(blob) = self.large_blob.as_ref() else {
+            return Ok(0);
+        };
+        let n = core::cmp::min(out.len(), blob.len());
+        out[..n].copy_from_slice(&blob[..n]);
+        Ok(n)
     }
 }
 
@@ -62,13 +86,23 @@ fn storage() -> TestStorage {
         pending: Vec::new(),
         in_progress: false,
         capacity: 8192,
+        split: false,
+        large_blob: None,
+    }
+}
+
+fn split_storage() -> TestStorage {
+    TestStorage {
+        split: true,
+        ..storage()
     }
 }
 
 #[test]
 fn fresh_roundtrip_is_empty_state() {
     let mut s = storage();
-    let loaded = State::load(&mut s).unwrap();
+    let (loaded, blob) = State::load(&mut s).unwrap();
+    assert!(blob.is_none());
     assert!(!loaded.pin_set);
     assert_eq!(loaded.cred_count, 0);
     assert_eq!(loaded.pin_retries, MAX_PIN_RETRIES);
@@ -109,14 +143,16 @@ fn roundtrip_full_state() {
     st.min_pin_length_rp_count = 2;
     st.min_pin_length_rp_hashes[0] = [0x11; 32];
     st.min_pin_length_rp_hashes[1] = [0x22; 32];
-    st.large_blob_len = 20;
-    st.large_blob[..20].copy_from_slice(&[0x80; 20]);
+    let mut blob = LargeBlob::fresh();
+    blob.set(&[0x80; 20]).unwrap();
 
     let mut s = storage();
-    st.commit(&mut s).unwrap();
-    assert_eq!(s.committed.len(), st.serialized_len());
+    st.commit(&mut s, &blob).unwrap();
+    assert_eq!(s.committed.len(), st.embedded_serialized_len(&blob));
 
-    let loaded = State::load(&mut s).unwrap();
+    let (loaded, loaded_blob) = State::load(&mut s).unwrap();
+    let loaded_blob = loaded_blob.unwrap();
+    assert_eq!(loaded_blob.as_bytes(), &[0x80u8; 20][..]);
     assert_eq!(loaded.serialized_len(), st.serialized_len());
     assert!(loaded.pin_set);
     assert_eq!(loaded.pin_hash, [0xAB; 16]);
@@ -131,7 +167,6 @@ fn roundtrip_full_state() {
     assert_eq!(loaded.min_pin_length_rp_count, 2);
     assert_eq!(loaded.min_pin_length_rp_hashes[0], [0x11; 32]);
     assert_eq!(loaded.min_pin_length_rp_hashes[1], [0x22; 32]);
-    assert_eq!(loaded.large_blob(), &[0x80u8; 20][..]);
     for i in 0..3 {
         let a = &st.creds[i];
         let b = &loaded.creds[i];
@@ -172,9 +207,10 @@ fn multi_page_snapshot_and_corruption_detection() {
     assert!(st.serialized_len() > 3 * PAGE_SIZE);
     assert!(st.serialized_len() <= MAX_STATE_LEN);
 
+    let blob = LargeBlob::fresh();
     let mut s = storage();
-    st.commit(&mut s).unwrap();
-    let loaded = State::load(&mut s).unwrap();
+    st.commit(&mut s, &blob).unwrap();
+    let (loaded, _) = State::load(&mut s).unwrap();
     assert_eq!(loaded.cred_count, MAX_CREDENTIALS);
     assert_eq!(
         loaded.creds[MAX_CREDENTIALS - 1].user_id[63],
@@ -247,10 +283,12 @@ fn randomized_states_roundtrip_through_storage() {
         }
         let blob_len = LARGE_BLOB_MIN_LEN
             + (next(&mut rng) % (LARGE_BLOB_MAX_LEN - LARGE_BLOB_MIN_LEN + 1) as u32) as usize;
-        st.large_blob_len = blob_len as u16;
-        for b in st.large_blob[..blob_len].iter_mut() {
+        let mut blob_data = vec![0u8; blob_len];
+        for b in blob_data.iter_mut() {
             *b = next(&mut rng) as u8;
         }
+        let mut blob = LargeBlob::fresh();
+        blob.set(&blob_data).unwrap();
         let cred_count = (next(&mut rng) % (MAX_CREDENTIALS as u32 + 1)) as usize;
         st.cred_count = cred_count;
         for c in st.creds[..cred_count].iter_mut() {
@@ -284,14 +322,39 @@ fn randomized_states_roundtrip_through_storage() {
             }
         }
 
-        let mut s = storage();
-        st.commit(&mut s).unwrap();
+        let mut s = if case % 2 == 0 {
+            storage()
+        } else {
+            split_storage()
+        };
+        st.commit(&mut s, &blob).unwrap();
         let bytes = s.committed.clone();
-        assert_eq!(bytes.len(), st.serialized_len());
-        assert!(bytes.len() <= MAX_STATE_LEN);
-        let loaded = State::load(&mut s).unwrap();
-        let mut s2 = storage();
-        loaded.commit(&mut s2).unwrap();
+        if case % 2 == 0 {
+            assert_eq!(bytes.len(), st.embedded_serialized_len(&blob));
+            assert!(bytes.len() <= MAX_STATE_LEN);
+        } else {
+            assert_eq!(bytes.len(), st.serialized_len());
+            assert!(bytes.len() <= MAX_STATE_SNAPSHOT_LEN);
+            assert_eq!(s.large_blob.as_deref(), Some(blob.as_bytes()));
+        }
+        let (loaded, loaded_blob) = State::load(&mut s).unwrap();
+        let loaded_blob = match loaded_blob {
+            Some(b) => b,
+            None => {
+                let mut raw = [0u8; LARGE_BLOB_MAX_LEN];
+                let n = s.read_large_blob(&mut raw).unwrap();
+                let mut b = LargeBlob::fresh();
+                b.set(&raw[..n]).unwrap();
+                b
+            }
+        };
+        assert_eq!(loaded_blob.as_bytes(), blob.as_bytes());
+        let mut s2 = if case % 2 == 0 {
+            storage()
+        } else {
+            split_storage()
+        };
+        loaded.commit(&mut s2, &loaded_blob).unwrap();
         assert_eq!(s2.committed, bytes, "case {case} did not roundtrip");
         assert_eq!(
             loaded.hot_bytes(),
@@ -316,32 +379,40 @@ fn legacy_lks5_snapshot_loads_and_rewrites_as_current_version() {
     })
     .unwrap();
 
+    let blob = LargeBlob::fresh();
     let mut s = storage();
-    st.commit(&mut s).unwrap();
-    assert_eq!(&s.committed[..4], &STATE_MAGIC);
+    st.commit(&mut s, &blob).unwrap();
+    assert_eq!(&s.committed[..4], &LEGACY_MAGIC_LKS6);
     // Rewrite the header to the legacy magic, as an old firmware wrote it.
     s.committed[..4].copy_from_slice(&LEGACY_MAGIC_LKS5);
 
-    let loaded = State::load(&mut s).unwrap();
+    let (loaded, legacy_blob) = State::load(&mut s).unwrap();
+    assert_eq!(legacy_blob.unwrap().as_bytes(), blob.as_bytes());
     assert!(loaded.pin_set);
     assert_eq!(loaded.global_sign_count, 9);
     assert_eq!(loaded.cred_count, 1);
     assert_eq!(loaded.creds[0].private_key, [0x66; 32]);
 
-    // The next full commit migrates the header to the current version.
-    loaded.commit(&mut s).unwrap();
-    assert_eq!(&s.committed[..4], &STATE_MAGIC);
-    assert_eq!(&s.committed[..3], b"LKS");
-    assert_eq!(s.committed[3], STATE_FORMAT_VERSION);
-    let again = State::load(&mut s).unwrap();
+    // Embedded storage keeps rewriting the v6 layout; split storage migrates
+    // to v7 plus the dedicated large-blob region.
+    loaded.commit(&mut s, &blob).unwrap();
+    assert_eq!(&s.committed[..4], &LEGACY_MAGIC_LKS6);
+    let mut split = split_storage();
+    loaded.commit(&mut split, &blob).unwrap();
+    assert_eq!(&split.committed[..4], &STATE_MAGIC);
+    assert_eq!(&split.committed[..3], b"LKS");
+    assert_eq!(split.committed[3], STATE_FORMAT_VERSION);
+    assert_eq!(split.large_blob.as_deref(), Some(blob.as_bytes()));
+    let (again, _) = State::load(&mut split).unwrap();
     assert_eq!(again.creds[0].cred_id, [0x33; 32]);
 }
 
 #[test]
 fn unknown_snapshot_version_is_corrupt() {
     let st = State::fresh();
+    let blob = LargeBlob::fresh();
     let mut s = storage();
-    st.commit(&mut s).unwrap();
+    st.commit(&mut s, &blob).unwrap();
     s.committed[3] = STATE_FORMAT_VERSION.wrapping_add(1);
     assert_eq!(State::load(&mut s).err(), Some(StorageError::Corrupt));
     s.committed[3] = b'X';
