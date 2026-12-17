@@ -18,6 +18,7 @@
 # Optional environment:
 #   CARGO_FLAGS="--offline"   extra flags appended to every cargo invocation
 #   BAUD=921600               ESP32 flashing baud rate
+#   MONITOR=0                 flash ESP32 without opening the serial monitor
 #
 # ESP32-C3 flashes with --flash-mode dio (required by LuatOS CORE-ESP32-C3:
 # GPIO12/13 are not wired to the flash, so QIO boot-loops). C3 console output
@@ -52,6 +53,7 @@ rp_chip := "RP2040"
 partitions := "firmware/esp32/partitions.csv"
 cargo_flags := env_var_or_default("CARGO_FLAGS", "")
 baud := env_var_or_default("BAUD", "")
+esp32_monitor := env_var_or_default("MONITOR", "1")
 pcbcraft_bridge_dir := "../mcp/pcbcraft-mcp-bridge"
 pcbcraft_port := env_var_or_default("PCBCRAFT_PORT", "62921")
 pcbcraft_bridge_listen := env_var_or_default("PCBCRAFT_BRIDGE_LISTEN", "127.0.0.1:8787")
@@ -226,7 +228,11 @@ flash-ch32-wlink: build-ch32
     fi
     exec wlink flash "{{ch32_elf}}"
 
-# Flash + monitor ESP32-C3 via espflash (optional port: just flash-esp32 /dev/tty.usbmodem1101).
+# Flash + monitor ESP32-C3 via espflash. DIO is mandatory for the LuatOS
+# CORE-ESP32-C3 (GPIO12/13 are not wired to flash). The CH343 port
+# (/dev/cu.wchusbserial*) is auto-selected when no port is given and exactly
+# one is present; MONITOR=0 flashes without opening the monitor.
+# Optional port: just flash-esp32 /dev/cu.wchusbserialXXXX
 flash-esp32 port='': build-esp32
     #!/usr/bin/env bash
     set -euo pipefail
@@ -234,8 +240,18 @@ flash-esp32 port='': build-esp32
         echo "espflash not found. Install with: cargo install espflash" >&2
         exit 1
     fi
-    args=(flash --monitor --chip esp32c3 --flash-mode dio --partition-table "{{partitions}}")
-    if [[ -n "{{port}}" ]]; then args+=(-p "{{port}}"); fi
+    args=(flash --chip esp32c3 --flash-mode dio --partition-table "{{partitions}}")
+    if [[ "{{esp32_monitor}}" == "1" ]]; then args+=(--monitor); fi
+    if [[ -n "{{port}}" ]]; then
+        args+=(-p "{{port}}")
+    else
+        shopt -s nullglob
+        ports=(/dev/cu.wchusbserial*)
+        if [[ ${#ports[@]} -eq 1 ]]; then
+            args+=(-p "${ports[0]}")
+            echo "ESP32-C3: using LuatOS CH343 port ${ports[0]}" >&2
+        fi
+    fi
     if [[ -n "{{baud}}" ]]; then args+=(--baud "{{baud}}"); fi
     exec espflash "${args[@]}" "{{esp32_elf}}"
 

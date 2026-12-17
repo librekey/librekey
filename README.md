@@ -192,7 +192,7 @@ Everyday build / test / package / flash tasks are wrapped in a
 | `just package` | Build all firmwares and bundle `dist/librekey-<version>-<rev>.tar.gz` |
 | `just flash-ch32` | Flash CH32V203 with `probe-rs` (`--chip CH32V203RBT6`), then reset |
 | `just flash-ch32-wlink` | Flash CH32V203 with the ch32-rs `wlink` CLI (WCH-LinkE) |
-| `just flash-esp32 [port]` | Flash ESP32-C3 with `espflash` (`--chip esp32c3 --flash-mode dio`, required by LuatOS CORE-ESP32-C3) using `firmware/esp32/partitions.csv`, then monitor |
+| `just flash-esp32 [port]` | Flash ESP32-C3 with `espflash` (`--chip esp32c3 --flash-mode dio`, required by LuatOS CORE-ESP32-C3) using `firmware/esp32/partitions.csv`, then monitor; auto-selects the single `/dev/cu.wchusbserial*` CH343 port, and `MONITOR=0` skips the monitor |
 | `just flash-esp32-chip <chip> [port]` | Flash + monitor another ESP32 RISC-V chip (`esp32c2/c5/c6/c61/h2`) with the matching `--chip` (also applies `--flash-mode dio` when `<chip>` is `esp32c3`) |
 | `just flash-stm32` | Flash STM32F411 with `probe-rs` over ST-Link/SWD (`--chip STM32F411CEUx`), then reset |
 | `just flash-rp` | Flash RP2040 with `probe-rs` over SWD (`--chip RP2040`), then reset |

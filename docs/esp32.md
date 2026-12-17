@@ -396,9 +396,11 @@ Flashing with `espflash` needs `--chip <chip>` matching the image and the
 shared partition table:
 
 ```sh
-# ESP32-C3 via justfile (optional port argument)
+# ESP32-C3 via justfile: --flash-mode dio is included; if the port is omitted
+# and exactly one /dev/cu.wchusbserial* (LuatOS CH343) exists it is used.
 just flash-esp32
-just flash-esp32 /dev/tty.usbmodem1101
+just flash-esp32 /dev/cu.wchusbserialXXXX
+MONITOR=0 just flash-esp32        # flash only, skip the monitor (CI/automation)
 # any other chip: just flash-esp32-chip <chip> [port]
 just flash-esp32-chip esp32c6
 just flash-esp32-chip esp32c5 /dev/tty.usbmodem1101
