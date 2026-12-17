@@ -2,9 +2,10 @@
 
 LibreKey is split into three layers so the protocol code is written once and
 each chip port only supplies the hardware seams. The core and the board layer
-are ISA-agnostic (`no_std`, bare-metal `target_os = "none"`); twelve firmware
-targets exist across three ISAs: RISC-V (CH32V203, ESP32 C2/C3/C5/C6/C61/H2 and
-ESP32-P4), Xtensa (ESP32-S3) and ARM Cortex-M (STM32F411, RP2040, RP2350).
+are ISA-agnostic (`no_std`, bare-metal `target_os = "none"`); fifteen firmware
+targets exist across three ISAs: RISC-V (CH32V203, CH32V208, CH32V307, ESP32
+C2/C3/C5/C6/C61/H2 and ESP32-P4), Xtensa (ESP32-S3) and ARM Cortex-M
+(STM32F411, RP2040, RP2350, nRF52840).
 
 ```
 +--------------------------------------------------------------+
@@ -155,13 +156,14 @@ Concrete boards (`boards/*`) only wire pins and drivers. Every board crate now
 decouples chip and board with KDL v2 profiles (`boards/*.kdl`) parsed by
 `crates/librekey-board-config`: a chip feature selects the MCU, an optional
 `board-*` feature selects the profile (defaults: `luatos-core-esp32c3` for C3,
-`<chip>-devkit` otherwise for ESP32 — including `esp32s3-devkit`, `ch32v203-ref` / `stm32f411-blackpill` /
-`rp2040-pico` / `rp2350-pico` / `esp32p4-devkit` for the USB boards), the shared driver in
+`<chip>-devkit` otherwise for ESP32 — including `esp32s3-devkit`, `ch32v203-ref` / `ch32v208-devkit` /
+`ch32v307-devkit` / `stm32f411-blackpill` / `rp2040-pico` / `rp2350-pico` /
+`esp32p4-devkit` / `nrf52840-dongle` for the USB boards), the shared driver in
 `librekey-board-config` (`build_script_for_chip` / `build_script_for_chip_features`, called by each
 board's one-line `build.rs`) generates `board_gen.rs` (`BOARD_INFO`, flash/pairing/storage constants,
 banner, pin-wiring macros), and the `justfile`/`scripts/package.sh`/host tools query the same
 files via the CLI. USB boards also share `crates/librekey-usb`
-(`UsbIdentity`, `TransportBuffers`, `run_ctaphid`), so the five firmwares only
+(`UsbIdentity`, `TransportBuffers`, `run_ctaphid`), so the eight firmwares only
 supply pins, drivers and the post-init hook. ESP32-P4's `esp-hal` 1.3 USB OTG
 driver implements `embassy-usb-driver` 0.3, so `librekey-usb` also exposes
 `next` (feature `usb-next`, `embassy-usb` 0.7). Both wrappers expand the same
@@ -178,12 +180,18 @@ response drain). Neither embassy-usb version maintains its own glue copy.
 | `librekey-board-rp2040-pico` | `librekey-rp` (`embassy-rp` 0.10) | 20 KiB store in the top of the 2 MiB QSPI flash (five 4 KiB sectors: two banks + hot log + two large-blob banks), flash-UID+JEDEC+jitter DRBG (`Entropy`), confirm button GPIO15, LED GPIO25 | `ButtonPlatform` | `firmware/rp2040` adds USB device HID |
 | `librekey-board-rp2350-pico` | `librekey-rp2350` (`embassy-rp` 0.10, `rp235xa`) | 20 KiB store in the top of the 4 MiB QSPI flash on the Pico 2 (five 4 KiB sectors), hardware TRNG (`Entropy`), KDL-generated `BOARD_INFO`/pins, confirm button GPIO15, LED GPIO25 | `ButtonPlatform` | `firmware/rp2350` adds USB device HID via `librekey-usb`; IMAGE_DEF block + aligned vector table for the RP2350 bootrom |
 | `librekey-board-esp32p4-devkit` | `librekey-esp32p4` (`esp-hal` 1.3, dual-core RV32IMAFC) | 20 KiB store in a 24 KiB `storage` flash partition (custom `0x40/0x00`), hardware RNG, KDL-generated `BOARD_INFO`/pins, confirm button GPIO35 (active low), status LED GPIO2; returns `USB_FS` + GPIO26/27 | `ButtonPlatform` | `firmware/esp32p4` adds USB HID via `Usb::new_fs` + esp-hal OTG driver + `librekey-usb::next` |
+| `librekey-board-ch32v208-devkit` | `librekey-ch32v208` (`ch32-hal`, RV32IMC) | 7.5 KiB compact store in the top of 128 KiB flash (14-page banks + 2 hot pages), UID+boot-jitter DRBG (`Entropy`), KDL-generated `BOARD_INFO`/pins, confirm PA0 (active high), status LED PC13 (active low) | `ButtonPlatform` | `firmware/ch32v208` adds USB HID via `librekey-usb` (usbd); USB-only, BLE radio not driven yet; see `docs/ch32v208.md` |
+| `librekey-board-ch32v307-devkit` | `librekey-ch32v307` (`ch32-hal`, RV32IMAFC) | 20 KiB store in the top of the 236 KiB zero-wait `USR_1` block (16-page banks/hot/large-blob), hardware TRNG (`Entropy` with DRBG fallback), confirm PA0, LED PE11 (active low) | `ButtonPlatform` | `firmware/ch32v307` adds USB OTG FS HID via `librekey-usb`; see `docs/ch32v307.md` |
+| `librekey-board-nrf52840-dongle` | `librekey-nrf52840` (`embassy-nrf` 0.11 vendored, Cortex-M4F) | 20 KiB store in the top of 1 MiB flash (NVMC, 4 KiB erase sectors, 256 B logical pages), hardware RNG (`embassy_nrf::rng::Rng`), confirm SW1 P1.06 (active low), LED LD1 P0.06 (active low) | `ButtonPlatform` | `firmware/nrf52840` adds USB device HID via `librekey-usb`; ExternalXtal HFCLK, RTC1 time driver (32 768 Hz ticks); USB-only, BLE transport not wired yet; see `docs/nrf52840.md` |
 
 ### Chip ports
 
 | Crate | Chip | Transport | Notes |
 | --- | --- | --- | --- |
 | `chips/ch32v203` + `boards/ch32v203-ref` + `firmware/ch32v203` | WCH CH32V203RBT6 (RV32IMAC, 128 KiB flash) | USB HID (`embassy-usb` + `ch32-hal`) | board crate owns store + keypad/OLED/LED platform; firmware only adds USB HID; onboard PIN (`librekey-ui`), 7.5 KiB compact credential store (2 banks × 14 pages + 2 hot pages, embedded LKS v6 state) |
+| `chips/ch32v208` + `boards/ch32v208-devkit` + `firmware/ch32v208` | WCH CH32V208RBT6 (RV32IMC, 128 KiB flash, 64 KiB SRAM, BLE radio) | USB HID (`librekey-usb` + `ch32-hal` `usbd`, PA11/PA12) | compact 7.5 KiB store, UID+boot-jitter DRBG (no hardware TRNG), `ButtonPlatform`, USB-only (BLE not driven — no Rust controller stack); see `docs/ch32v208.md` |
+| `chips/ch32v307` + `boards/ch32v307-devkit` + `firmware/ch32v307` | WCH CH32V307VCT6 (RV32IMAFC, 480 KiB flash, 64 KiB SRAM) | USB OTG FS HID (`librekey-usb` + `ch32-hal` `otg_fs`, PA11/PA12) | 20 KiB store at top of 236 KiB `USR_1`, hardware TRNG (`ch32-hal::rng::Rng` + DRBG fallback), `ButtonPlatform`; see `docs/ch32v307.md` |
+| `chips/nrf52840` + `boards/nrf52840-dongle` + `firmware/nrf52840` | Nordic nRF52840 (ARM Cortex-M4F, 1 MiB flash, 256 KiB SRAM, hardware RNG, BLE) | USB device HID (`librekey-usb` + vendored `embassy-nrf` USB driver), PCA10059 Dongle reference | 20 KiB store at top of flash (NVMC 4 KiB erase sectors), hardware RNG (`embassy_nrf::rng::Rng`), ExternalXtal HFCLK, `ButtonPlatform`, USB-only (BLE not wired — needs `nrf-sdc` + `trouble-host`); see `docs/nrf52840.md` |
 | `chips/esp32` + `boards/esp32-devkit` + `firmware/esp32` | Espressif ESP32 BLE family: RISC-V C2 (RV32IMC, UART0 console), C3 (RV32IMC), C5/C6/C61/H2 (RV32IMAC), Xtensa LX7 S3 (`xtensa-esp32s3-none-elf`, USB Serial/JTAG GPIO20/19, BOOT GPIO0), BLE 5.x | BLE FIDO CTAP2 GATT service (`0xFFFD`) via `esp-radio` BLE controller + `trouble-host` 0.8; USB Serial/JTAG console (UART0 on C2; USB Serial/JTAG + UART0 mirror on C3) | one chip feature selects the HAL/bootloader/DMA/radio features and pin map; board crate owns partition lookup + store + per-chip BOOT platform + console and hands `BT`/`TIMG0` back to the chip-independent firmware; `NativeBle: BleBackend` + `BleSecurityPolicy`; shared `librekey-store`, hardware RNG; see `docs/esp32.md` |
 | `chips/stm32f4` + `boards/stm32f411-blackpill` + `firmware/stm32f411` | ST STM32F411CE (ARM Cortex-M4F, 512 KiB flash, 128 KiB SRAM, USB OTG FS) | USB HID (`embassy-usb` + `embassy-stm32` OTG FS driver, PA11/PA12) | first ARM port; store banks in separate 128 KiB sectors 5/6 plus hot log in sector 7 (`bank_offset` + `erase_size`), UID+jitter DRBG (no hardware TRNG on F411), `ButtonPlatform`; see `docs/stm32f411.md` |
 | `chips/rp` + `boards/rp2040-pico` + `firmware/rp2040` | Raspberry Pi RP2040 (ARM Cortex-M0+, 264 KiB SRAM, 2 MiB QSPI flash, USB device) | USB HID (`embassy-usb` + `embassy-rp` USB driver) | store in top 20 KiB of QSPI flash (4 KiB sectors: two banks + hot log + two large-blob banks), flash-UID+JEDEC+jitter DRBG (no hardware TRNG on RP2040), `ButtonPlatform`; see `docs/rp2040.md` |
@@ -195,9 +203,11 @@ RP2040 and RP2350 share their `embassy-rp` QSPI flash-to-`PageFlash` glue in
 entropy source and USB identity differ per chip.
 
 ARM ports share the same `embassy-usb` git revision as CH32V203. The
-crates.io `embassy-stm32` 0.6.0 / `embassy-rp` 0.10.0 releases predate the
-driver-trait changes in that revision, so `vendor/` holds those crates with a
-minimal USB-driver shim (see `vendor/README.md`).
+crates.io `embassy-stm32` 0.6.0 / `embassy-rp` 0.10.0 / `embassy-nrf` 0.11.0
+releases predate the driver-trait changes in that revision, so `vendor/` holds
+those crates with a minimal USB-driver shim (see `vendor/README.md`).
+`embassy-nrf`'s RTC1 time driver ticks at 32 768 Hz, so all `now_ms` helpers
+convert ticks with ISA-independent u64 math instead of assuming 1 kHz.
 
 `librekey-ble` holds the backend-agnostic BLE pieces: `BleBackend` seam,
 `BleReportSplitter`/`Assembler`, `BleSecurityPolicy`, companion frame

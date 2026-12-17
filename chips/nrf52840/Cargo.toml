@@ -1,0 +1,18 @@
+[package]
+name = "librekey-nrf52840"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Nordic nRF52840 chip support for the LibreKey passkey authenticator (internal flash store, hardware RNG, USB identity)"
+
+[features]
+default = ["nrf52840"]
+nrf52840 = ["embassy-nrf/nrf52840", "embassy-nrf/time-driver-rtc1"]
+
+[dependencies]
+librekey-core = { workspace = true }
+librekey-store = { workspace = true }
+
+[target.'cfg(target_arch = "arm")'.dependencies]
+embassy-nrf = { version = "0.11.0", default-features = false, features = ["rt"] }
+embedded-storage = "0.3.2"

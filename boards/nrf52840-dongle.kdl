@@ -1,0 +1,46 @@
+// LibreKey nRF52840 Dongle board (Nordic PCA10059 pinout): USB FS HID, confirm button, RGB status LED.
+// Pins per the Nordic nRF52840 Dongle / Zephyr PCA10059 board definition:
+// SW1 (confirm) = P1.06 active low (internal pull-up),
+// LD1 green (status) = P0.06 active low.
+schema-version 1
+
+board "nrf52840-dongle" {
+    name "LibreKey nRF52840 Dongle"
+    chip "nrf52840"
+    target "thumbv7em-none-eabihf"
+
+    flash {
+        size "1mb"
+    }
+
+    transports {
+        usb-hid
+    }
+
+    button "confirm" {
+        pin "P1.06"
+        active "low"
+    }
+
+    led "status" {
+        pin "P0.06"
+        active "low"
+        role "status"
+    }
+
+    peripherals {
+        display "none"
+        keypad #false
+        fingerprint #false
+    }
+
+    storage {
+        partition "internal"
+        credential-bytes 20480
+        bond-bytes 0
+    }
+
+    pairing {
+        io "none"
+    }
+}

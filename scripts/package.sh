@@ -29,7 +29,7 @@ for spec in "$@"; do
         exit 2
     fi
     case "$chip" in
-        esp32c2|esp32c5|esp32c6|esp32c61|esp32h2|esp32s3|esp32p4|rp2350) ;;
+        esp32c2|esp32c5|esp32c6|esp32c61|esp32h2|esp32s3|esp32p4|rp2350|ch32v208|ch32v307|nrf52840) ;;
         *) echo "error: unsupported chip in package args: $chip" >&2; exit 2 ;;
     esac
     extra_chips+=("$chip")
@@ -82,7 +82,7 @@ for i in "${!extra_chips[@]}"; do
     cp "${extra_elfs[$i]}" "$stage/librekey-${extra_chips[$i]}.elf"
 done
 cp README.md "$stage/README.md"
-for doc in architecture.md ch32v203.md esp32.md stm32f411.md rp2040.md; do
+for doc in architecture.md ch32v203.md ch32v208.md ch32v307.md esp32.md stm32f411.md rp2040.md nrf52840.md; do
     [[ -f "docs/$doc" ]] && cp "docs/$doc" "$stage/docs/$doc"
 done
 
@@ -177,11 +177,11 @@ fi
     echo "commit: $(git rev-parse HEAD 2>/dev/null || echo unknown)"
     echo "dirty: $(if git diff --quiet --ignore-submodules HEAD 2>/dev/null; then echo no; else echo yes; fi)"
     echo "rustc: $(rustc --version)"
-    echo "target: riscv32imc-unknown-none-elf (CH32V203, ESP32-C2/C3)"
+    echo "target: riscv32imc-unknown-none-elf (CH32V203, CH32V208, ESP32-C2/C3)"
     echo "target: riscv32imac-unknown-none-elf (ESP32-C5/C6/C61/H2)"
     echo "target: xtensa-esp32s3-none-elf (ESP32-S3)"
-    echo "target: riscv32imafc-unknown-none-elf (ESP32-P4)"
-    [[ -n "$stm32_elf" ]] && echo "target: thumbv7em-none-eabihf (STM32F411)"
+    echo "target: riscv32imafc-unknown-none-elf (ESP32-P4, CH32V307)"
+    [[ -n "$stm32_elf" ]] && echo "target: thumbv7em-none-eabihf (STM32F411, nRF52840)"
     [[ -n "$rp_elf" ]] && echo "target: thumbv6m-none-eabi (RP2040)"
     echo "target: thumbv8m.main-none-eabihf (RP2350)"
     echo

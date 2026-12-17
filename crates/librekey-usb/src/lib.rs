@@ -105,10 +105,13 @@ macro_rules! declare_transport_buffers {
 declare_transport_buffers!(HidState);
 
 fn now_ms() -> u64 {
-    const TICKS_PER_MS: u32 = (embassy_time::TICK_HZ / 1_000) as u32;
-    const _: () = assert!(embassy_time::TICK_HZ.is_multiple_of(1_000));
-    const _: () = assert!(TICKS_PER_MS <= 0xffff);
-    librekey_core::time::ticks_to_ms(Instant::now().as_ticks(), TICKS_PER_MS)
+    // Embassy time can tick at any rate (e.g. 32_768 Hz RTC1 on nRF52, not a
+    // multiple of 1000), so convert in u64 instead of assuming ticks/ms.
+    let ticks = Instant::now().as_ticks();
+    let tick_hz = embassy_time::TICK_HZ;
+    const { assert!(embassy_time::TICK_HZ > 0) };
+    // Avoid overflow for high tick rates: (ticks / TICK_HZ) * 1000 + fraction.
+    (ticks / tick_hz) * 1000 + ((ticks % tick_hz) * 1000) / tick_hz
 }
 
 /// Shared CTAPHID reader/device-loop body for both embassy-usb wrappers.

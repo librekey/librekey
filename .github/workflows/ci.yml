@@ -42,6 +42,18 @@ jobs:
             pkg: librekey-fw-ch32v203
             target: riscv32imc-unknown-none-elf
             args: ""
+          - name: ch32v208
+            pkg: librekey-fw-ch32v208
+            target: riscv32imc-unknown-none-elf
+            args: ""
+          - name: ch32v307
+            pkg: librekey-fw-ch32v307
+            target: riscv32imafc-unknown-none-elf
+            args: ""
+          - name: nrf52840
+            pkg: librekey-fw-nrf52840
+            target: thumbv7em-none-eabihf
+            args: ""
           - name: stm32f411
             pkg: librekey-fw-stm32f411
             target: thumbv7em-none-eabihf
@@ -108,6 +120,11 @@ jobs:
         run: |
           source "$HOME/export-esp.sh"
           cargo +esp build -p ${{ matrix.pkg }} --release --target ${{ matrix.target }} ${{ matrix.args }} -Zbuild-std=core,alloc
-      - name: Check CH32V203 size budget
-        if: matrix.name == 'ch32v203'
-        run: python3 scripts/check_ch32_size.py target/${{ matrix.target }}/release/librekey-ch32v203 123392
+      - name: Check CH32 size budget
+        if: matrix.name == 'ch32v203' || matrix.name == 'ch32v208' || matrix.name == 'ch32v307'
+        run: |
+          case "${{ matrix.name }}" in
+            ch32v203|ch32v208) limit=123392 ;;
+            ch32v307) limit=241664 ;;
+          esac
+          python3 scripts/check_ch32_size.py "target/${{ matrix.target }}/release/librekey-${{ matrix.name }}" "$limit"

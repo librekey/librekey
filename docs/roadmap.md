@@ -2,6 +2,32 @@
 
 ## Done
 
+* DIY-class chip expansion — **nRF52840**, **CH32V307**, **CH32V208** (this
+  milestone): three new chip/board/firmware stacks behind the shared
+  `librekey-usb` + `librekey-store` seams, bringing the tree to fifteen
+  firmware targets.
+  * **nRF52840** (Cortex-M4F, 1 MiB flash): `chips/nrf52840` + `chips/board`
+    KDL `nrf52840-dongle` (PCA10059: SW1 P1.06, LD1 P0.06) + `firmware/nrf52840`;
+    vendored `embassy-nrf` 0.11 with USB-driver API shim; ExternalXtal HFCLK,
+    20 KiB store at top of flash over NVMC (4 KiB erase sectors), hardware RNG
+    (`embassy_nrf::rng::Rng`), PID `0x0008`; USB-only (BLE needs nrf-sdc +
+    trouble-host later).
+  * **CH32V307** (RV32IMAFC, 480 KiB flash): `chips/ch32v307` +
+    `boards/ch32v307-devkit` (PA0/PE11) + `firmware/ch32v307`; `ch32-hal`
+    `otg_fs` USB OTG FS HID, hardware TRNG (`Rng` + DRBG fallback), 20 KiB
+    store at top of the 236 KiB `USR_1` block, PID `0x0007`; code 116 588 /
+    241 664 B.
+  * **CH32V208** (RV32IMC, 128 KiB flash, BLE radio not driven): `chips/ch32v208`
+    + `boards/ch32v208-devkit` (PA0/PC13) + `firmware/ch32v208`; `ch32-hal`
+    `usbd` USB HID, 7.5 KiB compact store, UID+jitter DRBG, PID `0x0006`;
+    code 112 330 / 123 392 B.
+  * Shared changes: `librekey-board-config` adds the three chips (nRF pin style
+    `P0.xx`/`P1.xx`, NVMC flash pin macro, USB-only validation);
+    `librekey-usb::now_ms` and board `now_ms` use u64 tick conversion so the
+    32 768 Hz RTC1 tick works; `justfile` gains build/flash/check-size recipes
+    and `build-all`/`size`/`package` entries; CI matrix + CH32 size budget gate;
+    README, `docs/architecture.md`, `vendor/README.md` and per-chip docs
+    (`docs/nrf52840.md`, `docs/ch32v307.md`, `docs/ch32v208.md`).
 * CTAP 2.1 protocol completion (this milestone): `PinUvAuthToken` permission
   model (`authenticatorClientPIN` 0x09
   `getPinUvAuthTokenUsingPinWithPermissions`: permission bits mc/ga/cm/be/lbw/acfg,
@@ -100,9 +126,11 @@
 > P1–P3, the P4a BLE common layer and the board UI (keypad + OLED + menu) are
 > implemented, see [`development-progress.md`](development-progress.md).
 > Remaining: companion BLE MCU firmware + CH32V203 UART backend, ESP32-C3
-> host pairing end-to-end validation, other ESP32-C chips hardware bring-up /
-> CH32V208, WYSIWYS menus/unpair action (P5), and real-hardware bring-up of
-> CH32V203 USB + board UI.
+> host pairing end-to-end validation, other ESP32-C chips hardware bring-up,
+> BLE transport for nRF52840 (nrf-sdc + trouble-host) and CH32V208 (WCH
+> controller), WYSIWYS menus/unpair action (P5), and real-hardware bring-up of
+> the USB ports (CH32V203/CH32V208/CH32V307, STM32F411, RP2040/RP2350,
+> ESP32-P4, nRF52840).
 
 ### Hardware bring-up (ESP32-C3)
 * Done: C3 release firmware flashed on a LuatOS CORE-ESP32-C3 (DIO flash

@@ -4,12 +4,26 @@ A hardware **passkey / FIDO2 authenticator** written in Rust: a portable,
 `no_std` CTAPHID + CTAP2 protocol core (`librekey-core`) plus chip ports that
 only have to provide flash storage, randomness and user presence.
 
-Eleven firmwares are supported across two ISAs (RISC-V and ARM), on six MCU
+Fifteen firmwares are supported across two ISAs (RISC-V and ARM), on nine MCU
 families:
 
 * **WCH CH32V203** (QingKe V4B, RV32IMAC, USB HID) using
   [`ch32-hal`](https://github.com/ch32-rs/ch32-hal) — keypad/OLED board UI,
   onboard PIN.
+* **WCH CH32V208** (QingKe V4C, RV32IMAC, 128 KiB flash, 64 KiB SRAM, USB HID
+  on PA11/PA12) using `ch32-hal` — CH32V203-class SoC with a BLE radio that is
+  not driven yet (USB-only firmware); compact 7.5 KiB credential store at the
+  top of flash, UID+jitter DRBG entropy, confirm PA0, LED PC13; see
+  `docs/ch32v208.md`.
+* **WCH CH32V307** (QingKe V4F, RV32IMAFC, 480 KiB flash, 64 KiB SRAM, USB
+  OTG FS HID) using `ch32-hal` — 20 KiB store at the top of the zero-wait
+  `USR_1` block, **hardware TRNG** entropy, confirm PA0, LED PE11; see
+  `docs/ch32v307.md`.
+* **Nordic nRF52840** (ARM Cortex-M4F, 1 MiB flash, 256 KiB SRAM, USB device
+  HID, hardware RNG) using the vendored `embassy-nrf` — nRF52840 Dongle
+  (PCA10059) reference: 20 KiB store at the top of flash, SW1 (P1.06) confirm,
+  LD1 (P0.06) LED; USB-only for now (BLE transport not wired yet); see
+  `docs/nrf52840.md`.
 * **Espressif ESP32 BLE family** (RISC-V C2/C3/C5/C6/C61/H2 and Xtensa LX7
   S3) using `esp-hal`
   1.3 + `esp-radio`'s BLE controller + `trouble-host` — native FIDO2-over-BLE
@@ -36,14 +50,15 @@ families:
   GPIO15 button + GPIO25 LED (`ButtonPlatform`, see `docs/rp2040.md`).
 
 > Status: working prototype. The protocol core passes the host end-to-end
-> test suite; all twelve firmwares build and link. ESP32-C3 on the LuatOS
+> test suite; all fifteen firmwares build and link. ESP32-C3 on the LuatOS
 > CORE-ESP32-C3 board has been flashed and its console boot log verified, but
-> end-to-end host pairing/WebAuthn and the CH32V203 / STM32F411 / RP2040
-> boards still await real-hardware validation (see `docs/ch32v203.md`,
-> `docs/esp32.md`, `docs/stm32f411.md` and `docs/rp2040.md` →
-> *Bring-up checklist*). CH32V203, STM32F411 and RP2040 lack a hardware TRNG;
-> their entropy is UID/jitter-seeded DRBG and should be upgraded for
-> production.
+> end-to-end host pairing/WebAuthn and the CH32V203 / CH32V208 / CH32V307 /
+> STM32F411 / RP2040 / RP2350 / nRF52840 boards still await real-hardware
+> validation (see their `docs/*.md` → *Bring-up checklist*). CH32V203,
+> CH32V208, STM32F411 and RP2040 lack a hardware TRNG; their entropy is
+> UID/jitter-seeded DRBG and should be upgraded for production. CH32V208 and
+> nRF52840 firmwares are USB-only (BLE transport not wired yet); CH32V307 and
+> nRF52840 use the on-chip hardware RNG.
 
 ## Repository layout
 
@@ -72,17 +87,27 @@ crates/
   librekey-board-config/ Host+CLI crate: parses/validates KDL board profiles
                      (boards/*.kdl), queries fields for scripts/host tools and
                      generates Rust constants/macros for every board crate
-                     (ESP32 BLE family, ESP32-P4 and the CH32V203/STM32F411/
-                     RP2040/RP2350 USB boards)
+                     (ESP32 BLE family, ESP32-P4 and the CH32V203/CH32V208/
+                     CH32V307/STM32F411/RP2040/RP2350/nRF52840 USB boards)
   librekey-usb/      Shared USB CTAPHID stack (embassy-usb): UsbIdentity,
                      TransportBuffers and run_ctaphid() used by the
-                     CH32V203 / STM32F411 / RP2040 / RP2350 firmwares, plus
+                     CH32V203 / CH32V208 / CH32V307 / STM32F411 / RP2040 /
+                     RP2350 / nRF52840 firmwares, plus
                      `next::run_ctaphid` for embassy-usb 0.7 / esp-hal 1.3
                      USB OTG on ESP32-P4
 chips/
   ch32v203/          CH32V203 chip layer: flash store shim (re-exports
                      librekey-store) and hardware bindings (ch32-hal flash,
                      entropy, USB IDs + FIDO HID report descriptor)
+  ch32v208/          CH32V208 chip layer: compact 7.5 KiB store at top of
+                     128 KiB flash, ch32-hal usbd (PA11/PA12), UID+jitter
+                     DRBG entropy, USB IDs (PID 0x0006) + HID desc
+  ch32v307/          CH32V307 chip layer: 20 KiB store at top of 236 KiB
+                     USR_1 block, ch32-hal otg_fs (PA11/PA12), hardware TRNG
+                     entropy (+ DRBG fallback), USB IDs (PID 0x0007) + HID desc
+  nrf52840/          nRF52840 chip layer: 20 KiB store at top of 1 MiB flash
+                     over NVMC, embassy-nrf hardware RNG entropy, embassy-nrf
+                     USB driver, USB IDs (PID 0x0008) + HID desc
   esp32/             ESP32 BLE family chip layer (features esp32c2/c3/c5/
                      c6/c61/h2/s3; RISC-V + Xtensa LX7): store geometry (4 KiB sectors), hardware RNG
                      + FlashRegion PageFlash, native BLE backend (esp-radio +
@@ -105,6 +130,19 @@ boards/
                      transports, console/BOOT/LED pins, storage, pairing IO);
                      shared by the ESP32 board build.rs, justfile, package.sh
                      and host tools (librekey-board-config CLI)
+  ch32v208-devkit/   CH32V208 devkit board: top-of-flash 7.5 KiB FlashStore,
+                     USB-only ButtonPlatform, confirm PA0 (active high),
+                     LED PC13 (active low), boot-jitter entropy helper;
+                     BOARD_INFO/pin macros from boards/ch32v208-devkit.kdl
+  ch32v307-devkit/   CH32V307 devkit board: top-of-USR_1 20 KiB FlashStore,
+                     USB-only ButtonPlatform, confirm PA0, LED PE11,
+                     hardware TRNG (`RngIrqs`); BOARD_INFO/pin macros from
+                     boards/ch32v307-devkit.kdl
+  nrf52840-dongle/   nRF52840 Dongle (PCA10059): top-of-flash 20 KiB
+                     FlashStore over NVMC, USB-only ButtonPlatform, confirm
+                     SW1 P1.06 (active low), LED LD1 P0.06 (active low),
+                     hardware RNG; BOARD_INFO/pin macros from
+                     boards/nrf52840-dongle.kdl
   ch32v203-ref/      CH32V203 reference board: Ch32v203RefPins/Board wiring
                      flash store, ADC-jitter entropy, 4x3 keypad PC0..PC6,
                      buttons PA0/PA2, SSD1306 OLED I2C1 PB8/PB9, LED PC13 and
@@ -134,6 +172,13 @@ boards/
 firmware/
   ch32v203/          Bare-metal firmware: embassy-executor + embassy-usb HID,
                      5 ms/event loop; all pins/UI live in the board crate
+  ch32v208/          CH32V208 firmware (riscv32imc): ch32-hal usbd + embassy-
+                     usb HID via librekey-usb, 96 MHz HSI, 5 ms loop
+  ch32v307/          CH32V307 firmware (riscv32imafc): ch32-hal otg_fs +
+                     embassy-usb HID via librekey-usb, hardware TRNG, 5 ms loop
+  nrf52840/          nRF52840 firmware (thumbv7em-none-eabihf): embassy-nrf
+                     + executor, USB device HID via librekey-usb, ExternalXtal
+                     HFCLK, hardware RNG, custom memory.x copied by build.rs
   esp32/             ESP32 BLE family firmware: esp-hal 1.3 + esp-radio BLE
                      + trouble-host, NativeBle + BleSecurityPolicy loop; chip-
                      independent main (board owns pins/console, returns BT and
@@ -149,11 +194,13 @@ firmware/
                      Usb::new_fs(GPIO26/27) + esp-hal embassy-usb OTG driver +
                      librekey-usb::next, hardware RNG, 5 ms loop
 vendor/              Minimal USB-driver API shims for embassy-stm32 /
-                     embassy-rp crates.io releases (see vendor/README.md)
-docs/                Architecture, porting guide, CH32V203 / ESP32 BLE family /
-                     STM32F411 / RP2040 notes, design, development progress,
-                     roadmap; schematics/ holds KDL schematic sources
-                     rendered to SVG/PNG
+                     embassy-rp / embassy-nrf crates.io releases (see
+                     vendor/README.md)
+docs/                Architecture, porting guide, CH32V203 / CH32V208 /
+                     CH32V307 / ESP32 BLE family / STM32F411 / RP2040 /
+                     nRF52840 notes, design, development progress, roadmap;
+                     schematics/ holds KDL schematic sources rendered to
+                     SVG/PNG
 ```
 
 ## What the core implements

@@ -861,6 +861,37 @@ dependencies = [
 ]
 
 [[package]]
+name = "embassy-nrf"
+version = "0.11.0"
+dependencies = [
+ "bitflags 2.13.2",
+ "cfg-if",
+ "cortex-m",
+ "cortex-m-rt",
+ "critical-section",
+ "document-features",
+ "embassy-embedded-hal",
+ "embassy-futures 0.1.2 (registry+https://github.com/rust-lang/crates.io-index)",
+ "embassy-hal-internal 0.5.0",
+ "embassy-sync 0.8.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "embassy-time-driver",
+ "embassy-time-queue-utils",
+ "embassy-usb-driver 0.2.2",
+ "embedded-hal 0.2.7",
+ "embedded-hal 1.0.0",
+ "embedded-hal-async",
+ "embedded-io 0.7.1",
+ "embedded-io-async 0.7.0",
+ "embedded-storage",
+ "embedded-storage-async",
+ "fixed",
+ "nrf-pac",
+ "rand_core 0.10.1",
+ "rand_core 0.6.4",
+ "rand_core 0.9.5",
+]
+
+[[package]]
 name = "embassy-rp"
 version = "0.10.0"
 dependencies = [
@@ -2148,6 +2179,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "librekey-board-ch32v208-devkit"
+version = "0.1.0"
+dependencies = [
+ "ch32-hal",
+ "embassy-time",
+ "librekey-board",
+ "librekey-board-config",
+ "librekey-ch32v208",
+]
+
+[[package]]
+name = "librekey-board-ch32v307-devkit"
+version = "0.1.0"
+dependencies = [
+ "ch32-hal",
+ "embassy-time",
+ "librekey-board",
+ "librekey-board-config",
+ "librekey-ch32v307",
+]
+
+[[package]]
 name = "librekey-board-config"
 version = "0.1.0"
 dependencies = [
@@ -2179,6 +2232,17 @@ dependencies = [
  "librekey-board-config",
  "librekey-esp32p4",
  "static_cell",
+]
+
+[[package]]
+name = "librekey-board-nrf52840-dongle"
+version = "0.1.0"
+dependencies = [
+ "embassy-nrf",
+ "embassy-time",
+ "librekey-board",
+ "librekey-board-config",
+ "librekey-nrf52840",
 ]
 
 [[package]]
@@ -2216,6 +2280,24 @@ dependencies = [
 
 [[package]]
 name = "librekey-ch32v203"
+version = "0.1.0"
+dependencies = [
+ "ch32-hal",
+ "librekey-core",
+ "librekey-store",
+]
+
+[[package]]
+name = "librekey-ch32v208"
+version = "0.1.0"
+dependencies = [
+ "ch32-hal",
+ "librekey-core",
+ "librekey-store",
+]
+
+[[package]]
+name = "librekey-ch32v307"
 version = "0.1.0"
 dependencies = [
  "ch32-hal",
@@ -2281,6 +2363,48 @@ dependencies = [
 ]
 
 [[package]]
+name = "librekey-fw-ch32v208"
+version = "0.1.0"
+dependencies = [
+ "ch32-hal",
+ "embassy-executor",
+ "embassy-futures 0.1.2 (registry+https://github.com/rust-lang/crates.io-index)",
+ "embassy-sync 0.8.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "embassy-time",
+ "embassy-usb 0.6.0",
+ "embassy-usb-driver 0.2.2",
+ "librekey-board",
+ "librekey-board-ch32v208-devkit",
+ "librekey-ch32v208",
+ "librekey-core",
+ "librekey-usb",
+ "panic-halt",
+ "qingke",
+ "qingke-rt",
+]
+
+[[package]]
+name = "librekey-fw-ch32v307"
+version = "0.1.0"
+dependencies = [
+ "ch32-hal",
+ "embassy-executor",
+ "embassy-futures 0.1.2 (registry+https://github.com/rust-lang/crates.io-index)",
+ "embassy-sync 0.8.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "embassy-time",
+ "embassy-usb 0.6.0",
+ "embassy-usb-driver 0.2.2",
+ "librekey-board",
+ "librekey-board-ch32v307-devkit",
+ "librekey-ch32v307",
+ "librekey-core",
+ "librekey-usb",
+ "panic-halt",
+ "qingke",
+ "qingke-rt",
+]
+
+[[package]]
 name = "librekey-fw-esp32"
 version = "0.1.0"
 dependencies = [
@@ -2319,6 +2443,27 @@ dependencies = [
  "librekey-board-esp32p4-devkit",
  "librekey-core",
  "librekey-esp32p4",
+ "librekey-usb",
+ "panic-halt",
+]
+
+[[package]]
+name = "librekey-fw-nrf52840"
+version = "0.1.0"
+dependencies = [
+ "cortex-m",
+ "cortex-m-rt",
+ "embassy-executor",
+ "embassy-futures 0.1.2 (registry+https://github.com/rust-lang/crates.io-index)",
+ "embassy-nrf",
+ "embassy-sync 0.8.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "embassy-time",
+ "embassy-usb 0.6.0",
+ "embassy-usb-driver 0.2.2",
+ "librekey-board",
+ "librekey-board-nrf52840-dongle",
+ "librekey-core",
+ "librekey-nrf52840",
  "librekey-usb",
  "panic-halt",
 ]
@@ -2391,6 +2536,16 @@ dependencies = [
  "librekey-ble",
  "librekey-core",
  "p256",
+]
+
+[[package]]
+name = "librekey-nrf52840"
+version = "0.1.0"
+dependencies = [
+ "embassy-nrf",
+ "embedded-storage",
+ "librekey-core",
+ "librekey-store",
 ]
 
 [[package]]
@@ -2552,6 +2707,16 @@ name = "new_debug_unreachable"
 version = "1.0.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "650eef8c711430f1a879fdd01d4745a7deea475becfb90269c06775983bbf086"
+
+[[package]]
+name = "nrf-pac"
+version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "83531b9f1e19f493018da9b8b20359e4cedd6d1357553b1ac50f3fa27a0104fa"
+dependencies = [
+ "cortex-m",
+ "cortex-m-rt",
+]
 
 [[package]]
 name = "nu-ansi-term"

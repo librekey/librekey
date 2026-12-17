@@ -2,11 +2,14 @@
 #
 #   just              list recipes
 #   just build        build the CH32V203 + ESP32-C3 release firmware ELFs
-#   just build-all    build all twelve firmwares (CH32V203, ESP32-C2/C3/C5/C6/C61/H2/S3/P4, STM32F411, RP2040, RP2350)
+#   just build-all    build all fifteen firmwares (CH32V203/CH32V208/CH32V307, ESP32-C2/C3/C5/C6/C61/H2/S3/P4, STM32F411, RP2040, RP2350, nRF52840)
 #   just build-esp32-all  build every ESP32 BLE firmware (RISC-V C2/C3/C5/C6/C61/H2 + Xtensa S3)
 #   just build-stm32  build the STM32F411 (ARM Cortex-M4F) firmware
 #   just build-rp     build the RP2040 (ARM Cortex-M0+) firmware
 #   just build-rp2350 build the RP2350 (ARM Cortex-M33) firmware
+#   just build-ch32v208 build the CH32V208 (RISC-V, USB HID) firmware
+#   just build-ch32v307 build the CH32V307 (RV32IMAFC, USB OTG FS HID, TRNG) firmware
+#   just build-nrf52840 build the nRF52840 (ARM Cortex-M4F, USB HID, hardware RNG) firmware
 #   just build-esp32s3 build the ESP32-S3 (Xtensa LX7, BLE) firmware (requires `espup install`, uses `cargo +esp`)
 #   just build-esp32p4 build the ESP32-P4 (USB HID) firmware
 #   just test         host tests (protocol/core/BLE/store/board/UI)
@@ -53,6 +56,9 @@ rp2350_outdir := "target/" + arm_rp2350_target + "/release"
 dist := "dist"
 pkg_name := "librekey-" + version + "-" + revision
 ch32_elf := outdir + "/librekey-ch32v203"
+ch32v208_elf := outdir + "/librekey-ch32v208"
+ch32v307_elf := imafc_outdir + "/librekey-ch32v307"
+nrf52840_elf := stm32_outdir + "/librekey-nrf52840"
 esp32_c2_elf := outdir + "/librekey-esp32c2"
 esp32_elf := outdir + "/librekey-esp32c3"
 esp32_c5_elf := imac_outdir + "/librekey-esp32c5"
@@ -65,6 +71,9 @@ stm32_elf := stm32_outdir + "/librekey-stm32f411"
 rp_elf := rp_outdir + "/librekey-rp2040"
 rp2350_elf := rp2350_outdir + "/librekey-rp2350"
 ch32_chip := "CH32V203RBT6"
+ch32v208_chip := "CH32V208RBT6"
+ch32v307_chip := "CH32V307VCT6"
+nrf52840_chip := "nRF52840_xxAA"
 stm32_chip := "STM32F411CEUx"
 rp_chip := "RP2040"
 partitions := "firmware/esp32/partitions.csv"
@@ -170,7 +179,7 @@ check-esp32-all:
 build: build-ch32 build-esp32
 
 # Build every firmware ELF (RISC-V + ARM ports).
-build-all: build build-esp32-all build-stm32 build-rp build-rp2350 build-esp32p4
+build-all: build build-esp32-all build-stm32 build-rp build-rp2350 build-esp32p4 build-ch32v208 build-ch32v307 build-nrf52840
 
 # Build the STM32F411 (ARM Cortex-M4F) firmware.
 build-stm32:
@@ -187,6 +196,18 @@ build-rp2350:
 # Build the CH32V203 firmware.
 build-ch32:
     cargo build -p librekey-fw-ch32v203 --release --target {{target}} {{cargo_flags}}
+
+# Build the CH32V208 firmware (USB HID; BLE radio not driven yet).
+build-ch32v208:
+    cargo build -p librekey-fw-ch32v208 --release --target {{target}} {{cargo_flags}}
+
+# Build the CH32V307 firmware (USB OTG FS HID + hardware TRNG).
+build-ch32v307:
+    cargo build -p librekey-fw-ch32v307 --release --target {{riscv_imafc_target}} {{cargo_flags}}
+
+# Build the nRF52840 firmware (USB HID + hardware RNG).
+build-nrf52840:
+    cargo build -p librekey-fw-nrf52840 --release --target {{arm_stm32_target}} {{cargo_flags}}
 
 # Build the ESP32-C3 firmware (default variant).
 build-esp32: build-esp32c3
@@ -261,10 +282,10 @@ size: build-all
     fi
     if [[ -z "$size_bin" ]]; then
         echo "llvm-size not found; showing ELF file sizes instead:" >&2
-        ls -lh "{{ch32_elf}}" "{{esp32_c2_elf}}" "{{esp32_elf}}" "{{esp32_c5_elf}}" "{{esp32_c6_elf}}" "{{esp32_c61_elf}}" "{{esp32_h2_elf}}" "{{esp32s3_elf}}" "{{esp32p4_elf}}" "{{stm32_elf}}" "{{rp_elf}}" "{{rp2350_elf}}"
+        ls -lh "{{ch32_elf}}" "{{ch32v208_elf}}" "{{ch32v307_elf}}" "{{nrf52840_elf}}" "{{esp32_c2_elf}}" "{{esp32_elf}}" "{{esp32_c5_elf}}" "{{esp32_c6_elf}}" "{{esp32_c61_elf}}" "{{esp32_h2_elf}}" "{{esp32s3_elf}}" "{{esp32p4_elf}}" "{{stm32_elf}}" "{{rp_elf}}" "{{rp2350_elf}}"
         exit 0
     fi
-    for elf in "{{ch32_elf}}" "{{esp32_c2_elf}}" "{{esp32_elf}}" "{{esp32_c5_elf}}" "{{esp32_c6_elf}}" "{{esp32_c61_elf}}" "{{esp32_h2_elf}}" "{{esp32s3_elf}}" "{{esp32p4_elf}}" "{{stm32_elf}}" "{{rp_elf}}" "{{rp2350_elf}}"; do
+    for elf in "{{ch32_elf}}" "{{ch32v208_elf}}" "{{ch32v307_elf}}" "{{nrf52840_elf}}" "{{esp32_c2_elf}}" "{{esp32_elf}}" "{{esp32_c5_elf}}" "{{esp32_c6_elf}}" "{{esp32_c61_elf}}" "{{esp32_h2_elf}}" "{{esp32s3_elf}}" "{{esp32p4_elf}}" "{{stm32_elf}}" "{{rp_elf}}" "{{rp2350_elf}}"; do
         echo "== $elf"
         "$size_bin" -A "$elf"
     done
@@ -273,17 +294,27 @@ size: build-all
 check-size: build-ch32
     python3 scripts/check_ch32_size.py {{ch32_elf}} 123392
 
+# Check the CH32V208 release image fits the 123392-byte code region.
+check-size-ch32v208: build-ch32v208
+    python3 scripts/check_ch32_size.py {{ch32v208_elf}} 123392
+
+# Check the CH32V307 release image fits the 241664-byte code region (USR_1 - 20 KiB store).
+check-size-ch32v307: build-ch32v307
+    python3 scripts/check_ch32_size.py {{ch32v307_elf}} 241664
+
 # Build and package all firmwares into dist/librekey-<version>-<rev>.tar.gz.
 package: build-all
     scripts/package.sh "{{dist}}" "{{pkg_name}}" "{{ch32_elf}}" "{{esp32_elf}}" "{{partitions}}" "{{stm32_elf}}" "{{rp_elf}}" \
         "esp32c2={{esp32_c2_elf}}" "esp32c5={{esp32_c5_elf}}" "esp32c6={{esp32_c6_elf}}" "esp32c61={{esp32_c61_elf}}" "esp32h2={{esp32_h2_elf}}" \
-        "rp2350={{rp2350_elf}}" "esp32s3={{esp32s3_elf}}" "esp32p4={{esp32p4_elf}}"
+        "rp2350={{rp2350_elf}}" "esp32s3={{esp32s3_elf}}" "esp32p4={{esp32p4_elf}}" \
+        "ch32v208={{ch32v208_elf}}" "ch32v307={{ch32v307_elf}}" "nrf52840={{nrf52840_elf}}"
 
 # Package a prebuilt set of ELFs without rebuilding.
 package-only:
     scripts/package.sh "{{dist}}" "{{pkg_name}}" "{{ch32_elf}}" "{{esp32_elf}}" "{{partitions}}" "{{stm32_elf}}" "{{rp_elf}}" \
         "esp32c2={{esp32_c2_elf}}" "esp32c5={{esp32_c5_elf}}" "esp32c6={{esp32_c6_elf}}" "esp32c61={{esp32_c61_elf}}" "esp32h2={{esp32_h2_elf}}" \
-        "rp2350={{rp2350_elf}}" "esp32s3={{esp32s3_elf}}" "esp32p4={{esp32p4_elf}}"
+        "rp2350={{rp2350_elf}}" "esp32s3={{esp32s3_elf}}" "esp32p4={{esp32p4_elf}}" \
+        "ch32v208={{ch32v208_elf}}" "ch32v307={{ch32v307_elf}}" "nrf52840={{nrf52840_elf}}"
 
 # Flash CH32V203 with probe-rs (WCH-LinkE in RV mode), then reset.
 flash-ch32: build-ch32
@@ -306,6 +337,39 @@ flash-ch32-wlink: build-ch32
         exit 1
     fi
     exec wlink flash "{{ch32_elf}}"
+
+# Flash CH32V208 with probe-rs (WCH-LinkE in RV mode), then reset.
+flash-ch32v208: build-ch32v208
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if ! command -v probe-rs >/dev/null 2>&1; then
+        echo "probe-rs not found. Install with: cargo install probe-rs-tools --locked" >&2
+        exit 1
+    fi
+    probe-rs download --chip {{ch32v208_chip}} "{{ch32v208_elf}}"
+    probe-rs reset --chip {{ch32v208_chip}}
+
+# Flash CH32V307 with probe-rs (WCH-LinkE in RV mode), then reset.
+flash-ch32v307: build-ch32v307
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if ! command -v probe-rs >/dev/null 2>&1; then
+        echo "probe-rs not found. Install with: cargo install probe-rs-tools --locked" >&2
+        exit 1
+    fi
+    probe-rs download --chip {{ch32v307_chip}} "{{ch32v307_elf}}"
+    probe-rs reset --chip {{ch32v307_chip}}
+
+# Flash nRF52840 with probe-rs (SWD probe, e.g. CMSIS-DAP / J-Link), then reset.
+flash-nrf52840: build-nrf52840
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if ! command -v probe-rs >/dev/null 2>&1; then
+        echo "probe-rs not found. Install with: cargo install probe-rs-tools --locked" >&2
+        exit 1
+    fi
+    probe-rs download --chip {{nrf52840_chip}} "{{nrf52840_elf}}"
+    probe-rs reset --chip {{nrf52840_chip}}
 
 # Flash + monitor ESP32-C3 via espflash using the KDL board profile's flash
 # mode (LuatOS CORE-ESP32-C3: "dio"). The CH343 port (/dev/cu.wchusbserial*)

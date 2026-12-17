@@ -1,0 +1,30 @@
+[package]
+name = "librekey-board-ch32v307-devkit"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "LibreKey board: CH32V307VCT6 DevKit reference (flash store in top 20 KiB of USR_1, hardware TRNG, confirm button, status LED, USB FS OTG device)"
+
+[features]
+default = ["ch32v307vct6", "board-ch32v307-devkit"]
+ch32v307vct6 = [
+  "librekey-ch32v307/ch32v307vct6",
+  "ch32-hal/ch32v307vct6",
+]
+ch32v307rct6 = [
+  "librekey-ch32v307/ch32v307rct6",
+  "ch32-hal/ch32v307rct6",
+]
+
+board-ch32v307-devkit = []
+
+[build-dependencies]
+librekey-board-config = { workspace = true }
+
+[dependencies]
+librekey-board = { workspace = true, default-features = false }
+librekey-ch32v307 = { workspace = true, default-features = false }
+
+[target.'cfg(target_arch = "riscv32")'.dependencies]
+ch32-hal = { git = "https://github.com/ch32-rs/ch32-hal", rev = "5bf44fe1ddbe653b28d6b40e231182de283be25b", default-features = false }
+embassy-time = "0.5.1"

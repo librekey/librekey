@@ -1,0 +1,50 @@
+[package]
+name = "librekey-fw-nrf52840"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "LibreKey FIDO2 passkey firmware for the Nordic nRF52840 (Cortex-M4F, USB HID, hardware RNG)"
+
+[[bin]]
+name = "librekey-nrf52840"
+path = "src/main.rs"
+test = false
+
+[features]
+default = ["nrf52840"]
+nrf52840 = [
+  "librekey-nrf52840/nrf52840",
+  "librekey-board-nrf52840-dongle/nrf52840",
+  "embassy-nrf/nrf52840",
+  "embassy-nrf/time-driver-rtc1",
+]
+
+[dependencies]
+librekey-core = { workspace = true }
+librekey-usb = { workspace = true }
+librekey-nrf52840 = { workspace = true, default-features = false }
+librekey-board = { workspace = true, default-features = false }
+librekey-board-nrf52840-dongle = { workspace = true, default-features = false }
+
+[target.'cfg(target_arch = "arm")'.dependencies]
+embassy-executor = { version = "0.10.0", features = [
+    "platform-cortex-m",
+    "executor-thread",
+] }
+embassy-nrf = { version = "0.11.0", default-features = false, features = [
+    "nrf52840",
+    "rt",
+    "time-driver-rtc1",
+] }
+embassy-time = "0.5.1"
+embassy-sync = "0.8.0"
+embassy-futures = "0.1.2"
+embassy-usb = { git = "https://github.com/embassy-rs/embassy", rev = "e867f1210417a95be666d965a3567b3b2bed3bb9", default-features = false, features = [
+    "device",
+    "class-hid",
+] }
+embassy-usb-driver = { git = "https://github.com/embassy-rs/embassy", rev = "e867f1210417a95be666d965a3567b3b2bed3bb9" }
+
+cortex-m = { version = "0.7", features = ["critical-section-single-core"] }
+cortex-m-rt = "0.7"
+panic-halt = "1.0"

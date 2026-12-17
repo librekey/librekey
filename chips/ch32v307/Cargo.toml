@@ -1,0 +1,21 @@
+[package]
+name = "librekey-ch32v307"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "CH32V307 chip support for the LibreKey passkey authenticator (flash store, hardware TRNG, USB OTG FS config)"
+
+[features]
+default = ["ch32v307vct6"]
+# Chip variants: select the ch32-hal metapac device. All CH32V307 packages
+# share the same 480 KiB application flash (256 KiB zero-wait USR_1 +
+# 224 KiB USR_2) and 64 KiB RAM.
+ch32v307vct6 = ["ch32-hal/ch32v307vct6"]
+ch32v307rct6 = ["ch32-hal/ch32v307rct6"]
+
+[dependencies]
+librekey-core = { workspace = true }
+librekey-store = { workspace = true }
+
+[target.'cfg(target_arch = "riscv32")'.dependencies]
+ch32-hal = { git = "https://github.com/ch32-rs/ch32-hal", rev = "5bf44fe1ddbe653b28d6b40e231182de283be25b", default-features = false }

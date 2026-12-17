@@ -79,14 +79,17 @@ pub const CHIPS: &[&str] = &[
     "esp32s3",
     "esp32p4",
     "ch32v203",
+    "ch32v208",
+    "ch32v307",
     "stm32f411",
     "rp2040",
     "rp2350",
+    "nrf52840",
 ];
 
 /// Chips with a hardware true random number generator.
 pub fn chip_has_hardware_rng(chip: &str) -> bool {
-    chip.starts_with("esp32") || chip == "rp2350"
+    chip.starts_with("esp32") || chip == "rp2350" || chip == "ch32v307" || chip == "nrf52840"
 }
 
 /// ESP32 chips running the BLE firmware (the ESP32-P4 is USB-only).
@@ -134,6 +137,7 @@ impl Pin {
                 Some(n) if !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()) => {
                     format!("PIN_{n}")
                 }
+                _ if is_nrf_pin(s) => s.replace('.', "_"),
                 _ => s.clone(),
             },
         }
@@ -294,9 +298,12 @@ pub fn chip_display_name(chip: &str) -> Option<&'static str> {
         "esp32s3" => "ESP32-S3",
         "esp32p4" => "ESP32-P4",
         "ch32v203" => "CH32V203",
+        "ch32v208" => "CH32V208",
+        "ch32v307" => "CH32V307",
         "stm32f411" => "STM32F411",
         "rp2040" => "RP2040",
         "rp2350" => "RP2350",
+        "nrf52840" => "nRF52840",
         _ => return None,
     })
 }
@@ -307,10 +314,12 @@ pub fn chip_target(chip: &str) -> Option<&'static str> {
         "esp32c5" | "esp32c6" | "esp32c61" | "esp32h2" => "riscv32imac-unknown-none-elf",
         "esp32s3" => "xtensa-esp32s3-none-elf",
         "esp32p4" => "riscv32imafc-unknown-none-elf",
-        "ch32v203" => "riscv32imc-unknown-none-elf",
+        "ch32v203" | "ch32v208" => "riscv32imc-unknown-none-elf",
+        "ch32v307" => "riscv32imafc-unknown-none-elf",
         "stm32f411" => "thumbv7em-none-eabihf",
         "rp2040" => "thumbv6m-none-eabi",
         "rp2350" => "thumbv8m.main-none-eabihf",
+        "nrf52840" => "thumbv7em-none-eabihf",
         _ => return None,
     })
 }
@@ -324,6 +333,7 @@ pub fn default_board_id(chip: &str) -> String {
         "stm32f411" => "stm32f411-blackpill".to_string(),
         "rp2040" => "rp2040-pico".to_string(),
         "rp2350" => "rp2350-pico".to_string(),
+        "nrf52840" => "nrf52840-dongle".to_string(),
         other => format!("{other}-devkit"),
     }
 }
@@ -483,7 +493,10 @@ fn parse_pin_value(v: &Value, context: &str, what: &str) -> Result<Pin, Error> {
             "{context}: `{what}` = {n} is not a GPIO number (0..=255)"
         ))),
         Value::String(name)
-            if !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') =>
+            if !name.is_empty()
+                && name
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.') =>
         {
             Ok(Pin::Named(name.clone()))
         }
@@ -1073,6 +1086,25 @@ fn is_port_pin(s: &str) -> bool {
         && b[2..].iter().all(|c| c.is_ascii_digit())
 }
 
+/// nRF5x port pin name: `P<port>.<NN>` (e.g. `P0.06`, `P1.06`), rendered as
+/// the embassy-nrf peripheral field `P0_06`.
+fn is_nrf_pin(s: &str) -> bool {
+    let Some((port, num)) = s.strip_prefix('P').and_then(|r| r.split_once('.')) else {
+        return false;
+    };
+    if num.len() != 2 || !num.bytes().all(|b| b.is_ascii_digit()) {
+        return false;
+    }
+    let Ok(pin) = num.parse::<u8>() else {
+        return false;
+    };
+    match port {
+        "0" => pin <= 31,
+        "1" => pin <= 15,
+        _ => false,
+    }
+}
+
 fn is_rp_gpio(s: &str) -> bool {
     s.strip_prefix("GPIO")
         .is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
@@ -1082,7 +1114,10 @@ fn validate_pin_style(ctx: &str, chip: &str, pin: &Pin, what: &str) -> Result<()
     let ok = match chip {
         c if c.starts_with("esp32") => pin.as_gpio().is_some(),
         "rp2040" | "rp2350" => matches!(pin, Pin::Named(s) if is_rp_gpio(s)),
-        "ch32v203" | "stm32f411" => matches!(pin, Pin::Named(s) if is_port_pin(s)),
+        "ch32v203" | "ch32v208" | "ch32v307" | "stm32f411" => {
+            matches!(pin, Pin::Named(s) if is_port_pin(s))
+        }
+        "nrf52840" => matches!(pin, Pin::Named(s) if is_nrf_pin(s)),
         _ => true,
     };
     if ok {
@@ -1091,6 +1126,7 @@ fn validate_pin_style(ctx: &str, chip: &str, pin: &Pin, what: &str) -> Result<()
         let expected = match chip {
             c if c.starts_with("esp32") => "a GPIO number (e.g. pin 9)",
             "rp2040" | "rp2350" => "an RP2040/RP2350 pin name like \"GPIO15\"",
+            "nrf52840" => "an nRF pin name like \"P0.06\"",
             _ => "an MCU port pin like \"PA0\"",
         };
         Err(Error::new(format!(
@@ -1181,7 +1217,7 @@ fn validate_board(b: &BoardConfig) -> Result<(), Error> {
                 )));
             }
         }
-        "ch32v203" | "stm32f411" | "rp2040" | "rp2350" => {
+        "ch32v203" | "ch32v208" | "ch32v307" | "stm32f411" | "rp2040" | "rp2350" | "nrf52840" => {
             if has_usb || has_uart {
                 return Err(Error::new(format!(
                     "{ctx}: {chip_display} is a USB-only board; omit the console block"
@@ -1258,7 +1294,7 @@ fn validate_board(b: &BoardConfig) -> Result<(), Error> {
                 }
             }
         }
-        "stm32f411" | "rp2040" | "rp2350" | "esp32p4" => {
+        "ch32v208" | "ch32v307" | "stm32f411" | "rp2040" | "rp2350" | "nrf52840" | "esp32p4" => {
             if b.button("confirm").is_none() {
                 return Err(Error::new(format!(
                     "{ctx}: {} firmware requires a \"confirm\" button",
@@ -1733,9 +1769,11 @@ pub fn generate_rust(b: &BoardConfig) -> Result<String, Error> {
         emit_board_info(&mut out, b, chip_display)?;
         out.push('\n');
 
-        out.push_str(
-            "#[macro_export]\nmacro_rules! board_flash_pin {\n    ($p:expr) => { $p.FLASH };\n}\n\n",
-        );
+        out.push_str(if b.chip == "nrf52840" {
+            "#[macro_export]\nmacro_rules! board_flash_pin {\n    ($p:expr) => { $p.NVMC };\n}\n\n"
+        } else {
+            "#[macro_export]\nmacro_rules! board_flash_pin {\n    ($p:expr) => { $p.FLASH };\n}\n\n"
+        });
         out.push_str(&format!(
             "#[macro_export]\nmacro_rules! board_confirm_pin {{\n    ($p:expr) => {{ $p.{} }};\n}}\n\n",
             confirm.pin.peripheral()

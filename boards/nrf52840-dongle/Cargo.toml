@@ -1,0 +1,27 @@
+[package]
+name = "librekey-board-nrf52840-dongle"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "LibreKey board: nRF52840 Dongle / PCA10059 reference (flash store in top 20 KiB, hardware RNG, confirm button P1.06, status LED P0.06, USB FS device)"
+
+[features]
+default = ["nrf52840", "board-nrf52840-dongle"]
+nrf52840 = [
+  "librekey-nrf52840/nrf52840",
+  "embassy-nrf/nrf52840",
+  "embassy-nrf/time-driver-rtc1",
+]
+
+board-nrf52840-dongle = []
+
+[build-dependencies]
+librekey-board-config = { workspace = true }
+
+[dependencies]
+librekey-board = { workspace = true, default-features = false }
+librekey-nrf52840 = { workspace = true, default-features = false }
+
+[target.'cfg(target_arch = "arm")'.dependencies]
+embassy-nrf = { version = "0.11.0", default-features = false, features = ["rt"] }
+embassy-time = "0.5.1"
