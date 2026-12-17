@@ -22,7 +22,7 @@ jobs:
       - name: Clippy (host crates)
         run: >
           cargo clippy
-          -p librekey-core -p librekey-host -p librekey-ble -p librekey-ui
+          -p librekey-core -p librekey-host -p librekey-ble -p librekey-nfc -p librekey-ui
           -p librekey-store -p librekey-board -p librekey-schematic -p librekey-board-config
           -p librekey-usb
           --all-targets -- -D warnings

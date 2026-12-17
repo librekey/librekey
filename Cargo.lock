@@ -2539,6 +2539,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "librekey-nfc"
+version = "0.1.0"
+
+[[package]]
 name = "librekey-nrf52840"
 version = "0.1.0"
 dependencies = [

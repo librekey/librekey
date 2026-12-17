@@ -73,6 +73,10 @@ crates/
                      GATT report split/assembly, pairing/security policy,
                      companion MCU frame protocol, FIDO-over-BLE frames +
                      CtapBleBridge)
+  librekey-nfc/      Backend-agnostic CTAP2-over-NFC (ISO 7816-4 APDU) logic:
+                     FIDO applet AID selection/deselection, short/extended
+                     APDUs, command/response chaining, 9100 polling, timeouts
+                     (device-side NfcServer + host-side NfcClient)
   librekey-ui/       Pure-logic board UI: 4x3 keypad scanner (debounce/long
                      press), PIN entry, settings menu, SSD1306 128x64
                      framebuffer, 5x7 font and screen renderers
@@ -237,6 +241,7 @@ cargo test -p librekey-host
 # Flash credential-store tests (host fake flash with NOR semantics)
 cargo test -p librekey-store
 cargo test -p librekey-ble
+cargo test -p librekey-nfc
 
 # Whole workspace host tests (exclude the RISC-V-only ESP32 firmware: its
 # esp-hal enables critical-section/restore-state-u32, clashing with ch32-hal)

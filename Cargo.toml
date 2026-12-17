@@ -4,6 +4,7 @@ members = [
     "crates/librekey-core",
     "crates/librekey-host",
     "crates/librekey-ble",
+    "crates/librekey-nfc",
     "crates/librekey-ui",
     "crates/librekey-store",
     "crates/librekey-board",

@@ -1,0 +1,8 @@
+[package]
+name = "librekey-nfc"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Backend-agnostic CTAP2-over-NFC (ISO 7816-4 APDU) framing, chaining, AID selection and server/client state machines"
+
+[dependencies]
