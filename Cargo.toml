@@ -9,6 +9,7 @@ members = [
     "crates/librekey-board",
     "crates/librekey-schematic",
     "crates/librekey-board-config",
+    "crates/librekey-usb",
     "chips/ch32v203",
     "chips/esp32",
     "chips/stm32f4",
@@ -33,6 +34,7 @@ librekey-core = { path = "crates/librekey-core" }
 librekey-store = { path = "crates/librekey-store" }
 librekey-ble = { path = "crates/librekey-ble" }
 librekey-board = { path = "crates/librekey-board" }
+librekey-usb = { path = "crates/librekey-usb" }
 librekey-board-config = { path = "crates/librekey-board-config" }
 librekey-board-ch32v203-ref = { path = "boards/ch32v203-ref" }
 librekey-board-esp32-devkit = { path = "boards/esp32-devkit" }

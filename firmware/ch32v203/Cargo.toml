@@ -23,6 +23,7 @@ ch32v203rbt6 = [
 
 [dependencies]
 librekey-core = { workspace = true }
+librekey-usb = { workspace = true }
 librekey-ui = { workspace = true, default-features = false }
 librekey-ch32v203 = { workspace = true, default-features = false }
 librekey-board = { workspace = true, default-features = false }

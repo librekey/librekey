@@ -764,6 +764,10 @@ where
     fn poll_user(&mut self) -> UserEvent {
         self.poll(self.time_ms)
     }
+
+    fn set_time(&mut self, now_ms: u64) {
+        KeypadOledPlatform::set_time(self, now_ms);
+    }
 }
 
 #[cfg(test)]

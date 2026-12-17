@@ -122,6 +122,10 @@ impl<R: RandomSource, B: Buttons, F: Fingerprint> UiPlatform for ButtonPlatform<
     fn poll_user(&mut self) -> UserEvent {
         self.poll()
     }
+
+    fn set_time(&mut self, now_ms: u64) {
+        ButtonPlatform::set_time(self, now_ms);
+    }
 }
 
 #[cfg(test)]

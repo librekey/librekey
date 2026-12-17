@@ -20,6 +20,7 @@ stm32f411ce = [
 
 [dependencies]
 librekey-core = { workspace = true }
+librekey-usb = { workspace = true }
 librekey-stm32f4 = { workspace = true, default-features = false }
 librekey-board = { workspace = true }
 librekey-board-stm32f411-blackpill = { workspace = true, default-features = false }

@@ -202,6 +202,11 @@ pub trait UiPlatform {
     /// Non-blocking poll of semantic user input. Called from
     /// [`crate::Authenticator::tick`].
     fn poll_user(&mut self) -> UserEvent;
+
+    /// Update the platform millisecond clock. Firmware transport loops call
+    /// this before every `Router::tick` / `Router::on_report`; platforms
+    /// that do not track time keep the default no-op.
+    fn set_time(&mut self, _now_ms: u64) {}
 }
 
 /// Combined platform bound accepted by [`crate::Authenticator`].

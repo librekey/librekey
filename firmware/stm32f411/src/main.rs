@@ -21,27 +21,16 @@
 
 use cortex_m_rt as _;
 use embassy_executor::Spawner;
-use embassy_futures::join::join;
-use embassy_futures::select::{Either, select};
 use embassy_stm32::bind_interrupts;
 use embassy_stm32::peripherals::USB_OTG_FS;
 use embassy_stm32::rcc::{Pll, PllMul, PllPDiv, PllPreDiv, PllQDiv, PllSource, Sysclk};
 use embassy_stm32::usb;
-use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
-use embassy_sync::channel::Channel;
-use embassy_time::{Duration, Ticker};
-use embassy_usb::class::hid::device::{
-    Config as HidConfig, HidReaderWriter, ReadError, State as HidState,
-};
-use embassy_usb::class::hid::{HidBootProtocol, HidSubclass};
-use embassy_usb::driver::EndpointError;
-use embassy_usb::{Builder, Config as UsbConfig};
 use librekey_board::Led;
-use librekey_board_stm32f411_blackpill::{Stm32f411BlackPillBoard, Stm32f411BlackPillPins, now_ms};
-use librekey_core::authenticator::{Activity, HID_PACKET_SIZE};
-use librekey_core::platform::TransportId;
+use librekey_board_stm32f411_blackpill::{Stm32f411BlackPillBoard, Stm32f411BlackPillPins};
+use librekey_core::authenticator::Activity;
 use librekey_core::router::Router;
 use librekey_stm32f4::hw::usb as usb_ident;
+use librekey_usb::{TransportBuffers, UsbIdentity, run_ctaphid};
 use panic_halt as _;
 
 bind_interrupts!(struct Irqs {
@@ -76,8 +65,9 @@ async fn main(_spawner: Spawner) {
         platform,
         mut led,
     } = board.into_parts();
+    let mut router = Router::new(storage, platform);
 
-    // --- USB OTG FS HID (CTAPHID) ------------------------------------------
+    // --- USB OTG FS HID (CTAPHID) via the shared transport -----------------
     let mut ep_out_buffer = [0u8; 256];
     let driver = usb::Driver::new_fs(
         p.USB_OTG_FS,
@@ -87,114 +77,24 @@ async fn main(_spawner: Spawner) {
         &mut ep_out_buffer,
         usb::Config::default(),
     );
+    let identity = UsbIdentity {
+        vid: usb_ident::VID,
+        pid: usb_ident::PID,
+        manufacturer: usb_ident::MANUFACTURER,
+        product: usb_ident::PRODUCT,
+        max_power_ma: usb_ident::MAX_POWER_MA,
+    };
+    let mut buffers = TransportBuffers::new();
 
-    let mut usb_cfg = UsbConfig::new(usb_ident::VID, usb_ident::PID);
-    usb_cfg.manufacturer = Some(usb_ident::MANUFACTURER);
-    usb_cfg.product = Some(usb_ident::PRODUCT);
-    usb_cfg.max_power = usb_ident::MAX_POWER_MA;
-    usb_cfg.max_packet_size_0 = 64;
-    usb_cfg.device_class = 0x00;
-    usb_cfg.device_sub_class = 0x00;
-    usb_cfg.device_protocol = 0x00;
-    usb_cfg.composite_with_iads = false;
-
-    let mut config_descriptor = [0u8; 256];
-    let mut bos_descriptor = [0u8; 256];
-    let mut control_buf = [0u8; 64];
-    let mut hid_state = HidState::new();
-
-    let mut builder = Builder::new(
+    run_ctaphid(
         driver,
-        usb_cfg,
-        &mut config_descriptor,
-        &mut bos_descriptor,
-        &mut [],
-        &mut control_buf,
-    );
-
-    let hid_config = HidConfig {
-        report_descriptor: usb_ident::HID_REPORT_DESCRIPTOR,
-        request_handler: None,
-        poll_ms: 1,
-        max_packet_size: 64,
-        hid_subclass: HidSubclass::No,
-        hid_boot_protocol: HidBootProtocol::None,
-    };
-
-    let (mut hid_reader, mut hid_writer) =
-        HidReaderWriter::<_, HID_PACKET_SIZE, HID_PACKET_SIZE>::new(
-            &mut builder,
-            &mut hid_state,
-            hid_config,
-        )
-        .split();
-    let mut usb = builder.build();
-    let usb_fut = usb.run();
-
-    // Host -> device packets are handed from the reader task to the device
-    // task through a small queue so the reader future is never cancelled
-    // mid-transfer (embassy-usb HID reads are not cancel safe).
-    let packets: Channel<CriticalSectionRawMutex, [u8; HID_PACKET_SIZE], 4> = Channel::new();
-    let packet_sender = packets.sender();
-    let packet_receiver = packets.receiver();
-
-    let reader_fut = async move {
-        let mut buf = [0u8; HID_PACKET_SIZE];
-        loop {
-            match hid_reader.read(&mut buf).await {
-                Ok(len) => {
-                    let mut pkt = [0u8; HID_PACKET_SIZE];
-                    let n = core::cmp::min(len, HID_PACKET_SIZE);
-                    pkt[..n].copy_from_slice(&buf[..n]);
-                    let _ = packet_sender.try_send(pkt);
-                }
-                Err(ReadError::Disabled) => hid_reader.ready().await,
-                Err(ReadError::BufferOverflow) => {}
-                Err(ReadError::Sync(_)) => {}
-            }
-        }
-    };
-
-    let device_fut = async move {
-        let mut router = Router::new(storage, platform);
-        // No keypad/display: PIN verification stays host-side (clientPIN).
-
-        let mut ticker = Ticker::every(Duration::from_millis(5));
-        let mut tx = [0u8; HID_PACKET_SIZE];
-
-        loop {
-            let now = match select(packet_receiver.receive(), ticker.next()).await {
-                Either::First(pkt) => {
-                    let now = now_ms();
-                    router.engine_mut().platform_mut().set_time(now);
-                    router.on_report(TransportId::Usb, &pkt, now);
-                    now
-                }
-                Either::Second(()) => {
-                    let now = now_ms();
-                    router.engine_mut().platform_mut().set_time(now);
-                    router.tick(now);
-                    now
-                }
-            };
-
+        identity,
+        &mut buffers,
+        &mut router,
+        |router, now| {
             // LED: lit while waiting for the user (touch) or on WINK.
             led.set(router.engine().activity(now) != Activity::Idle);
-
-            // Drain every queued CTAPHID response packet before reading the
-            // next host packet.
-            while router.next_packet(TransportId::Usb, &mut tx) {
-                match hid_writer.write(&tx).await {
-                    Ok(()) => {}
-                    Err(EndpointError::Disabled) => {
-                        hid_writer.ready().await;
-                        break;
-                    }
-                    Err(EndpointError::BufferOverflow) => break,
-                }
-            }
-        }
-    };
-
-    join(usb_fut, join(reader_fut, device_fut)).await;
+        },
+    )
+    .await;
 }

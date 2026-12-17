@@ -1,0 +1,16 @@
+[package]
+name = "librekey-usb"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Shared CTAPHID USB HID transport for LibreKey USB firmwares (embassy-usb)"
+
+[dependencies]
+librekey-core = { workspace = true }
+embassy-usb = { git = "https://github.com/embassy-rs/embassy", rev = "e867f1210417a95be666d965a3567b3b2bed3bb9", default-features = false, features = [
+    "device",
+    "class-hid",
+] }
+embassy-sync = "0.8.0"
+embassy-futures = "0.1.2"
+embassy-time = "0.5.1"

@@ -20,6 +20,7 @@ rp2040 = [
 
 [dependencies]
 librekey-core = { workspace = true }
+librekey-usb = { workspace = true }
 librekey-rp = { workspace = true, default-features = false }
 librekey-board = { workspace = true }
 librekey-board-rp2040-pico = { workspace = true, default-features = false }
