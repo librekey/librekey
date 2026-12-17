@@ -34,7 +34,10 @@ pub const BOARD_INFO: BoardInfo = BoardInfo {
         hardware_rng: false,
         flash_bytes: librekey_ch32v203::store::FLASH_BYTES,
     },
-    transports: Transports { usb_hid: true, ble: false },
+    transports: Transports {
+        usb_hid: true,
+        ble: false,
+    },
     peripherals: PeripheralsInfo {
         display: DisplayKind::Mono128x64,
         keypad: true,
@@ -43,7 +46,10 @@ pub const BOARD_INFO: BoardInfo = BoardInfo {
         fingerprint: false,
         console: false,
     },
-    storage: StorageInfo { kind: StorageKind::InternalFlash, capacity: STORE_BYTES },
+    storage: StorageInfo {
+        kind: StorageKind::InternalFlash,
+        capacity: STORE_BYTES,
+    },
 };
 
 /// Monotonic millisecond timebase from `embassy-time`.
@@ -60,21 +66,19 @@ pub use peripherals::{ButtonsHw, KeypadHw, Ssd1306, StatusLed};
 #[cfg(target_arch = "riscv32")]
 mod board {
     use ch32_hal as hal;
+    use embassy_time::Instant;
+    use hal::Peri;
     use hal::adc::{Adc, Pga, SampleTime};
     use hal::flash::Flash;
     use hal::peripherals::{
         ADC1, FLASH, I2C1, PA0, PA1, PA2, PB8, PB9, PC0, PC1, PC2, PC3, PC4, PC5, PC6, PC13,
     };
-    use hal::Peri;
-    use embassy_time::Instant;
 
-    use librekey_board::{
-        Board, BoardInfo, KeypadOledPlatform, NoFingerprint, RandomSource,
-    };
+    use librekey_board::{Board, BoardInfo, KeypadOledPlatform, NoFingerprint, RandomSource};
     use librekey_ch32v203::{Entropy, FlashStore, HwFlash};
 
-    use crate::peripherals::{ButtonsHw, KeypadHw, Ssd1306, StatusLed};
     use crate::BOARD_INFO;
+    use crate::peripherals::{ButtonsHw, KeypadHw, Ssd1306, StatusLed};
 
     /// Every chip peripheral consumed by the CH32V203 reference board.
     ///
@@ -125,11 +129,7 @@ mod board {
     /// Gather boot-time entropy from ADC noise on a floating pin (PA1) and
     /// timer/loop timing jitter. The CH32V203 has no hardware TRNG, so the
     /// UID plus this jitter seed the SHA-256 DRBG in `Entropy`.
-    fn gather_boot_jitter(
-        adc1: Peri<'_, ADC1>,
-        mut noise_pin: Peri<'_, PA1>,
-        out: &mut [u8],
-    ) {
+    fn gather_boot_jitter(adc1: Peri<'_, ADC1>, mut noise_pin: Peri<'_, PA1>, out: &mut [u8]) {
         let mut adc = Adc::new(adc1, Default::default());
         let mut acc: u64 = 0x9E37_79B9_7F4A_7C15;
         for (i, slot) in out.iter_mut().enumerate() {

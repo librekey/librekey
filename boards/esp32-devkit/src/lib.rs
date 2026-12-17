@@ -68,6 +68,8 @@ pub enum BoardInitError {
 #[cfg(target_arch = "riscv32")]
 mod board {
     use core::cell::RefCell;
+    use embassy_futures::select::{Either, select};
+    use embassy_time::{Duration, Instant, Timer};
     use esp_hal::Async;
     use esp_hal::Blocking;
     use esp_hal::flash::Flash;
@@ -75,21 +77,13 @@ mod board {
         Input, InputConfig, InputPin, Level, Output, OutputConfig, OutputPin, Pull,
     };
     use esp_hal::peripherals::Peripherals;
-    use embassy_futures::select::{select, Either};
-    use embassy_time::{Duration, Instant, Timer};
     use static_cell::StaticCell;
 
-    use esp_bootloader_esp_idf::partitions::{
-        FlashRegion, PartitionType, read_partition_table,
-    };
+    use esp_bootloader_esp_idf::partitions::{FlashRegion, PartitionType, read_partition_table};
 
-    use librekey_board::{
-        Board, BoardInfo, ButtonPlatform, Buttons, NoFingerprint, RandomSource,
-    };
+    use librekey_board::{Board, BoardInfo, ButtonPlatform, Buttons, NoFingerprint, RandomSource};
     use librekey_esp32::hw::{Entropy, HwFlash};
-    use librekey_esp32::store::{
-        BOND_OFFSET, FlashStore, SECTOR_SIZE, STORE_BYTES,
-    };
+    use librekey_esp32::store::{BOND_OFFSET, FlashStore, SECTOR_SIZE, STORE_BYTES};
 
     use crate::{BOARD_BOOT_ACTIVE_LOW, BOARD_INFO, BoardInitError};
 
@@ -101,8 +95,7 @@ mod board {
     /// One `FlashRegion` for the `storage` partition, shared by the credential
     /// store (first 12 KiB) and the BLE bond log (last 4 KiB) through
     /// separate [`HwFlash`] base-offset views.
-    static SHARED_REGION: StaticCell<RefCell<FlashRegion<'static, 'static>>> =
-        StaticCell::new();
+    static SHARED_REGION: StaticCell<RefCell<FlashRegion<'static, 'static>>> = StaticCell::new();
 
     /// Board entropy source: newtype wrapper around the chip's hardware RNG
     /// so the board crate can implement [`RandomSource`] for it.
@@ -148,7 +141,11 @@ mod board {
 
     impl Buttons for BootButton<'_> {
         fn confirm(&mut self) -> bool {
-            if self.active_low { self.pin.is_low() } else { self.pin.is_high() }
+            if self.active_low {
+                self.pin.is_low()
+            } else {
+                self.pin.is_high()
+            }
         }
 
         fn cancel(&mut self) -> bool {
@@ -190,7 +187,8 @@ mod board {
             usb: esp_hal::peripherals::USB_DEVICE<'d>,
             dp: impl esp_hal::usb::usb_serial_jtag::UsbSerialJtagPin + 'd,
             dm: impl esp_hal::usb::usb_serial_jtag::UsbSerialJtagPin + 'd,
-        ) -> Result<esp_hal::usb::usb_serial_jtag::UsbSerialJtag<'d, Async>, BoardInitError> {
+        ) -> Result<esp_hal::usb::usb_serial_jtag::UsbSerialJtag<'d, Async>, BoardInitError>
+        {
             use esp_hal::usb::usb_serial_jtag::Config as SerialConfig;
             let usb = esp_hal::usb::usb_serial_jtag::UsbSerialJtag::new(
                 usb,
@@ -224,7 +222,9 @@ mod board {
             tx: impl esp_hal::gpio::OutputPin + 'd,
             rx: impl esp_hal::gpio::InputPin + 'd,
         ) -> Result<Self, BoardInitError> {
-            Ok(Self { uart: Self::new_uart(uart, tx, rx)? })
+            Ok(Self {
+                uart: Self::new_uart(uart, tx, rx)?,
+            })
         }
 
         #[cfg(feature = "esp32c3")]
@@ -248,7 +248,9 @@ mod board {
             dp: impl esp_hal::usb::usb_serial_jtag::UsbSerialJtagPin + 'd,
             dm: impl esp_hal::usb::usb_serial_jtag::UsbSerialJtagPin + 'd,
         ) -> Result<Self, BoardInitError> {
-            Ok(Self { usb: Self::new_usb(usb, dp, dm)? })
+            Ok(Self {
+                usb: Self::new_usb(usb, dp, dm)?,
+            })
         }
 
         /// Best-effort write to a USB Serial/JTAG console: sends every byte
@@ -256,7 +258,10 @@ mod board {
         /// never blocks the device loop for more than [`USB_WRITE_TIMEOUT`]
         /// when no USB host is attached.
         #[cfg(not(feature = "esp32c2"))]
-        async fn write_usb(usb: &mut esp_hal::usb::usb_serial_jtag::UsbSerialJtag<'d, Async>, msg: &[u8]) {
+        async fn write_usb(
+            usb: &mut esp_hal::usb::usb_serial_jtag::UsbSerialJtag<'d, Async>,
+            msg: &[u8],
+        ) {
             let send = async {
                 let mut offset = 0;
                 while offset < msg.len() {
@@ -332,7 +337,8 @@ mod board {
         /// console. Returns `None` on timeout (30 s) or if the console input
         /// stops.
         pub async fn prompt_passkey(&mut self) -> Option<u32> {
-            self.write(b"\r\nLibreKey: enter 6-digit pairing passkey: ").await;
+            self.write(b"\r\nLibreKey: enter 6-digit pairing passkey: ")
+                .await;
             let mut digits: u32 = 0;
             let mut count = 0u8;
             let deadline = Instant::now() + Duration::from_secs(30);
@@ -363,11 +369,13 @@ mod board {
                         _ => {}
                     },
                     ConsoleRead::Timeout => {
-                        self.write(b"\r\nLibreKey: passkey entry timed out\r\n").await;
+                        self.write(b"\r\nLibreKey: passkey entry timed out\r\n")
+                            .await;
                         return None;
                     }
                     ConsoleRead::Closed => {
-                        self.write(b"\r\nLibreKey: passkey entry cancelled\r\n").await;
+                        self.write(b"\r\nLibreKey: passkey entry cancelled\r\n")
+                            .await;
                         return None;
                     }
                 }
@@ -414,7 +422,11 @@ mod board {
 
         fn drive(pin: &mut Option<Output<'d>>, on: bool, active_high: bool) {
             if let Some(pin) = pin {
-                let level = if on == active_high { Level::High } else { Level::Low };
+                let level = if on == active_high {
+                    Level::High
+                } else {
+                    Level::Low
+                };
                 pin.set_level(level);
             }
         }
@@ -422,7 +434,11 @@ mod board {
         /// Set the heartbeat LED and the BLE status LED on/off.
         pub fn set(&mut self, heartbeat: bool, ble_status: bool) {
             Self::drive(&mut self.heartbeat, heartbeat, self.heartbeat_active_high);
-            Self::drive(&mut self.ble_status, ble_status, self.ble_status_active_high);
+            Self::drive(
+                &mut self.ble_status,
+                ble_status,
+                self.ble_status_active_high,
+            );
         }
     }
 
@@ -471,14 +487,19 @@ mod board {
             let flash: &'static mut Flash<'static, Blocking> = FLASH.init(flash);
             let pt_buf: &'static mut [u8] = PARTITION_TABLE_BUF.init([0u8; 0xC00]);
             let entry = {
-                let table =
-                    read_partition_table(flash, pt_buf).map_err(|_| BoardInitError::PartitionTable)?;
+                let table = read_partition_table(flash, pt_buf)
+                    .map_err(|_| BoardInitError::PartitionTable)?;
                 table
-                    .find_partition(PartitionType::Custom { raw_type: 0x40, raw_subtype: 0x00 })
+                    .find_partition(PartitionType::Custom {
+                        raw_type: 0x40,
+                        raw_subtype: 0x00,
+                    })
                     .map_err(|_| BoardInitError::PartitionTable)?
                     .ok_or(BoardInitError::MissingStorage)?
             };
-            let region = entry.as_flash_region(flash).map_err(|_| BoardInitError::StorageRegion)?;
+            let region = entry
+                .as_flash_region(flash)
+                .map_err(|_| BoardInitError::StorageRegion)?;
             if region.capacity() < STORE_BYTES + SECTOR_SIZE {
                 return Err(BoardInitError::StorageTooSmall);
             }
@@ -497,9 +518,21 @@ mod board {
                 BootButton::new(boot_pin, BOARD_BOOT_ACTIVE_LOW),
                 NoFingerprint,
             )
-                .with_transports(librekey_core::platform::TRANSPORT_BLE);
-            let handles = BoardHandles { bt: peripherals.BT, timg0: peripherals.TIMG0 };
-            Ok((Self { storage, platform, console, leds, bond_flash }, handles))
+            .with_transports(librekey_core::platform::TRANSPORT_BLE);
+            let handles = BoardHandles {
+                bt: peripherals.BT,
+                timg0: peripherals.TIMG0,
+            };
+            Ok((
+                Self {
+                    storage,
+                    platform,
+                    console,
+                    leds,
+                    bond_flash,
+                },
+                handles,
+            ))
         }
     }
 

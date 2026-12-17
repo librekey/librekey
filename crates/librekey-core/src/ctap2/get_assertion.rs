@@ -10,7 +10,7 @@ use crate::crypto;
 use crate::error::{CtapError, CtapResult};
 use crate::platform::Platform;
 use crate::state::{
-    CRED_PROTECT_MASK, CRED_PROTECT_SHIFT, MAX_CREDENTIALS, MAX_CRED_BLOB_LEN, MAX_CRED_ID_LEN,
+    CRED_PROTECT_MASK, CRED_PROTECT_SHIFT, MAX_CRED_BLOB_LEN, MAX_CRED_ID_LEN, MAX_CREDENTIALS,
     State, StoredCredential,
 };
 use crate::storage::Storage;
@@ -66,7 +66,7 @@ fn cred_protect_from_flags(flags: u8) -> u8 {
     if v == 0 { 1 } else { v }
 }
 
-    #[inline(never)]
+#[inline(never)]
 pub(crate) fn start<S: Storage, P: Platform>(
     auth: &mut Authenticator<S, P>,
     origin: Origin,
@@ -205,8 +205,9 @@ pub(crate) fn start<S: Storage, P: Platform>(
                             ext.hmac_secret = Some(h);
                         }
                         Key::Text("credBlob") => {
-                            ext.cred_blob = sub.r.peek_type().map(|t| t.is_simple()).unwrap_or(false)
-                                && sub.r.read_bool().cbor()?;
+                            ext.cred_blob =
+                                sub.r.peek_type().map(|t| t.is_simple()).unwrap_or(false)
+                                    && sub.r.read_bool().cbor()?;
                         }
                         Key::Text("largeBlobKey") => {
                             ext.large_blob_key =
@@ -318,8 +319,7 @@ pub(crate) fn start<S: Storage, P: Platform>(
                             cred_blob: [0; MAX_CRED_BLOB_LEN],
                         };
                         sc.cred_id[..id.len()].copy_from_slice(id);
-                        sc.cred_blob[..wc.cred_blob_len as usize]
-                            .copy_from_slice(wc.cred_blob());
+                        sc.cred_blob[..wc.cred_blob_len as usize].copy_from_slice(wc.cred_blob());
                         stateless = Some(sc);
                         order[count] = STATELESS_MARKER;
                         count += 1;
@@ -393,8 +393,17 @@ pub(crate) fn start<S: Storage, P: Platform>(
     };
 
     if local_uv {
-        let stage = if auth.state.pin_set { PinStage::Verify } else { PinStage::SetFirst };
-        auth.enter_uv(origin, now_ms, stage, UvResume::GetAssertion { set, up_req });
+        let stage = if auth.state.pin_set {
+            PinStage::Verify
+        } else {
+            PinStage::SetFirst
+        };
+        auth.enter_uv(
+            origin,
+            now_ms,
+            stage,
+            UvResume::GetAssertion { set, up_req },
+        );
         Ok(Outcome::Pending)
     } else if up_req {
         let mut rp_buf = [0u8; 64];
@@ -425,7 +434,7 @@ pub(crate) fn start<S: Storage, P: Platform>(
 
 /// Finalize a pending getAssertion after UP: emits the first assertion and
 /// remembers the rest for authenticatorGetNextAssertion.
-    #[inline(never)]
+#[inline(never)]
 pub(crate) fn finish_first<S: Storage, P: Platform>(
     auth: &mut Authenticator<S, P>,
     mut pg: PendingGetAssertion,
@@ -437,7 +446,7 @@ pub(crate) fn finish_first<S: Storage, P: Platform>(
 }
 
 /// authenticatorGetNextAssertion (0x08)
-    #[inline(never)]
+#[inline(never)]
 pub(crate) fn next_assertion<S: Storage, P: Platform>(
     auth: &mut Authenticator<S, P>,
     data: &[u8],
@@ -525,7 +534,11 @@ fn build_next<S: Storage, P: Platform>(
     // Signature counters (CTAP 2.1 §6.2): discoverable and stateless
     // credentials report the authenticator's global counter, other stored
     // credentials a per-credential one.
-    let old_cred_count = if is_stateless { 0 } else { auth.state.creds[idx].sign_count };
+    let old_cred_count = if is_stateless {
+        0
+    } else {
+        auth.state.creds[idx].sign_count
+    };
     let old_global = auth.state.global_sign_count;
     let bump = |c: u32| match c.wrapping_add(1) {
         0 => 1,
@@ -569,7 +582,8 @@ fn build_next<S: Storage, P: Platform>(
     msg[37..].copy_from_slice(&set.client_data_hash);
 
     let mut sig = [0u8; crypto::DER_SIG_MAX_LEN];
-    let sig_len = crypto::sign_der(&cred.private_key, &msg, &mut sig).map_err(|_| CtapError::Processing)?;
+    let sig_len =
+        crypto::sign_der(&cred.private_key, &msg, &mut sig).map_err(|_| CtapError::Processing)?;
 
     let include_user = cred.is_resident();
     let include_num = fresh && set.count > 1;
@@ -610,9 +624,8 @@ fn build_next<S: Storage, P: Platform>(
 
     // 4: user handle (discoverable credentials only)
     if include_user {
-        let u_entries = 1
-            + usize::from(cred.user_name_len > 0)
-            + usize::from(cred.user_display_len > 0);
+        let u_entries =
+            1 + usize::from(cred.user_name_len > 0) + usize::from(cred.user_display_len > 0);
         w.uint(4).cbor()?;
         w.map(u_entries).cbor()?;
         w.text("id").cbor()?;
@@ -624,10 +637,8 @@ fn build_next<S: Storage, P: Platform>(
         }
         if cred.user_display_len > 0 {
             w.text("displayName").cbor()?;
-            w.text(
-                core::str::from_utf8(cred.user_display()).map_err(|_| CtapError::Processing)?,
-            )
-            .cbor()?;
+            w.text(core::str::from_utf8(cred.user_display()).map_err(|_| CtapError::Processing)?)
+                .cbor()?;
         }
     }
 
@@ -684,7 +695,10 @@ fn hmac_secret_response(
     let (enc_key, auth_key) = if req.protocol == 1 {
         (shared, shared)
     } else {
-        (crypto::pin_protocol2_aes_key(&shared), crypto::pin_protocol2_shared_secret(&shared))
+        (
+            crypto::pin_protocol2_aes_key(&shared),
+            crypto::pin_protocol2_shared_secret(&shared),
+        )
     };
     let want_auth = if req.protocol == 1 { 16 } else { 32 };
     if req.salt_auth_len as usize != want_auth {

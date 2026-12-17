@@ -9,7 +9,7 @@
 //! Visual appearance is driven by a [`Theme`] (see `theme.rs`); select one with
 //! `<schematic style="paper|blueprint|dark|mono|pinout|sketch|pixel" …>` or the CLI `--style` flag.
 
-use crate::kdl::{parse, KNode};
+use crate::kdl::{KNode, parse};
 use crate::theme::{self, Theme};
 use std::collections::{BTreeSet, HashMap};
 use std::fmt;
@@ -27,7 +27,9 @@ pub struct SchematicError {
 
 impl SchematicError {
     pub fn new(message: impl Into<String>) -> Self {
-        Self { message: message.into() }
+        Self {
+            message: message.into(),
+        }
     }
 }
 
@@ -104,7 +106,9 @@ fn soft_tag(raw: &str) -> (&'static str, &'static str) {
         "amber" => ("#fef3c7", "#b45309"),
         "red" => ("#fee2e2", "#b91c1c"),
         "purple" | "violet-600" | "violet-50" => ("#ede9fe", "#6d28d9"),
-        "indigo-600" | "indigo-800" | "indigo-900" | "indigo-50" | "indigo-100" => ("#e0e7ff", "#3730a3"),
+        "indigo-600" | "indigo-800" | "indigo-900" | "indigo-50" | "indigo-100" => {
+            ("#e0e7ff", "#3730a3")
+        }
         _ => ("#f1f5f9", "#475569"),
     }
 }
@@ -112,11 +116,17 @@ fn soft_tag(raw: &str) -> (&'static str, &'static str) {
 fn parse_points(points: &str) -> Result<Vec<(f64, f64)>, SchematicError> {
     let mut out = Vec::new();
     for pair in points.split_whitespace() {
-        let (x, y) = pair
-            .split_once(',')
-            .ok_or_else(|| SchematicError::new(format!("invalid point {pair:?}, expected \"x,y\"")))?;
-        let x = x.trim().parse::<f64>().map_err(|_| SchematicError::new(format!("invalid x in point {pair:?}")))?;
-        let y = y.trim().parse::<f64>().map_err(|_| SchematicError::new(format!("invalid y in point {pair:?}")))?;
+        let (x, y) = pair.split_once(',').ok_or_else(|| {
+            SchematicError::new(format!("invalid point {pair:?}, expected \"x,y\""))
+        })?;
+        let x = x
+            .trim()
+            .parse::<f64>()
+            .map_err(|_| SchematicError::new(format!("invalid x in point {pair:?}")))?;
+        let y = y
+            .trim()
+            .parse::<f64>()
+            .map_err(|_| SchematicError::new(format!("invalid y in point {pair:?}")))?;
         out.push((x, y));
     }
     Ok(out)
@@ -127,7 +137,9 @@ fn prop_f64(n: &KNode, key: &str, default: f64) -> f64 {
 }
 
 fn req_f64(n: &KNode, key: &str) -> Result<f64, SchematicError> {
-    n.prop_f64(key).ok_or_else(|| SchematicError::new(format!("<{}> requires numeric property `{key}`", n.name)))
+    n.prop_f64(key).ok_or_else(|| {
+        SchematicError::new(format!("<{}> requires numeric property `{key}`", n.name))
+    })
 }
 
 fn prop_raw<'a>(n: &'a KNode, key: &str, default: &'a str) -> &'a str {
@@ -181,7 +193,9 @@ impl Renderer {
                 let id = n
                     .prop_str("id")
                     .or_else(|| n.arg_str(0))
-                    .ok_or_else(|| SchematicError::new(format!("<{}> requires an `id` property", n.name)))?
+                    .ok_or_else(|| {
+                        SchematicError::new(format!("<{}> requires an `id` property", n.name))
+                    })?
                     .to_string();
                 let x = req_f64(n, "x")?;
                 let y = req_f64(n, "y")?;
@@ -194,7 +208,18 @@ impl Renderer {
         Ok(())
     }
 
-    fn rect(&mut self, x: f64, y: f64, w: f64, h: f64, fill: &str, stroke: &str, sw: f64, radius: f64, dash: Option<&str>) {
+    fn rect(
+        &mut self,
+        x: f64,
+        y: f64,
+        w: f64,
+        h: f64,
+        fill: &str,
+        stroke: &str,
+        sw: f64,
+        radius: f64,
+        dash: Option<&str>,
+    ) {
         let mut extra = String::new();
         if let Some(d) = dash {
             let _ = write!(extra, " stroke-dasharray=\"{}\"", esc(d));
@@ -205,26 +230,41 @@ impl Renderer {
                 let c = 4.0_f64.min(w / 2.0).min(h / 2.0);
                 let d = format!(
                     "M{} {}H{}V{}H{}V{}H{}V{}H{}V{}H{}V{}H{}Z",
-                    num(x + c), num(y),
-                    num(x + w - c),
-                    num(y + c), num(x + w),
-                    num(y + h - c),
-                    num(x + w - c), num(y + h),
                     num(x + c),
-                    num(y + h - c), num(x),
+                    num(y),
+                    num(x + w - c),
+                    num(y + c),
+                    num(x + w),
+                    num(y + h - c),
+                    num(x + w - c),
+                    num(y + h),
+                    num(x + c),
+                    num(y + h - c),
+                    num(x),
                     num(y + c),
                     num(x + c)
                 );
                 let _ = writeln!(
                     self.body,
                     "<path d=\"{}\" fill=\"{}\" stroke=\"{}\" stroke-width=\"{}\" stroke-linejoin=\"miter\"{}/>",
-                    d, fill, stroke, num(sw), extra
+                    d,
+                    fill,
+                    stroke,
+                    num(sw),
+                    extra
                 );
             } else {
                 let _ = writeln!(
                     self.body,
                     "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" fill=\"{}\" stroke=\"{}\" stroke-width=\"{}\"{}/>",
-                    num(x), num(y), num(w), num(h), fill, stroke, num(sw), extra
+                    num(x),
+                    num(y),
+                    num(w),
+                    num(h),
+                    fill,
+                    stroke,
+                    num(sw),
+                    extra
                 );
             }
             return;
@@ -232,7 +272,15 @@ impl Renderer {
         let _ = writeln!(
             self.body,
             "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" rx=\"{}\" fill=\"{}\" stroke=\"{}\" stroke-width=\"{}\"{}/>",
-            num(x), num(y), num(w), num(h), num(radius), fill, stroke, num(sw), extra
+            num(x),
+            num(y),
+            num(w),
+            num(h),
+            num(radius),
+            fill,
+            stroke,
+            num(sw),
+            extra
         );
     }
 
@@ -249,12 +297,29 @@ impl Renderer {
         let _ = writeln!(
             self.body,
             "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" rx=\"{}\" fill=\"{}\" fill-opacity=\"{}\"/>",
-            num(x), num(y), num(w), num(h), num(radius), fill, opacity
+            num(x),
+            num(y),
+            num(w),
+            num(h),
+            num(radius),
+            fill,
+            opacity
         );
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn text(&mut self, x: f64, y: f64, s: &str, size: f64, fill: &str, anchor: &str, weight: &str, mono: bool, italic: bool) {
+    fn text(
+        &mut self,
+        x: f64,
+        y: f64,
+        s: &str,
+        size: f64,
+        fill: &str,
+        anchor: &str,
+        weight: &str,
+        mono: bool,
+        italic: bool,
+    ) {
         let fam = if self.theme.pixel {
             PIXEL_FONT
         } else if mono {
@@ -268,11 +333,28 @@ impl Renderer {
         let _ = writeln!(
             self.labels,
             "<text x=\"{}\" y=\"{}\" font-size=\"{}\" fill=\"{}\" text-anchor=\"{}\" font-family=\"{}\" font-weight=\"{}\"{}>{}</text>",
-            num(x), num(y), num(size), fill, esc(anchor), fam, weight, style, esc(s)
+            num(x),
+            num(y),
+            num(size),
+            fill,
+            esc(anchor),
+            fam,
+            weight,
+            style,
+            esc(s)
         );
     }
 
-    fn line(&mut self, x1: f64, y1: f64, x2: f64, y2: f64, stroke: &str, sw: f64, dash: Option<&str>) {
+    fn line(
+        &mut self,
+        x1: f64,
+        y1: f64,
+        x2: f64,
+        y2: f64,
+        stroke: &str,
+        sw: f64,
+        dash: Option<&str>,
+    ) {
         let mut extra = String::new();
         if let Some(d) = dash {
             let _ = write!(extra, " stroke-dasharray=\"{}\"", esc(d));
@@ -281,21 +363,41 @@ impl Renderer {
         let _ = writeln!(
             self.body,
             "<line x1=\"{}\" y1=\"{}\" x2=\"{}\" y2=\"{}\" stroke=\"{}\" stroke-width=\"{}\" stroke-linecap=\"{}\"{}/>",
-            num(x1), num(y1), num(x2), num(y2), stroke, num(sw), cap, extra
+            num(x1),
+            num(y1),
+            num(x2),
+            num(y2),
+            stroke,
+            num(sw),
+            cap,
+            extra
         );
     }
 
     fn polyline(&mut self, pts: &[(f64, f64)], stroke: &str, sw: f64, dash: Option<&str>) {
-        let p = pts.iter().map(|(x, y)| format!("{},{}", num(*x), num(*y))).collect::<Vec<_>>().join(" ");
+        let p = pts
+            .iter()
+            .map(|(x, y)| format!("{},{}", num(*x), num(*y)))
+            .collect::<Vec<_>>()
+            .join(" ");
         let mut extra = String::new();
         if let Some(d) = dash {
             let _ = write!(extra, " stroke-dasharray=\"{}\"", esc(d));
         }
-        let (cap, join) = if self.theme.pixel { ("square", "miter") } else { ("round", "round") };
+        let (cap, join) = if self.theme.pixel {
+            ("square", "miter")
+        } else {
+            ("round", "round")
+        };
         let _ = writeln!(
             self.body,
             "<polyline points=\"{}\" fill=\"none\" stroke=\"{}\" stroke-width=\"{}\" stroke-linecap=\"{}\" stroke-linejoin=\"{}\"{}/>",
-            p, stroke, num(sw), cap, join, extra
+            p,
+            stroke,
+            num(sw),
+            cap,
+            join,
+            extra
         );
     }
 
@@ -307,7 +409,12 @@ impl Renderer {
         let _ = writeln!(
             self.body,
             "<circle cx=\"{}\" cy=\"{}\" r=\"{}\" fill=\"{}\" stroke=\"{}\" stroke-width=\"{}\"/>",
-            num(x), num(y), num(r), fill, stroke, num(sw)
+            num(x),
+            num(y),
+            num(r),
+            fill,
+            stroke,
+            num(sw)
         );
     }
 
@@ -317,14 +424,35 @@ impl Renderer {
             self.rect(x - s / 2.0, y - s / 2.0, s, s, fill, "none", 0.0, 0.0, None);
             return;
         }
-        let _ = writeln!(self.body, "<circle cx=\"{}\" cy=\"{}\" r=\"{}\" fill=\"{}\"/>", num(x), num(y), num(r), fill);
+        let _ = writeln!(
+            self.body,
+            "<circle cx=\"{}\" cy=\"{}\" r=\"{}\" fill=\"{}\"/>",
+            num(x),
+            num(y),
+            num(r),
+            fill
+        );
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn pill(&mut self, x: f64, cy: f64, label: &str, color_hex: &str, raw_color: &str, align: &str, size: f64, mono: bool) {
+    fn pill(
+        &mut self,
+        x: f64,
+        cy: f64,
+        label: &str,
+        color_hex: &str,
+        raw_color: &str,
+        align: &str,
+        size: f64,
+        mono: bool,
+    ) {
         let mut w = 16.0;
         for ch in label.chars() {
-            w += if (ch as u32) > 0x2E80 { size * 1.02 } else { size * 0.62 };
+            w += if (ch as u32) > 0x2E80 {
+                size * 1.02
+            } else {
+                size * 0.62
+            };
         }
         let h = size + 10.0;
         let x0 = match align {
@@ -343,17 +471,49 @@ impl Renderer {
                 let _ = writeln!(
                     self.body,
                     "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" rx=\"{}\" fill=\"{}\" stroke=\"{}\" stroke-width=\"1.7\"/>",
-                    num(x0), num(cy - h / 2.0), num(w), num(h), num(h / 2.0), fill, fill
+                    num(x0),
+                    num(cy - h / 2.0),
+                    num(w),
+                    num(h),
+                    num(h / 2.0),
+                    fill,
+                    fill
                 );
-                self.text(x0 + w / 2.0, cy + size * 0.36, label, size, "#ffffff", "middle", "800", mono, false);
+                self.text(
+                    x0 + w / 2.0,
+                    cy + size * 0.36,
+                    label,
+                    size,
+                    "#ffffff",
+                    "middle",
+                    "800",
+                    mono,
+                    false,
+                );
             } else {
                 let (bg, fg) = soft_tag(raw_color);
                 let _ = writeln!(
                     self.body,
                     "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" rx=\"{}\" fill=\"{}\" stroke=\"{}\" stroke-width=\"1.4\"/>",
-                    num(x0), num(cy - h / 2.0), num(w), num(h), num(h / 2.0), bg, fg
+                    num(x0),
+                    num(cy - h / 2.0),
+                    num(w),
+                    num(h),
+                    num(h / 2.0),
+                    bg,
+                    fg
                 );
-                self.text(x0 + w / 2.0, cy + size * 0.36, label, size, fg, "middle", "700", mono, false);
+                self.text(
+                    x0 + w / 2.0,
+                    cy + size * 0.36,
+                    label,
+                    size,
+                    fg,
+                    "middle",
+                    "700",
+                    mono,
+                    false,
+                );
             }
             return;
         }
@@ -364,10 +524,26 @@ impl Renderer {
             let _ = writeln!(
                 self.body,
                 "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" rx=\"{}\" fill=\"{}\" stroke=\"{}\" stroke-width=\"1.7\"/>",
-                num(x0), num(cy - h / 2.0), num(w), num(h), num(h / 2.0), fill, color_hex
+                num(x0),
+                num(cy - h / 2.0),
+                num(w),
+                num(h),
+                num(h / 2.0),
+                fill,
+                color_hex
             );
         }
-        self.text(x0 + w / 2.0, cy + size * 0.36, label, size, color_hex, "middle", "700", mono, false);
+        self.text(
+            x0 + w / 2.0,
+            cy + size * 0.36,
+            label,
+            size,
+            color_hex,
+            "middle",
+            "700",
+            mono,
+            false,
+        );
     }
 
     fn ground(&mut self, x: f64, y: f64, c: &str) {
@@ -397,7 +573,13 @@ impl Renderer {
         let _ = writeln!(
             self.body,
             "<polygon points=\"{0},{1} {0},{2} {3},{4}\" fill=\"{5}\" stroke=\"{6}\" stroke-width=\"2.2\" stroke-linejoin=\"round\"/>",
-            num(x), num(y - 12.0), num(y + 12.0), num(x + 20.0), num(y), fill, stroke
+            num(x),
+            num(y - 12.0),
+            num(y + 12.0),
+            num(x + 20.0),
+            num(y),
+            fill,
+            stroke
         );
         self.line(x + 20.0, y - 13.0, x + 20.0, y + 13.0, &stroke, 2.6, None);
         self.line(x + 8.0, y - 22.0, x + 16.0, y - 32.0, &stroke, 1.8, None);
@@ -412,7 +594,12 @@ impl Renderer {
         let _ = writeln!(
             self.body,
             "<line x1=\"{}\" y1=\"{}\" x2=\"{}\" y2=\"{}\" stroke=\"{}\" stroke-width=\"2.4\" marker-end=\"url(#{})\"/>",
-            num(x1), num(y1), num(x2), num(y2), c, id
+            num(x1),
+            num(y1),
+            num(x2),
+            num(y2),
+            c,
+            id
         );
     }
 
@@ -424,7 +611,8 @@ impl Renderer {
             let _ = writeln!(
                 self.body,
                 "<rect x=\"0\" y=\"0\" width=\"{}\" height=\"{}\" fill=\"url(#pixel-checker)\"/>",
-                num(w), num(h)
+                num(w),
+                num(h)
             );
             return;
         }
@@ -437,7 +625,11 @@ impl Renderer {
                 let mut xi = 1;
                 let mut x = step;
                 while x < w - 0.01 {
-                    let d = if xi % 5 == 0 && yi % 5 == 0 { &mut major_d } else { &mut minor_d };
+                    let d = if xi % 5 == 0 && yi % 5 == 0 {
+                        &mut major_d
+                    } else {
+                        &mut minor_d
+                    };
                     let _ = write!(d, "M{} {}l0.01 0", num(x), num(y));
                     x += step;
                     xi += 1;
@@ -465,13 +657,21 @@ impl Renderer {
         let mut major_d = String::new();
         let mut x = step;
         while x < w - 0.01 {
-            let d = if (x / major_step).fract().abs() < 1e-9 { &mut major_d } else { &mut minor_d };
+            let d = if (x / major_step).fract().abs() < 1e-9 {
+                &mut major_d
+            } else {
+                &mut minor_d
+            };
             let _ = write!(d, "M{} 0V{}", num(x), num(h));
             x += step;
         }
         let mut y = step;
         while y < h - 0.01 {
-            let d = if (y / major_step).fract().abs() < 1e-9 { &mut major_d } else { &mut minor_d };
+            let d = if (y / major_step).fract().abs() < 1e-9 {
+                &mut major_d
+            } else {
+                &mut minor_d
+            };
             let _ = write!(d, "M0 {}H{}", num(y), num(w));
             y += step;
         }
@@ -498,10 +698,14 @@ impl Renderer {
             self.rect(10.0, 10.0, w - 20.0, h - 20.0, "none", c, 3.0, 4.0, None);
             let a = self.theme.header_accent();
             for (x, y, bw, bh) in [
-                (10.0, 10.0, 22.0, 5.0), (10.0, 10.0, 5.0, 22.0),
-                (w - 32.0, 10.0, 22.0, 5.0), (w - 15.0, 10.0, 5.0, 22.0),
-                (10.0, h - 15.0, 22.0, 5.0), (10.0, h - 32.0, 5.0, 22.0),
-                (w - 32.0, h - 15.0, 22.0, 5.0), (w - 15.0, h - 32.0, 5.0, 22.0),
+                (10.0, 10.0, 22.0, 5.0),
+                (10.0, 10.0, 5.0, 22.0),
+                (w - 32.0, 10.0, 22.0, 5.0),
+                (w - 15.0, 10.0, 5.0, 22.0),
+                (10.0, h - 15.0, 22.0, 5.0),
+                (10.0, h - 32.0, 5.0, 22.0),
+                (w - 32.0, h - 15.0, 22.0, 5.0),
+                (w - 15.0, h - 32.0, 5.0, 22.0),
             ] {
                 self.rect(x, y, bw, bh, a, "none", 0.0, 0.0, None);
             }
@@ -509,7 +713,12 @@ impl Renderer {
         }
         self.rect(12.0, 12.0, w - 24.0, h - 24.0, "none", c, 1.0, 2.5, None);
         let t = 12.0;
-        for (cx, cy, sx, sy) in [(12.0, 12.0, 1.0, 1.0), (w - 12.0, 12.0, -1.0, 1.0), (12.0, h - 12.0, 1.0, -1.0), (w - 12.0, h - 12.0, -1.0, -1.0)] {
+        for (cx, cy, sx, sy) in [
+            (12.0, 12.0, 1.0, 1.0),
+            (w - 12.0, 12.0, -1.0, 1.0),
+            (12.0, h - 12.0, 1.0, -1.0),
+            (w - 12.0, h - 12.0, -1.0, -1.0),
+        ] {
             self.line(cx, cy, cx + sx * t, cy, c, 1.8, None);
             self.line(cx, cy, cx, cy + sy * t, c, 1.8, None);
         }
@@ -559,12 +768,42 @@ impl Renderer {
                             _ => self.theme.panel_accent().to_string(),
                         },
                     };
-                    self.rect(x + 16.0, y + 16.0, 4.0, (tsize * 0.8).max(9.0), &accent, "none", 0.0, 2.0, None);
-                    self.text(x + 28.0, y + 30.0, title, tsize, &tcolor, "start", "800", false, false);
+                    self.rect(
+                        x + 16.0,
+                        y + 16.0,
+                        4.0,
+                        (tsize * 0.8).max(9.0),
+                        &accent,
+                        "none",
+                        0.0,
+                        2.0,
+                        None,
+                    );
+                    self.text(
+                        x + 28.0,
+                        y + 30.0,
+                        title,
+                        tsize,
+                        &tcolor,
+                        "start",
+                        "800",
+                        false,
+                        false,
+                    );
                 }
                 if let Some(sub) = n.prop_str("subtitle") {
                     let scolor = self.prop_col(n, "subtitle-color", "muted");
-                    self.text(x + 28.0, y + 50.0, sub, 11.8, &scolor, "start", "400", false, false);
+                    self.text(
+                        x + 28.0,
+                        y + 50.0,
+                        sub,
+                        11.8,
+                        &scolor,
+                        "start",
+                        "400",
+                        false,
+                        false,
+                    );
                 }
             }
             "rect" => {
@@ -578,7 +817,9 @@ impl Renderer {
                 self.rect(x, y, w, h, &fill, &stroke, sw, radius, dash.as_deref());
             }
             "text" => {
-                let s = n.arg_str(0).ok_or_else(|| SchematicError::new("<text> requires a string argument"))?;
+                let s = n
+                    .arg_str(0)
+                    .ok_or_else(|| SchematicError::new("<text> requires a string argument"))?;
                 let (x, y) = (req_f64(n, "x")?, req_f64(n, "y")?);
                 let size = prop_f64(n, "size", 13.0);
                 let fill = self.prop_col(n, "fill", "ink");
@@ -599,15 +840,28 @@ impl Renderer {
                     if child.name != "row" {
                         continue;
                     }
-                    let s = child.arg_str(0).or_else(|| child.prop_str("text")).ok_or_else(|| {
-                        SchematicError::new("<row> requires a string argument")
-                    })?;
-                    self.text(x, y + i as f64 * lh, s, size, &fill, "start", &weight, false, false);
+                    let s = child
+                        .arg_str(0)
+                        .or_else(|| child.prop_str("text"))
+                        .ok_or_else(|| SchematicError::new("<row> requires a string argument"))?;
+                    self.text(
+                        x,
+                        y + i as f64 * lh,
+                        s,
+                        size,
+                        &fill,
+                        "start",
+                        &weight,
+                        false,
+                        false,
+                    );
                 }
                 return Ok(());
             }
             "pill" => {
-                let s = n.arg_str(0).ok_or_else(|| SchematicError::new("<pill> requires a label argument"))?;
+                let s = n
+                    .arg_str(0)
+                    .ok_or_else(|| SchematicError::new("<pill> requires a label argument"))?;
                 let x = req_f64(n, "x")?;
                 let y = req_f64(n, "y")?;
                 let raw_color = prop_raw(n, "color", "blue");
@@ -621,7 +875,15 @@ impl Renderer {
                 let c = self.prop_col(n, "stroke", "ink");
                 let sw = prop_f64(n, "sw", 2.2);
                 let dash = n.prop_str("dash").map(|s| s.to_string());
-                self.line(req_f64(n, "x1")?, req_f64(n, "y1")?, req_f64(n, "x2")?, req_f64(n, "y2")?, &c, sw, dash.as_deref());
+                self.line(
+                    req_f64(n, "x1")?,
+                    req_f64(n, "y1")?,
+                    req_f64(n, "x2")?,
+                    req_f64(n, "y2")?,
+                    &c,
+                    sw,
+                    dash.as_deref(),
+                );
             }
             "polyline" => {
                 let pts = parse_points(prop_raw(n, "points", ""))?;
@@ -634,15 +896,33 @@ impl Renderer {
                 let fill = self.prop_col(n, "fill", "white");
                 let stroke = self.prop_col(n, "stroke", "ink");
                 let sw = prop_f64(n, "sw", 2.0);
-                self.circle(req_f64(n, "x")?, req_f64(n, "y")?, req_f64(n, "r")?, &fill, &stroke, sw);
+                self.circle(
+                    req_f64(n, "x")?,
+                    req_f64(n, "y")?,
+                    req_f64(n, "r")?,
+                    &fill,
+                    &stroke,
+                    sw,
+                );
             }
             "dot" => {
                 let fill = self.prop_col(n, "fill", "ink");
-                self.dot(req_f64(n, "x")?, req_f64(n, "y")?, prop_f64(n, "r", 4.0), &fill);
+                self.dot(
+                    req_f64(n, "x")?,
+                    req_f64(n, "y")?,
+                    prop_f64(n, "r", 4.0),
+                    &fill,
+                );
             }
             "arrow" => {
                 let c = self.prop_col(n, "color", "ink");
-                self.arrow(req_f64(n, "x1")?, req_f64(n, "y1")?, req_f64(n, "x2")?, req_f64(n, "y2")?, &c);
+                self.arrow(
+                    req_f64(n, "x1")?,
+                    req_f64(n, "y1")?,
+                    req_f64(n, "x2")?,
+                    req_f64(n, "y2")?,
+                    &c,
+                );
             }
             "ground" => {
                 let c = self.prop_col(n, "color", "ink");
@@ -685,52 +965,176 @@ impl Renderer {
                         "left" => {
                             self.line(x, y, x + stub, y, &c, 2.4, None);
                             let nx = x + stub + 12.0;
-                            self.rect(nx, y - chip_h / 2.0, nw, chip_h, "#e8f1fb", "#9ec5e8", 1.3, 6.0, None);
-                            self.text(nx + 8.0, y + name_size * 0.36, name, name_size, "#0f172a", "start", "700", true, false);
+                            self.rect(
+                                nx,
+                                y - chip_h / 2.0,
+                                nw,
+                                chip_h,
+                                "#e8f1fb",
+                                "#9ec5e8",
+                                1.3,
+                                6.0,
+                                None,
+                            );
+                            self.text(
+                                nx + 8.0,
+                                y + name_size * 0.36,
+                                name,
+                                name_size,
+                                "#0f172a",
+                                "start",
+                                "700",
+                                true,
+                                false,
+                            );
                             if let Some(note) = n.prop_str("note") {
                                 let (bg, fg) = soft_tag(raw_note_color);
                                 let note_w = est_width(note, note_size, false) + 14.0;
                                 let note_x = nx + nw + 8.0;
-                                self.rect(note_x, y - note_h / 2.0, note_w, note_h, bg, "none", 0.0, 5.0, None);
-                                self.text(note_x + 7.0, y + note_size * 0.36 + 0.6, note, note_size, fg, "start", "600", false, false);
+                                self.rect(
+                                    note_x,
+                                    y - note_h / 2.0,
+                                    note_w,
+                                    note_h,
+                                    bg,
+                                    "none",
+                                    0.0,
+                                    5.0,
+                                    None,
+                                );
+                                self.text(
+                                    note_x + 7.0,
+                                    y + note_size * 0.36 + 0.6,
+                                    note,
+                                    note_size,
+                                    fg,
+                                    "start",
+                                    "600",
+                                    false,
+                                    false,
+                                );
                             }
                         }
                         "right" => {
                             self.line(x - stub, y, x, y, &c, 2.4, None);
                             let right = x - stub - 12.0;
                             let nx = right - nw;
-                            self.rect(nx, y - chip_h / 2.0, nw, chip_h, "#e8f1fb", "#9ec5e8", 1.3, 6.0, None);
-                            self.text(nx + 8.0, y + name_size * 0.36, name, name_size, "#0f172a", "start", "700", true, false);
+                            self.rect(
+                                nx,
+                                y - chip_h / 2.0,
+                                nw,
+                                chip_h,
+                                "#e8f1fb",
+                                "#9ec5e8",
+                                1.3,
+                                6.0,
+                                None,
+                            );
+                            self.text(
+                                nx + 8.0,
+                                y + name_size * 0.36,
+                                name,
+                                name_size,
+                                "#0f172a",
+                                "start",
+                                "700",
+                                true,
+                                false,
+                            );
                             if let Some(note) = n.prop_str("note") {
                                 let (bg, fg) = soft_tag(raw_note_color);
                                 let note_w = est_width(note, note_size, false) + 14.0;
                                 let note_x = nx - 8.0 - note_w;
-                                self.rect(note_x, y - note_h / 2.0, note_w, note_h, bg, "none", 0.0, 5.0, None);
-                                self.text(note_x + 7.0, y + note_size * 0.36 + 0.6, note, note_size, fg, "start", "600", false, false);
+                                self.rect(
+                                    note_x,
+                                    y - note_h / 2.0,
+                                    note_w,
+                                    note_h,
+                                    bg,
+                                    "none",
+                                    0.0,
+                                    5.0,
+                                    None,
+                                );
+                                self.text(
+                                    note_x + 7.0,
+                                    y + note_size * 0.36 + 0.6,
+                                    note,
+                                    note_size,
+                                    fg,
+                                    "start",
+                                    "600",
+                                    false,
+                                    false,
+                                );
                             }
                         }
                         other => {
-                            return Err(SchematicError::new(format!("<pin> side must be left/right, got {other:?}")));
+                            return Err(SchematicError::new(format!(
+                                "<pin> side must be left/right, got {other:?}"
+                            )));
                         }
                     }
                 } else {
                     match side {
                         "left" => {
                             self.line(x, y, x + stub, y, &c, 2.4, None);
-                            self.text(x + stub + 14.0, y + 5.0, name, name_size, &c, "start", "700", true, false);
+                            self.text(
+                                x + stub + 14.0,
+                                y + 5.0,
+                                name,
+                                name_size,
+                                &c,
+                                "start",
+                                "700",
+                                true,
+                                false,
+                            );
                             if let Some(note) = n.prop_str("note") {
-                                self.text(x + stub + 68.0, y + 5.0, note, note_size, &note_color, "start", "400", false, false);
+                                self.text(
+                                    x + stub + 68.0,
+                                    y + 5.0,
+                                    note,
+                                    note_size,
+                                    &note_color,
+                                    "start",
+                                    "400",
+                                    false,
+                                    false,
+                                );
                             }
                         }
                         "right" => {
                             self.line(x - stub, y, x, y, &c, 2.4, None);
-                            self.text(x - stub - 14.0, y + 5.0, name, name_size, &c, "end", "700", true, false);
+                            self.text(
+                                x - stub - 14.0,
+                                y + 5.0,
+                                name,
+                                name_size,
+                                &c,
+                                "end",
+                                "700",
+                                true,
+                                false,
+                            );
                             if let Some(note) = n.prop_str("note") {
-                                self.text(x - stub - 68.0, y + 5.0, note, note_size, &note_color, "end", "400", false, false);
+                                self.text(
+                                    x - stub - 68.0,
+                                    y + 5.0,
+                                    note,
+                                    note_size,
+                                    &note_color,
+                                    "end",
+                                    "400",
+                                    false,
+                                    false,
+                                );
                             }
                         }
                         other => {
-                            return Err(SchematicError::new(format!("<pin> side must be left/right, got {other:?}")));
+                            return Err(SchematicError::new(format!(
+                                "<pin> side must be left/right, got {other:?}"
+                            )));
                         }
                     }
                 }
@@ -739,8 +1143,12 @@ impl Renderer {
                 }
             }
             "wire" => {
-                let from = n.arg_str(0).ok_or_else(|| SchematicError::new("<wire> requires `from` pin id"))?;
-                let to = n.arg_str(1).ok_or_else(|| SchematicError::new("<wire> requires `to` pin id"))?;
+                let from = n
+                    .arg_str(0)
+                    .ok_or_else(|| SchematicError::new("<wire> requires `from` pin id"))?;
+                let to = n
+                    .arg_str(1)
+                    .ok_or_else(|| SchematicError::new("<wire> requires `to` pin id"))?;
                 let start = *self
                     .pins
                     .get(from)
@@ -760,7 +1168,9 @@ impl Renderer {
                 self.polyline(&pts, &c, sw, dash.as_deref());
             }
             other => {
-                return Err(SchematicError::new(format!("unknown schematic node <{other}>")));
+                return Err(SchematicError::new(format!(
+                    "unknown schematic node <{other}>"
+                )));
             }
         }
         if !n.children.is_empty() {
@@ -779,7 +1189,10 @@ pub fn render_svg(src: &str) -> Result<String, SchematicError> {
 /// Render a KDL schematic document into an SVG string, optionally overriding
 /// the document's `style` property (`paper`, `blueprint`, `dark`, `mono`, `pinout`,
 /// `sketch`, `pixel`, or an alias).
-pub fn render_svg_with_style(src: &str, style_override: Option<&str>) -> Result<String, SchematicError> {
+pub fn render_svg_with_style(
+    src: &str,
+    style_override: Option<&str>,
+) -> Result<String, SchematicError> {
     let nodes = parse(src).map_err(|e| SchematicError::new(e.to_string()))?;
     let root = nodes
         .iter()
@@ -839,10 +1252,50 @@ pub fn render_svg_with_style(src: &str, style_override: Option<&str>) -> Result<
         if let Some(t) = &title {
             let tw = est_width(t, 24.0, false) + 58.0;
             let (hx, hy) = (36.0, 18.0);
-            r.rect(hx + 5.0, hy + 5.0, tw, 46.0, "#000000", "none", 0.0, 0.0, None);
-            r.rect(hx, hy, tw, 46.0, theme.resolve("slate100").as_str(), accent, 3.0, 0.0, None);
-            r.rect(hx + 10.0, hy + 11.0, 8.0, 24.0, accent, "none", 0.0, 0.0, None);
-            r.text(hx + 28.0, hy + 31.0, t, 24.0, &ink, "start", "800", false, false);
+            r.rect(
+                hx + 5.0,
+                hy + 5.0,
+                tw,
+                46.0,
+                "#000000",
+                "none",
+                0.0,
+                0.0,
+                None,
+            );
+            r.rect(
+                hx,
+                hy,
+                tw,
+                46.0,
+                theme.resolve("slate100").as_str(),
+                accent,
+                3.0,
+                0.0,
+                None,
+            );
+            r.rect(
+                hx + 10.0,
+                hy + 11.0,
+                8.0,
+                24.0,
+                accent,
+                "none",
+                0.0,
+                0.0,
+                None,
+            );
+            r.text(
+                hx + 28.0,
+                hy + 31.0,
+                t,
+                24.0,
+                &ink,
+                "start",
+                "800",
+                false,
+                false,
+            );
         }
         if let Some(s) = &subtitle {
             r.text(40.0, 90.0, s, 13.5, &muted, "start", "400", false, false);
@@ -851,14 +1304,44 @@ pub fn render_svg_with_style(src: &str, style_override: Option<&str>) -> Result<
             let bw = est_width(b, 13.0, false) + 44.0;
             let bx = w - 36.0 - bw;
             let by = 18.0;
-            r.rect(bx + 4.0, by + 4.0, bw, 38.0, "#000000", "none", 0.0, 0.0, None);
+            r.rect(
+                bx + 4.0,
+                by + 4.0,
+                bw,
+                38.0,
+                "#000000",
+                "none",
+                0.0,
+                0.0,
+                None,
+            );
             r.rect(bx, by, bw, 38.0, theme.surface(), accent, 3.0, 0.0, None);
-            r.text(bx + bw / 2.0, by + 25.0, b, 13.0, accent, "middle", "700", false, false);
+            r.text(
+                bx + bw / 2.0,
+                by + 25.0,
+                b,
+                13.0,
+                accent,
+                "middle",
+                "700",
+                false,
+                false,
+            );
         }
         r.rect(36.0, 100.0, w - 72.0, 4.0, rule, "none", 0.0, 0.0, None);
         r.rect(36.0, 100.0, 72.0, 4.0, accent, "none", 0.0, 0.0, None);
         if let Some(f) = &footer {
-            r.text(w / 2.0, h - 20.0, f, 11.5, theme.resolve("faint").as_str(), "middle", "400", false, false);
+            r.text(
+                w / 2.0,
+                h - 20.0,
+                f,
+                11.5,
+                theme.resolve("faint").as_str(),
+                "middle",
+                "400",
+                false,
+                false,
+            );
         }
     } else if theme.poster {
         // Pinout-poster header: solid orange title banner + outlined badge box.
@@ -866,35 +1349,106 @@ pub fn render_svg_with_style(src: &str, style_override: Option<&str>) -> Result<
         if !title_text.is_empty() {
             let tw = est_width(title_text, 23.0, false) + 52.0;
             r.rect(36.0, 20.0, tw, 54.0, accent, "none", 0.0, 16.0, None);
-            r.text(62.0, 56.0, title_text, 23.0, "#ffffff", "start", "800", false, false);
+            r.text(
+                62.0, 56.0, title_text, 23.0, "#ffffff", "start", "800", false, false,
+            );
         }
         if let Some(b) = &badge {
             let bw = est_width(b, 18.0, false) + 46.0;
             let bx = w - 36.0 - bw;
             r.rect(bx, 20.0, bw, 54.0, "#ffffff", "#111827", 2.4, 16.0, None);
-            r.text(bx + bw / 2.0, 55.0, b, 18.0, accent, "middle", "800", false, false);
+            r.text(
+                bx + bw / 2.0,
+                55.0,
+                b,
+                18.0,
+                accent,
+                "middle",
+                "800",
+                false,
+                false,
+            );
         }
         if let Some(s) = &subtitle {
-            r.text(40.0, 102.0, s, 14.0, theme.resolve("muted").as_str(), "start", "500", false, false);
+            r.text(
+                40.0,
+                102.0,
+                s,
+                14.0,
+                theme.resolve("muted").as_str(),
+                "start",
+                "500",
+                false,
+                false,
+            );
         }
         if let Some(f) = &footer {
-            r.text(w / 2.0, h - 20.0, f, 11.5, theme.resolve("faint").as_str(), "middle", "400", false, false);
+            r.text(
+                w / 2.0,
+                h - 20.0,
+                f,
+                11.5,
+                theme.resolve("faint").as_str(),
+                "middle",
+                "400",
+                false,
+                false,
+            );
         }
     } else {
         r.rect(36.0, 24.0, 6.0, 42.0, accent, "none", 0.0, 3.0, None);
         if let Some(t) = &title {
-            r.text(56.0, 50.0, t, 29.0, theme.resolve("ink").as_str(), "start", "800", false, false);
+            r.text(
+                56.0,
+                50.0,
+                t,
+                29.0,
+                theme.resolve("ink").as_str(),
+                "start",
+                "800",
+                false,
+                false,
+            );
         }
         if let Some(s) = &subtitle {
-            r.text(56.0, 81.0, s, 14.5, theme.resolve("muted").as_str(), "start", "400", false, false);
+            r.text(
+                56.0,
+                81.0,
+                s,
+                14.5,
+                theme.resolve("muted").as_str(),
+                "start",
+                "400",
+                false,
+                false,
+            );
         }
         if let Some(b) = &badge {
-            r.pill(w - 44.0, 46.0, b, theme.resolve("muted").as_str(), "muted", "right", 12.0, false);
+            r.pill(
+                w - 44.0,
+                46.0,
+                b,
+                theme.resolve("muted").as_str(),
+                "muted",
+                "right",
+                12.0,
+                false,
+            );
         }
         r.line(36.0, 98.0, w - 36.0, 98.0, rule, 1.2, None);
         r.line(36.0, 98.0, 92.0, 98.0, accent, 3.0, None);
         if let Some(f) = &footer {
-            r.text(w / 2.0, h - 20.0, f, 11.5, theme.resolve("faint").as_str(), "middle", "400", false, false);
+            r.text(
+                w / 2.0,
+                h - 20.0,
+                f,
+                11.5,
+                theme.resolve("faint").as_str(),
+                "middle",
+                "400",
+                false,
+                false,
+            );
         }
     }
 
@@ -910,14 +1464,26 @@ pub fn render_svg_with_style(src: &str, style_override: Option<&str>) -> Result<
     let _ = writeln!(
         out,
         "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{}\" height=\"{}\" viewBox=\"0 0 {} {}\">",
-        num(w), num(h), num(w), num(h)
+        num(w),
+        num(h),
+        num(w),
+        num(h)
     );
     let _ = writeln!(out, "<defs>");
     if theme.pixel {
         let (minor, _, _) = theme.grid();
-        let _ = writeln!(out, "  <pattern id=\"pixel-checker\" width=\"16\" height=\"16\" patternUnits=\"userSpaceOnUse\">");
-        let _ = writeln!(out, "    <rect width=\"8\" height=\"8\" fill=\"{minor}\" fill-opacity=\"0.55\"/>");
-        let _ = writeln!(out, "    <rect x=\"8\" y=\"8\" width=\"8\" height=\"8\" fill=\"{minor}\" fill-opacity=\"0.55\"/>");
+        let _ = writeln!(
+            out,
+            "  <pattern id=\"pixel-checker\" width=\"16\" height=\"16\" patternUnits=\"userSpaceOnUse\">"
+        );
+        let _ = writeln!(
+            out,
+            "    <rect width=\"8\" height=\"8\" fill=\"{minor}\" fill-opacity=\"0.55\"/>"
+        );
+        let _ = writeln!(
+            out,
+            "    <rect x=\"8\" y=\"8\" width=\"8\" height=\"8\" fill=\"{minor}\" fill-opacity=\"0.55\"/>"
+        );
         let _ = writeln!(out, "  </pattern>");
     }
     if theme.sketch {
@@ -936,7 +1502,11 @@ pub fn render_svg_with_style(src: &str, style_override: Option<&str>) -> Result<
         );
         let _ = writeln!(out, "  </filter>");
     }
-    let marker_path = if theme.pixel { "M0,0 L0,8 L8,4 z" } else { "M0,0 L0,6 L9,3 z" };
+    let marker_path = if theme.pixel {
+        "M0,0 L0,8 L8,4 z"
+    } else {
+        "M0,0 L0,6 L9,3 z"
+    };
     let (marker_refx, marker_refy) = if theme.pixel { ("7", "4") } else { ("8", "3") };
     for c in &r.markers {
         let id = marker_id(c);
@@ -949,7 +1519,9 @@ pub fn render_svg_with_style(src: &str, style_override: Option<&str>) -> Result<
     let _ = writeln!(
         out,
         "<rect x=\"0\" y=\"0\" width=\"{}\" height=\"{}\" fill=\"{}\"/>",
-        num(w), num(h), bg
+        num(w),
+        num(h),
+        bg
     );
     if theme.sketch {
         let _ = writeln!(out, "<g filter=\"url(#rough)\">");

@@ -110,7 +110,11 @@ pub fn pin_protocol2_aes_key(ecdh_x: &[u8; 32]) -> [u8; 32] {
 /// credential key with a domain label so it needs no extra state; the UV and
 /// non-UV variants are independent (CTAP 2.1 §12.5).
 pub fn hmac_secret_random(private_key: &[u8; 32], uv: bool) -> [u8; 32] {
-    let label: &[u8] = if uv { b"librekey hmac-secret uv" } else { b"librekey hmac-secret" };
+    let label: &[u8] = if uv {
+        b"librekey hmac-secret uv"
+    } else {
+        b"librekey hmac-secret"
+    };
     hmac_sha256(private_key, label)
 }
 
@@ -266,7 +270,11 @@ fn der_integer(v: &[u8], out: &mut [u8]) -> Result<usize, CryptoError> {
 }
 
 /// ECDH over P-256: returns the 32-byte x-coordinate of the shared point.
-pub fn ecdh(scalar: &[u8; 32], peer_x: &[u8; 32], peer_y: &[u8; 32]) -> Result<[u8; 32], CryptoError> {
+pub fn ecdh(
+    scalar: &[u8; 32],
+    peer_x: &[u8; 32],
+    peer_y: &[u8; 32],
+) -> Result<[u8; 32], CryptoError> {
     let sk = p256::SecretKey::from_slice(scalar).map_err(|_| CryptoError::InvalidKey)?;
     let mut sec1 = [0u8; 65];
     sec1[0] = 0x04;
@@ -281,12 +289,7 @@ pub fn ecdh(scalar: &[u8; 32], peer_x: &[u8; 32], peer_y: &[u8; 32]) -> Result<[
 
 /// Verify an ASN.1 DER encoded ECDSA P-256 / SHA-256 signature.
 /// Used by the host simulator and tests; firmware does not call it.
-pub fn verify_der(
-    x: &[u8; 32],
-    y: &[u8; 32],
-    msg: &[u8],
-    der: &[u8],
-) -> bool {
+pub fn verify_der(x: &[u8; 32], y: &[u8; 32], msg: &[u8], der: &[u8]) -> bool {
     use p256::ecdsa::signature::Verifier;
     use p256::ecdsa::{Signature, VerifyingKey};
 

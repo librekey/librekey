@@ -39,11 +39,7 @@ impl PageFlash for FakeFlash {
         }
     }
 
-    fn program(
-        &mut self,
-        offset: usize,
-        data: &[u8; FLASH_PAGE_SIZE],
-    ) -> Result<(), StorageError> {
+    fn program(&mut self, offset: usize, data: &[u8; FLASH_PAGE_SIZE]) -> Result<(), StorageError> {
         assert_eq!(offset % FLASH_PAGE_SIZE, 0);
         let page = &mut self.pages[offset / FLASH_PAGE_SIZE];
         assert!(
@@ -127,7 +123,12 @@ fn commit_and_recover_across_reboot() {
 fn exact_capacity_roundtrip() {
     // STORE_CAPACITY covers the core maximum; also test byte counts on the
     // 240-byte flash page boundary and the full store capacity.
-    for len in [librekey_core::state::MAX_STATE_LEN, 240, 480, STORE_CAPACITY] {
+    for len in [
+        librekey_core::state::MAX_STATE_LEN,
+        240,
+        480,
+        STORE_CAPACITY,
+    ] {
         let data: Vec<u8> = (0..len).map(|i| (i % 251) as u8).collect();
         let mut s = FlashStore::new(FakeFlash::new());
         commit(&mut s, &data);
@@ -294,7 +295,10 @@ const BANK_STRIDE: usize = SECTOR * 2;
 impl SectorFlash {
     fn new() -> Self {
         // 4 sector units for the two separated banks + 2 for the hot region.
-        Self { units: vec![[0xFFu8; SECTOR]; 6], erases: 0 }
+        Self {
+            units: vec![[0xFFu8; SECTOR]; 6],
+            erases: 0,
+        }
     }
     fn unit_of(&self, offset: usize) -> usize {
         offset / SECTOR
@@ -328,7 +332,10 @@ impl PageFlash for SectorFlash {
         let unit = self.unit_of(offset);
         let within = offset % SECTOR;
         let page: &mut [u8] = &mut self.units[unit][within..within + FLASH_PAGE_SIZE];
-        assert!(page.iter().all(|&b| b == 0xFF), "program to non-erased page");
+        assert!(
+            page.iter().all(|&b| b == 0xFF),
+            "program to non-erased page"
+        );
         page.copy_from_slice(data);
         Ok(())
     }
@@ -362,7 +369,10 @@ fn separated_sector_banks_erase_once_per_bank() {
         assert_eq!(read_all(&mut s), data);
         // Reboot every step: the newest snapshot must always be intact.
         let flash = s.into_inner();
-        assert!(flash.erases - erases_seen <= 1, "a bank switch erases one sector");
+        assert!(
+            flash.erases - erases_seen <= 1,
+            "a bank switch erases one sector"
+        );
         erases_seen = flash.erases;
         s = reboot(flash);
         assert_eq!(read_all(&mut s), data);

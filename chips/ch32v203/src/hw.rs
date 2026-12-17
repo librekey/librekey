@@ -37,7 +37,11 @@ impl PageFlash for HwFlash<'_> {
         let _ = self.flash.blocking_read(store_offset(offset), out);
     }
 
-    fn program(&mut self, offset: usize, data: &[u8; FLASH_PAGE_SIZE]) -> Result<(), librekey_core::error::StorageError> {
+    fn program(
+        &mut self,
+        offset: usize,
+        data: &[u8; FLASH_PAGE_SIZE],
+    ) -> Result<(), librekey_core::error::StorageError> {
         self.flash
             .blocking_write(store_offset(offset), data)
             .map_err(|_| librekey_core::error::StorageError::Io)

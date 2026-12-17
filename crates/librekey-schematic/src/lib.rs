@@ -9,8 +9,8 @@ pub mod kdl;
 pub mod render;
 pub mod theme;
 
-pub use render::{render_svg, render_svg_with_style, SchematicError};
-pub use theme::{all as themes, lookup as lookup_theme, names as theme_names, Theme};
+pub use render::{SchematicError, render_svg, render_svg_with_style};
+pub use theme::{Theme, all as themes, lookup as lookup_theme, names as theme_names};
 
 /// A rendered schematic together with its declared canvas size.
 #[derive(Debug, Clone, PartialEq)]
@@ -27,7 +27,10 @@ pub fn render(src: &str) -> Result<Rendered, SchematicError> {
 }
 
 /// Render a KDL schematic source with an optional style override.
-pub fn render_with_style(src: &str, style_override: Option<&str>) -> Result<Rendered, SchematicError> {
+pub fn render_with_style(
+    src: &str,
+    style_override: Option<&str>,
+) -> Result<Rendered, SchematicError> {
     let nodes = kdl::parse(src).map_err(|e| SchematicError::new(e.to_string()))?;
     let root = nodes
         .iter()

@@ -14,7 +14,10 @@ fn board_info_describes_esp32_devkit() {
     assert_eq!(BOARD_INFO.storage.kind, StorageKind::InternalFlash);
     assert_eq!(BOARD_INFO.storage.capacity, 12 * 1024);
     assert_eq!(BOARD_INFO.chip.flash_bytes, FLASH_BYTES);
-    assert_eq!(BOARD_STORAGE_CREDENTIAL_BYTES, librekey_esp32::store::STORE_BYTES);
+    assert_eq!(
+        BOARD_STORAGE_CREDENTIAL_BYTES,
+        librekey_esp32::store::STORE_BYTES
+    );
     assert_eq!(BOARD_STORAGE_BOND_BYTES, librekey_esp32::store::SECTOR_SIZE);
     assert_eq!(BOARD_PAIRING_IO, "just-works");
     assert_eq!(BOARD_STORAGE_PARTITION, "storage");

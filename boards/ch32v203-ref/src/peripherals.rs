@@ -9,15 +9,15 @@
 //! * status LED PC13 (active low).
 
 use ch32_hal as hal;
+use hal::Peri;
 use hal::gpio::{Input, Level, Output, Pull, Speed};
 use hal::i2c::{self, I2c};
 use hal::mode::Blocking;
 use hal::peripherals::{I2C1, PA0, PA2, PB8, PB9, PC0, PC1, PC2, PC3, PC4, PC5, PC6, PC13};
 use hal::time::Hertz;
-use hal::Peri;
 
 use librekey_board::{Buttons, Display, DisplayBuffer, KeyMatrix, Led};
-use librekey_ui::{page_header, SSD1306_ADDR, SSD1306_INIT, SSD1306_PAGE_STRIDE};
+use librekey_ui::{SSD1306_ADDR, SSD1306_INIT, SSD1306_PAGE_STRIDE, page_header};
 
 /// 4x3 keypad matrix (rows PC0..PC3, columns PC4..PC6).
 ///
@@ -117,7 +117,9 @@ pub struct StatusLed<'d> {
 impl<'d> StatusLed<'d> {
     pub fn new(pin: Peri<'d, PC13>) -> Self {
         // Start off (active-low output high).
-        Self { pin: Output::new(pin, Level::High, Speed::Low) }
+        Self {
+            pin: Output::new(pin, Level::High, Speed::Low),
+        }
     }
 }
 
@@ -146,7 +148,11 @@ impl<'d> Ssd1306<'d> {
         let mut cfg = i2c::Config::default();
         cfg.timeout = embassy_time::Duration::from_millis(20);
         let i2c = I2c::new_blocking::<1>(peri, scl, sda, Hertz::khz(400), cfg);
-        Self { i2c, shadow: DisplayBuffer::new(), ready: false }
+        Self {
+            i2c,
+            shadow: DisplayBuffer::new(),
+            ready: false,
+        }
     }
 
     /// Send the SSD1306 power-on command list. Safe to call again after an
@@ -169,7 +175,8 @@ impl<'d> Ssd1306<'d> {
             if !fb.page_differs(page, &self.shadow) {
                 continue;
             }
-            self.i2c.blocking_write(SSD1306_ADDR, &page_header(page as u8))?;
+            self.i2c
+                .blocking_write(SSD1306_ADDR, &page_header(page as u8))?;
             buf[0] = 0x40;
             buf[1..].copy_from_slice(fb.page(page));
             self.i2c.blocking_write(SSD1306_ADDR, &buf)?;

@@ -24,7 +24,7 @@ fn auth_prefix(cmd: u8, out: &mut [u8; 34]) {
     out[33] = 0x00;
 }
 
-    #[inline(never)]
+#[inline(never)]
 pub(crate) fn handle<S: Storage, P: Platform>(
     auth: &mut Authenticator<S, P>,
     data: &[u8],
@@ -159,8 +159,7 @@ pub(crate) fn handle<S: Storage, P: Platform>(
         if !ok {
             return Err(CtapError::IntegrityFailure);
         }
-        auth.state.large_blob[..total]
-            .copy_from_slice(&auth.large_blob_pending[..total]);
+        auth.state.large_blob[..total].copy_from_slice(&auth.large_blob_pending[..total]);
         auth.state.large_blob_len = total as u16;
         // On failure commit_state_changes reloads the committed snapshot,
         // restoring both the array and its length.

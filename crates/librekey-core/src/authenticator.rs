@@ -11,14 +11,12 @@ use crate::ctap2;
 use crate::ctap2::get_assertion::{PendingGetAssertion, StatelessCredential};
 use crate::ctap2::make_credential::PendingMakeCredential;
 use crate::error::{CtapError, CtapResult, StorageError};
-use crate::platform::{
-    PinBuffer, PinInput, PinPurpose, Platform, Prompt, TransportId, UserEvent,
-};
 pub use crate::platform::Operation;
+use crate::platform::{PinBuffer, PinInput, PinPurpose, Platform, Prompt, TransportId, UserEvent};
 use crate::state::{
     MAX_CREDENTIALS, MAX_PIN_RETRIES, State, UV_MODE_CLIENT_PIN, UV_MODE_INTERNAL_PIN,
 };
-use crate::storage::{Storage, HOT_DATA_LEN};
+use crate::storage::{HOT_DATA_LEN, Storage};
 
 /// CTAPHID report size exchanged over USB HID interrupt endpoints.
 pub const HID_PACKET_SIZE: usize = 64;
@@ -225,7 +223,10 @@ pub(crate) enum UvResume {
     /// Local menu workflow: nothing protocol-level to resume.
     None,
     MakeCredential(PendingMakeCredential),
-    GetAssertion { set: AssertionSet, up_req: bool },
+    GetAssertion {
+        set: AssertionSet,
+        up_req: bool,
+    },
 }
 
 impl Pending {
@@ -457,10 +458,7 @@ impl<S: Storage, P: Platform> Authenticator<S, P> {
     /// Apply an infallible state mutation and persist the full snapshot. If
     /// persistence fails, the in-memory state is restored from storage, so
     /// callers never hand-roll field-by-field rollback.
-    pub(crate) fn commit_state_changes(
-        &mut self,
-        f: &mut dyn FnMut(&mut State),
-    ) -> CtapResult<()> {
+    pub(crate) fn commit_state_changes(&mut self, f: &mut dyn FnMut(&mut State)) -> CtapResult<()> {
         if self.state_corrupt {
             return Err(CtapError::Processing);
         }
@@ -483,7 +481,11 @@ impl<S: Storage, P: Platform> Authenticator<S, P> {
         if self.state_corrupt {
             return Err(CtapError::Processing);
         }
-        let mode = if internal_pin { UV_MODE_INTERNAL_PIN } else { UV_MODE_CLIENT_PIN };
+        let mode = if internal_pin {
+            UV_MODE_INTERNAL_PIN
+        } else {
+            UV_MODE_CLIENT_PIN
+        };
         if self.state.uv_mode == mode {
             return Ok(());
         }
@@ -545,14 +547,7 @@ impl<S: Storage, P: Platform> Authenticator<S, P> {
         rp_id_hash: Option<&[u8; 32]>,
         now_ms: u64,
     ) -> CtapResult<()> {
-        self.verify_pin_uv_auth_parts(
-            protocol,
-            &[msg],
-            param,
-            permission,
-            rp_id_hash,
-            now_ms,
-        )
+        self.verify_pin_uv_auth_parts(protocol, &[msg], param, permission, rp_id_hash, now_ms)
     }
 
     /// Like [`Self::verify_pin_uv_auth`] but the authenticated message is
@@ -680,7 +675,12 @@ impl<S: Storage, P: Platform> Authenticator<S, P> {
         transport: TransportId,
     ) {
         self.pending = Some(pending);
-        self.platform.set_prompt(Prompt::Touch { operation, rp_id, user_name, transport });
+        self.platform.set_prompt(Prompt::Touch {
+            operation,
+            rp_id,
+            user_name,
+            transport,
+        });
     }
 
     pub(crate) fn enter_uv(
@@ -893,12 +893,26 @@ impl<S: Storage, P: Platform> Authenticator<S, P> {
             let p = self.pending.as_mut().expect("checked above");
             let origin = p.origin();
             let (deadline, last_keepalive) = match p {
-                Pending::MakeCredential { deadline_ms, last_keepalive_ms, .. }
-                | Pending::GetAssertion { deadline_ms, last_keepalive_ms, .. }
-                | Pending::Reset { deadline_ms, last_keepalive_ms, .. }
-                | Pending::Uv { deadline_ms, last_keepalive_ms, .. } => {
-                    (*deadline_ms, last_keepalive_ms)
+                Pending::MakeCredential {
+                    deadline_ms,
+                    last_keepalive_ms,
+                    ..
                 }
+                | Pending::GetAssertion {
+                    deadline_ms,
+                    last_keepalive_ms,
+                    ..
+                }
+                | Pending::Reset {
+                    deadline_ms,
+                    last_keepalive_ms,
+                    ..
+                }
+                | Pending::Uv {
+                    deadline_ms,
+                    last_keepalive_ms,
+                    ..
+                } => (*deadline_ms, last_keepalive_ms),
             };
             if now_ms >= deadline {
                 expired = Some(origin);
@@ -965,7 +979,13 @@ impl<S: Storage, P: Platform> Authenticator<S, P> {
         if !is_pin_pending {
             return;
         }
-        let Some(Pending::Uv { origin, stage, resume, .. }) = self.pending.take() else {
+        let Some(Pending::Uv {
+            origin,
+            stage,
+            resume,
+            ..
+        }) = self.pending.take()
+        else {
             return;
         };
 
@@ -1295,7 +1315,10 @@ fn wipe_pending_secrets(pending: &mut Pending) {
             crate::crypto::zeroize(&mut inner.private_key);
             crate::crypto::zeroize(&mut inner.cred_id);
         }
-        Pending::Uv { resume: UvResume::MakeCredential(inner), .. } => {
+        Pending::Uv {
+            resume: UvResume::MakeCredential(inner),
+            ..
+        } => {
             crate::crypto::zeroize(&mut inner.private_key);
             crate::crypto::zeroize(&mut inner.cred_id);
         }

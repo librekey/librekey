@@ -45,7 +45,11 @@ pub fn crc16(data: &[u8]) -> u16 {
     for &b in data {
         crc ^= (b as u16) << 8;
         for _ in 0..8 {
-            crc = if crc & 0x8000 != 0 { (crc << 1) ^ 0x1021 } else { crc << 1 };
+            crc = if crc & 0x8000 != 0 {
+                (crc << 1) ^ 0x1021
+            } else {
+                crc << 1
+            };
         }
     }
     crc
@@ -61,7 +65,12 @@ pub struct Frame {
 
 impl Frame {
     pub fn new(kind: u8, seq: u16) -> Self {
-        Self { kind, seq, len: 0, payload: [0; MAX_PAYLOAD] }
+        Self {
+            kind,
+            seq,
+            len: 0,
+            payload: [0; MAX_PAYLOAD],
+        }
     }
 
     pub fn with_payload(kind: u8, seq: u16, data: &[u8]) -> Self {
@@ -168,7 +177,10 @@ pub struct FrameDecoder {
 
 impl FrameDecoder {
     pub const fn new() -> Self {
-        Self { buf: [0; MAX_FRAME_LEN], len: 0 }
+        Self {
+            buf: [0; MAX_FRAME_LEN],
+            len: 0,
+        }
     }
 
     pub fn reset(&mut self) {

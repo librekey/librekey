@@ -10,7 +10,7 @@ use std::env;
 use std::fs;
 use std::path::PathBuf;
 
-use librekey_board_config::{default_board_id, generate_rust, load_all, select_profile, CHIPS};
+use librekey_board_config::{CHIPS, default_board_id, generate_rust, load_all, select_profile};
 
 fn main() {
     let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
@@ -20,18 +20,22 @@ fn main() {
 
     let all = load_all(&boards_dir).unwrap_or_else(|e| panic!("invalid KDL board profiles: {e}"));
     for b in &all {
-        println!(
-            "cargo:rerun-if-changed={}",
-            b.source.display()
-        );
+        println!("cargo:rerun-if-changed={}", b.source.display());
         println!(
             "cargo:rerun-if-env-changed=CARGO_FEATURE_{}",
             b.feature().to_ascii_uppercase().replace(['-', '.'], "_")
         );
     }
-    let chips: Vec<&str> = CHIPS.iter().copied().filter(|chip| env_feature_enabled(chip)).collect();
+    let chips: Vec<&str> = CHIPS
+        .iter()
+        .copied()
+        .filter(|chip| env_feature_enabled(chip))
+        .collect();
     for chip in CHIPS {
-        println!("cargo:rerun-if-env-changed=CARGO_FEATURE_{}", chip.to_ascii_uppercase());
+        println!(
+            "cargo:rerun-if-env-changed=CARGO_FEATURE_{}",
+            chip.to_ascii_uppercase()
+        );
     }
     if chips.len() != 1 {
         panic!(
@@ -65,16 +69,12 @@ fn main() {
         }
     }
 
-    let config = select_profile(&boards_dir, chip, &enabled_board_features).unwrap_or_else(|e| {
-        panic!("cannot select board profile for `{chip}`: {e}")
-    });
+    let config = select_profile(&boards_dir, chip, &enabled_board_features)
+        .unwrap_or_else(|e| panic!("cannot select board profile for `{chip}`: {e}"));
     let code = generate_rust(&config).unwrap_or_else(|e| panic!("cannot generate board code: {e}"));
     let out_dir = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR"));
     fs::write(out_dir.join("board_gen.rs"), code).expect("write board_gen.rs");
-    println!(
-        "cargo:rustc-env=LIBREKEY_BOARD_ID={}",
-        config.id
-    );
+    println!("cargo:rustc-env=LIBREKEY_BOARD_ID={}", config.id);
     // Fallback sanity check: default profile exists for every supported chip.
     let _ = default_board_id(chip);
 }

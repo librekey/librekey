@@ -109,16 +109,34 @@ fn convert_node(node: &KdlNode) -> KNode {
         .children()
         .map(|doc: &KdlDocument| doc.nodes().iter().map(convert_node).collect())
         .unwrap_or_default();
-    KNode { name: node.name().value().to_string(), args, props, children }
+    KNode {
+        name: node.name().value().to_string(),
+        args,
+        props,
+        children,
+    }
 }
 
 fn format_error(err: &kdl::KdlError, src: &str) -> String {
     let mut out = String::from("KDL parse error");
     for d in &err.diagnostics {
         let offset = d.span.offset().min(src.len());
-        let line = src.as_bytes()[..offset].iter().filter(|b| **b == b'\n').count() + 1;
-        let column = offset - src.as_bytes()[..offset].iter().rposition(|b| *b == b'\n').map(|p| p + 1).unwrap_or(0) + 1;
-        let message = d.message.clone().unwrap_or_else(|| "invalid syntax".to_string());
+        let line = src.as_bytes()[..offset]
+            .iter()
+            .filter(|b| **b == b'\n')
+            .count()
+            + 1;
+        let column = offset
+            - src.as_bytes()[..offset]
+                .iter()
+                .rposition(|b| *b == b'\n')
+                .map(|p| p + 1)
+                .unwrap_or(0)
+            + 1;
+        let message = d
+            .message
+            .clone()
+            .unwrap_or_else(|| "invalid syntax".to_string());
         out.push_str(&format!(" at line {line}, column {column}: {message}"));
         if let Some(help) = &d.help {
             out.push_str(&format!(" (help: {help})"));
@@ -129,7 +147,9 @@ fn format_error(err: &kdl::KdlError, src: &str) -> String {
 
 /// Parse a KDL v2 document into a list of top-level [`KNode`]s.
 pub fn parse(src: &str) -> Result<Vec<KNode>, Error> {
-    let doc = KdlDocument::parse(src).map_err(|e| Error { message: format_error(&e, src) })?;
+    let doc = KdlDocument::parse(src).map_err(|e| Error {
+        message: format_error(&e, src),
+    })?;
     Ok(doc.nodes().iter().map(convert_node).collect())
 }
 

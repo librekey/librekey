@@ -47,7 +47,11 @@ fn style_override_and_root_style_switch_palette_and_chrome() {
     assert!(bp.contains("stroke=\"#ff9b93\"")); // red on blueprint
     assert!(bp.contains("stroke-opacity=\"0.9\""));
 
-    let dark_src = MINI.replacen("schematic width=400", "schematic style=\"dark\" width=400", 1);
+    let dark_src = MINI.replacen(
+        "schematic width=400",
+        "schematic style=\"dark\" width=400",
+        1,
+    );
     let dark = render_svg(&dark_src).unwrap();
     assert!(dark.contains("style=dark"));
     assert!(dark.contains("fill=\"#0a1120\""));
@@ -63,7 +67,11 @@ fn style_override_and_root_style_switch_palette_and_chrome() {
 
 #[test]
 fn grid_and_terminals_can_be_disabled() {
-    let src = MINI.replacen("schematic width=400", "schematic grid=#false terminals=#false width=400", 1);
+    let src = MINI.replacen(
+        "schematic width=400",
+        "schematic grid=#false terminals=#false width=400",
+        1,
+    );
     let svg = render_svg(&src).unwrap();
     assert!(!svg.contains("<path d=\"M20 0V300"));
     assert!(!svg.contains("<circle cx=\"180\" cy=\"150\" r=\"3.2\""));
@@ -121,7 +129,11 @@ fn pixel_theme_uses_notched_paths_checker_grid_pixel_font_and_hard_shadow() {
 
 #[test]
 fn unknown_style_is_an_error() {
-    let src = MINI.replacen("schematic width=400", "schematic style=\"neon\" width=400", 1);
+    let src = MINI.replacen(
+        "schematic width=400",
+        "schematic style=\"neon\" width=400",
+        1,
+    );
     let err = render_svg(&src).unwrap_err();
     assert!(err.message.contains("unknown style"));
     assert!(err.message.contains("blueprint"));
@@ -143,5 +155,10 @@ fn missing_root_is_error() {
 #[test]
 fn duplicate_pin_id_is_error() {
     let src = "schematic width=10 height=10 { pin id=\"a\" x=0 y=0 name=\"A\"; pin id=\"a\" x=1 y=1 name=\"B\" }";
-    assert!(render_svg(src).unwrap_err().message.contains("duplicate pin"));
+    assert!(
+        render_svg(src)
+            .unwrap_err()
+            .message
+            .contains("duplicate pin")
+    );
 }

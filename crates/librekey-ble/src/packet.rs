@@ -24,7 +24,11 @@ pub struct BleReportSplitter<'a> {
 
 impl<'a> BleReportSplitter<'a> {
     pub fn new(report: &'a [u8; REPORT_SIZE], mtu: u16) -> Self {
-        Self { report, chunk: chunk_len_for_mtu(mtu), offset: 0 }
+        Self {
+            report,
+            chunk: chunk_len_for_mtu(mtu),
+            offset: 0,
+        }
     }
 
     /// Number of GATT writes needed for this report at the given MTU.
@@ -53,7 +57,10 @@ pub struct BleReportAssembler {
 
 impl BleReportAssembler {
     pub const fn new() -> Self {
-        Self { buf: [0; REPORT_SIZE], len: 0 }
+        Self {
+            buf: [0; REPORT_SIZE],
+            len: 0,
+        }
     }
 
     /// Drop any partial report (e.g. after a disconnect or timeout).

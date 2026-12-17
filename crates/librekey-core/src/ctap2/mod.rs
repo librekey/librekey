@@ -249,7 +249,9 @@ impl<S: Storage, P: Platform> Authenticator<S, P> {
                 self.last_assertion = None;
                 get_assertion::start(self, origin, data, body, now_ms)?
             }
-            CMD_GET_NEXT_ASSERTION => Outcome::Done(get_assertion::next_assertion(self, data, body)?),
+            CMD_GET_NEXT_ASSERTION => {
+                Outcome::Done(get_assertion::next_assertion(self, data, body)?)
+            }
             CMD_CLIENT_PIN => {
                 self.last_assertion = None;
                 Outcome::Done(client_pin::handle(self, data, body, now_ms)?)
@@ -291,4 +293,3 @@ impl<S: Storage, P: Platform> Authenticator<S, P> {
 // ---------------------------------------------------------------------------
 // getInfo helpers shared with tests
 // ---------------------------------------------------------------------------
-

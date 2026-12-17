@@ -30,8 +30,15 @@ pub const BOARD_NAME: &str = "LibreKey RP2040 Pico";
 /// Static description of the Raspberry Pi Pico board.
 pub const BOARD_INFO: BoardInfo = BoardInfo {
     name: BOARD_NAME,
-    chip: ChipInfo { name: CHIP_NAME, hardware_rng: false, flash_bytes: FLASH_BYTES },
-    transports: Transports { usb_hid: true, ble: false },
+    chip: ChipInfo {
+        name: CHIP_NAME,
+        hardware_rng: false,
+        flash_bytes: FLASH_BYTES,
+    },
+    transports: Transports {
+        usb_hid: true,
+        ble: false,
+    },
     peripherals: PeripheralsInfo {
         display: DisplayKind::None,
         keypad: false,
@@ -40,7 +47,10 @@ pub const BOARD_INFO: BoardInfo = BoardInfo {
         fingerprint: false,
         console: false,
     },
-    storage: StorageInfo { kind: StorageKind::InternalFlash, capacity: STORE_BYTES },
+    storage: StorageInfo {
+        kind: StorageKind::InternalFlash,
+        capacity: STORE_BYTES,
+    },
 };
 
 /// Monotonic millisecond timebase from `embassy-time`.
@@ -51,10 +61,10 @@ pub fn now_ms() -> u64 {
 
 #[cfg(target_arch = "arm")]
 mod board {
+    use embassy_rp::Peri;
     use embassy_rp::flash::Flash;
     use embassy_rp::gpio::{Input, Level, Output, Pull};
     use embassy_rp::peripherals::{FLASH, PIN_15, PIN_25};
-    use embassy_rp::Peri;
     use embassy_time::Instant;
 
     use librekey_board::{
@@ -124,7 +134,9 @@ mod board {
 
     impl<'d> PicoButton<'d> {
         pub fn new(pin: Peri<'d, PIN_15>) -> Self {
-            Self { pin: Input::new(pin, Pull::Up) }
+            Self {
+                pin: Input::new(pin, Pull::Up),
+            }
         }
     }
 
@@ -146,7 +158,9 @@ mod board {
     impl<'d> PicoLed<'d> {
         pub fn new(pin: Peri<'d, PIN_25>) -> Self {
             // Start with the LED off (pin low).
-            Self { pin: Output::new(pin, Level::Low) }
+            Self {
+                pin: Output::new(pin, Level::Low),
+            }
         }
     }
 
@@ -193,13 +207,21 @@ mod board {
                 NoFingerprint,
             );
             let led = PicoLed::new(pins.led);
-            Self { storage, platform, led }
+            Self {
+                storage,
+                platform,
+                led,
+            }
         }
 
         /// Consume the board into the store, platform and LED that the
         /// firmware loop drives.
         pub fn into_parts(self) -> BoardParts<'d> {
-            BoardParts { storage: self.storage, platform: self.platform, led: self.led }
+            BoardParts {
+                storage: self.storage,
+                platform: self.platform,
+                led: self.led,
+            }
         }
     }
 
@@ -218,9 +240,7 @@ mod board {
 }
 
 #[cfg(target_arch = "arm")]
-pub use board::{
-    BoardParts, BoardEntropy, PicoButton, PicoLed, Rp2040PicoBoard, Rp2040PicoPins,
-};
+pub use board::{BoardEntropy, BoardParts, PicoButton, PicoLed, Rp2040PicoBoard, Rp2040PicoPins};
 
 #[cfg(test)]
 mod tests;

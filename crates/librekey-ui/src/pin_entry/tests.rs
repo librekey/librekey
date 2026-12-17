@@ -5,12 +5,19 @@ fn keys(e: &mut PinEntry, s: &str) -> (PinAction, bool) {
     for c in s.chars() {
         let k = match c {
             '0'..='9' => Key::from_index(match c {
-                '1' => 0, '2' => 1, '3' => 2,
-                '4' => 3, '5' => 4, '6' => 5,
-                '7' => 6, '8' => 7, '9' => 8,
+                '1' => 0,
+                '2' => 1,
+                '3' => 2,
+                '4' => 3,
+                '5' => 4,
+                '6' => 5,
+                '7' => 6,
+                '8' => 7,
+                '9' => 8,
                 '0' => 10,
                 _ => unreachable!(),
-            }).unwrap(),
+            })
+            .unwrap(),
             '*' => Key::KStar,
             '#' => Key::KHash,
             _ => unreachable!(),

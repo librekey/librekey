@@ -106,7 +106,10 @@ fn full_sector_compacts_and_keeps_latest() {
         assert!(log.save(&data));
     }
     assert_eq!(log.flash.erases, 1);
-    assert_eq!(log.flash.sector.iter().filter(|&&b| b == 0xFF).count(), BOND_SECTOR_SIZE - 3 * RECORD_SIZE);
+    assert_eq!(
+        log.flash.sector.iter().filter(|&&b| b == 0xFF).count(),
+        BOND_SECTOR_SIZE - 3 * RECORD_SIZE
+    );
     // Reload from the same flash.
     let mut fresh = BleBondLog::new(log.flash);
     assert_eq!(fresh.load().unwrap(), data);
@@ -162,7 +165,10 @@ fn insert_replaces_and_evicts_oldest() {
     assert_eq!(slot, MAX_BONDS_USIZE - 1);
     assert_eq!(data.count as usize, MAX_BONDS_USIZE);
     assert!(data.find(&sample_bond([0, 1, 1, 1, 1, 1], false)).is_none());
-    assert_eq!(data.find(&sample_bond([42, 42, 42, 42, 42, 42], false)), Some(MAX_BONDS_USIZE - 1));
+    assert_eq!(
+        data.find(&sample_bond([42, 42, 42, 42, 42, 42], false)),
+        Some(MAX_BONDS_USIZE - 1)
+    );
 }
 
 #[test]

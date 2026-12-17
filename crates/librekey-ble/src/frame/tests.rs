@@ -80,8 +80,12 @@ fn frame_roundtrip_all_classes() {
 #[test]
 fn decoder_resyncs_after_garbage_and_bad_crc() {
     let mut good = [0u8; MAX_FRAME_LEN];
-    let n = Frame::with_payload(kind::PAIRING_IO, 9, &[pairing_code::DISPLAY_YES_NO, 1, 2, 3, 4])
-        .encode(&mut good);
+    let n = Frame::with_payload(
+        kind::PAIRING_IO,
+        9,
+        &[pairing_code::DISPLAY_YES_NO, 1, 2, 3, 4],
+    )
+    .encode(&mut good);
     let mut dec = FrameDecoder::new();
     let mut frames = 0;
     // Garbage bytes before a valid frame are silently skipped.
@@ -176,13 +180,37 @@ fn policy_discovery_window_opens_and_auto_closes() {
 fn policy_requires_bonded_and_encrypted_link_for_ctaphid() {
     let mut p = BleSecurityPolicy::new(PairingIo::DisplayYesNo);
     assert!(!p.allows_ctaphid());
-    p.on_control(BleControl::Connected { bonded: false, encrypted: false }, 0);
+    p.on_control(
+        BleControl::Connected {
+            bonded: false,
+            encrypted: false,
+        },
+        0,
+    );
     assert!(!p.allows_ctaphid());
-    p.on_control(BleControl::Connected { bonded: true, encrypted: false }, 0);
+    p.on_control(
+        BleControl::Connected {
+            bonded: true,
+            encrypted: false,
+        },
+        0,
+    );
     assert!(!p.allows_ctaphid());
-    p.on_control(BleControl::Connected { bonded: false, encrypted: true }, 0);
+    p.on_control(
+        BleControl::Connected {
+            bonded: false,
+            encrypted: true,
+        },
+        0,
+    );
     assert!(!p.allows_ctaphid());
-    p.on_control(BleControl::Connected { bonded: true, encrypted: true }, 0);
+    p.on_control(
+        BleControl::Connected {
+            bonded: true,
+            encrypted: true,
+        },
+        0,
+    );
     assert!(p.allows_ctaphid());
 
     // While pairing is active the CTAP channel is closed.
@@ -246,7 +274,8 @@ fn policy_pairing_io_capability_and_lockout() {
     assert_eq!(a.pairing_io, Some(PairingIo::Reject));
     let _ = p.on_control(BleControl::PairingPasskeyInput { retries: 2 }, 33_000);
     assert_eq!(
-        p.on_control(BleControl::PairingPasskeyInput { retries: 2 }, 33_001).pairing_io,
+        p.on_control(BleControl::PairingPasskeyInput { retries: 2 }, 33_001)
+            .pairing_io,
         Some(PairingIo::KeyboardOnly)
     );
 }

@@ -19,7 +19,10 @@ pub struct UiLine {
 
 impl UiLine {
     pub const fn empty() -> Self {
-        Self { buf: [0; UI_LINE_LEN], len: 0 }
+        Self {
+            buf: [0; UI_LINE_LEN],
+            len: 0,
+        }
     }
 
     pub fn as_str(&self) -> &str {
@@ -32,7 +35,11 @@ impl UiLine {
             if self.len as usize >= UI_LINE_LEN {
                 break;
             }
-            self.buf[self.len as usize] = if b.is_ascii_graphic() || b == b' ' { b } else { b'?' };
+            self.buf[self.len as usize] = if b.is_ascii_graphic() || b == b' ' {
+                b
+            } else {
+                b'?'
+            };
             self.len += 1;
         }
     }
@@ -119,7 +126,12 @@ pub fn render(prompt: &Prompt<'_>, profile: UiProfile) -> UiView {
 
     match *prompt {
         Prompt::None => {}
-        Prompt::Touch { operation, rp_id, user_name, transport } => {
+        Prompt::Touch {
+            operation,
+            rp_id,
+            user_name,
+            transport,
+        } => {
             led = led_for_touch(transport);
             line1.push_str("[");
             line1.push_str(transport_tag(transport));
@@ -140,14 +152,21 @@ pub fn render(prompt: &Prompt<'_>, profile: UiProfile) -> UiView {
                 }
             }
         }
-        Prompt::Pin { purpose, retries_left, transport, .. } => {
+        Prompt::Pin {
+            purpose,
+            retries_left,
+            transport,
+            ..
+        } => {
             led = LedMode::Solid;
             line1.push_str("[");
             line1.push_str(transport_tag(transport));
             line1.push_str("] ");
             match purpose {
                 PinPurpose::SetFirst => line1.push_str("New PIN"),
-                PinPurpose::ConfirmNew | PinPurpose::ChangeNewConfirm => line1.push_str("Repeat PIN"),
+                PinPurpose::ConfirmNew | PinPurpose::ChangeNewConfirm => {
+                    line1.push_str("Repeat PIN")
+                }
                 PinPurpose::Verify => line1.push_str("Enter PIN"),
                 PinPurpose::ChangeOld => line1.push_str("Old PIN"),
                 PinPurpose::ChangeNew => line1.push_str("New PIN"),
@@ -165,5 +184,10 @@ pub fn render(prompt: &Prompt<'_>, profile: UiProfile) -> UiView {
         line1 = UiLine::empty();
         line2 = UiLine::empty();
     }
-    UiView { line1, line2, led, beep }
+    UiView {
+        line1,
+        line2,
+        led,
+        beep,
+    }
 }

@@ -18,7 +18,7 @@ use crate::authenticator::{Authenticator, perm};
 use crate::crypto;
 use crate::error::{CtapError, CtapResult};
 use crate::platform::Platform;
-use crate::state::{MAX_PIN_RETRIES, MAX_PIN_LENGTH, PIN_HASH_LEN};
+use crate::state::{MAX_PIN_LENGTH, MAX_PIN_RETRIES, PIN_HASH_LEN};
 use crate::storage::Storage;
 
 const SUB_GET_RETRIES: u64 = 0x01;
@@ -33,7 +33,7 @@ const SUB_GET_PIN_TOKEN_WITH_PERMISSIONS: u64 = 0x09;
 const PIN_PADDED_LEN: usize = 64;
 const PIN_HASH_ENC_LEN: usize = 16;
 
-    #[inline(never)]
+#[inline(never)]
 pub(crate) fn handle<S: Storage, P: Platform>(
     auth: &mut Authenticator<S, P>,
     data: &[u8],
@@ -74,15 +74,37 @@ pub(crate) fn handle<S: Storage, P: Platform>(
     match sub {
         SUB_GET_RETRIES => get_pin_retries(auth, out),
         SUB_GET_KEY_AGREEMENT => get_key_agreement(auth, out),
-        SUB_SET_PIN => set_pin(auth, protocol, key_agreement, pin_param, new_pin_enc, pin_hash_enc, out),
-        SUB_CHANGE_PIN => {
-            change_pin(auth, protocol, key_agreement, pin_param, new_pin_enc, pin_hash_enc, out)
-        }
+        SUB_SET_PIN => set_pin(
+            auth,
+            protocol,
+            key_agreement,
+            pin_param,
+            new_pin_enc,
+            pin_hash_enc,
+            out,
+        ),
+        SUB_CHANGE_PIN => change_pin(
+            auth,
+            protocol,
+            key_agreement,
+            pin_param,
+            new_pin_enc,
+            pin_hash_enc,
+            out,
+        ),
         SUB_GET_PIN_TOKEN => {
             if permissions.is_some() || rp_id.is_some() {
                 return Err(CtapError::InvalidParameter);
             }
-            get_pin_token(auth, protocol, key_agreement, pin_param, pin_hash_enc, out, now_ms)
+            get_pin_token(
+                auth,
+                protocol,
+                key_agreement,
+                pin_param,
+                pin_hash_enc,
+                out,
+                now_ms,
+            )
         }
         SUB_GET_PIN_TOKEN_USING_UV | SUB_GET_UV_RETRIES => Err(CtapError::UnsupportedOption),
         SUB_GET_PIN_TOKEN_WITH_PERMISSIONS => get_pin_token_with_permissions(
@@ -151,13 +173,20 @@ fn session_keys<S: Storage, P: Platform>(
         return Err(CtapError::InvalidParameter);
     }
     if !key_agreement_required {
-        return Ok(SessionKeys { enc_key: [0; 32], auth_key: [0; 32] });
+        return Ok(SessionKeys {
+            enc_key: [0; 32],
+            auth_key: [0; 32],
+        });
     }
     let (px, py) = peer.ok_or(CtapError::MissingParameter)?;
     let priv_key = auth.key_agreement.ok_or(CtapError::InvalidParameter)?;
-    let mut shared_x = crypto::ecdh(&priv_key, &px, &py).map_err(|_| CtapError::InvalidParameter)?;
+    let mut shared_x =
+        crypto::ecdh(&priv_key, &px, &py).map_err(|_| CtapError::InvalidParameter)?;
     let keys = if protocol == 1 {
-        SessionKeys { enc_key: shared_x, auth_key: shared_x }
+        SessionKeys {
+            enc_key: shared_x,
+            auth_key: shared_x,
+        }
     } else {
         SessionKeys {
             enc_key: crypto::pin_protocol2_aes_key(&shared_x),
@@ -190,7 +219,8 @@ fn verify_pin_hash_enc(
     }
     let mut buf = [0u8; 16];
     buf.copy_from_slice(pin_hash_enc);
-    crypto::aes256_cbc_decrypt_zero_iv(enc_key, &mut buf).map_err(|_| CtapError::InvalidParameter)?;
+    crypto::aes256_cbc_decrypt_zero_iv(enc_key, &mut buf)
+        .map_err(|_| CtapError::InvalidParameter)?;
     let ok = crypto::ct_eq(&buf, state_pin_hash);
     crypto::zeroize(&mut buf);
     Ok(ok)
@@ -208,13 +238,21 @@ fn decrypt_new_pin(
     }
     let mut buf = [0u8; PIN_PADDED_LEN];
     buf.copy_from_slice(new_pin_enc);
-    crypto::aes256_cbc_decrypt_zero_iv(enc_key, &mut buf).map_err(|_| CtapError::InvalidParameter)?;
-    let pin_len = buf.iter().position(|&b| b == 0).ok_or(CtapError::PinPolicyViolation)?;
+    crypto::aes256_cbc_decrypt_zero_iv(enc_key, &mut buf)
+        .map_err(|_| CtapError::InvalidParameter)?;
+    let pin_len = buf
+        .iter()
+        .position(|&b| b == 0)
+        .ok_or(CtapError::PinPolicyViolation)?;
     if pin_len < MIN_PIN_LENGTH || pin_len > MAX_PIN_BYTES {
         return Err(CtapError::PinPolicyViolation);
     }
     let pin = core::str::from_utf8(&buf[..pin_len]).map_err(|_| CtapError::PinPolicyViolation)?;
-    let codepoints = pin.as_bytes().iter().filter(|b| (*b & 0xC0) != 0x80).count();
+    let codepoints = pin
+        .as_bytes()
+        .iter()
+        .filter(|b| (*b & 0xC0) != 0x80)
+        .count();
     if codepoints < min_codepoints as usize || codepoints > MAX_PIN_LENGTH as usize {
         return Err(CtapError::PinPolicyViolation);
     }
@@ -324,7 +362,12 @@ fn change_pin<S: Storage, P: Platform>(
     let new_pin_enc = new_pin_enc.ok_or(CtapError::MissingParameter)?;
     let pin_hash_enc = pin_hash_enc.ok_or(CtapError::MissingParameter)?;
     let param = pin_param.ok_or(CtapError::MissingParameter)?;
-    if !verify_param(protocol, &keys.auth_key, &[new_pin_enc, pin_hash_enc], param) {
+    if !verify_param(
+        protocol,
+        &keys.auth_key,
+        &[new_pin_enc, pin_hash_enc],
+        param,
+    ) {
         return Err(CtapError::PinAuthInvalid);
     }
     if !verify_pin_hash_enc(&auth.state.pin_hash, &keys.enc_key, pin_hash_enc)? {
@@ -379,11 +422,7 @@ fn verify_pin_for_token<S: Storage, P: Platform>(
     Ok(keys)
 }
 
-fn encrypt_token(
-    keys: &SessionKeys,
-    token: [u8; 32],
-    out: &mut [u8],
-) -> CtapResult<usize> {
+fn encrypt_token(keys: &SessionKeys, token: [u8; 32], out: &mut [u8]) -> CtapResult<usize> {
     let mut token_enc = token;
     crypto::aes256_cbc_encrypt_zero_iv(&keys.enc_key, &mut token_enc)
         .map_err(|_| CtapError::Processing)?;
@@ -425,7 +464,8 @@ fn get_pin_token_with_permissions<S: Storage, P: Platform>(
     if raw_permissions == 0 {
         return Err(CtapError::InvalidParameter);
     }
-    let permissions = u32::try_from(raw_permissions).map_err(|_| CtapError::UnauthorizedPermission)?;
+    let permissions =
+        u32::try_from(raw_permissions).map_err(|_| CtapError::UnauthorizedPermission)?;
     // Reject any permission bit this authenticator does not implement
     // (including bio enrollment / credential management) instead of silently
     // dropping it from the issued token.

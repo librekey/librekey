@@ -24,6 +24,9 @@
 #![no_main]
 
 use ch32_hal as hal;
+use core::future::Future;
+use core::pin::Pin;
+use core::task::{Context, Poll};
 use embassy_executor::Spawner;
 use embassy_futures::join::join;
 use embassy_futures::select::{Either, select};
@@ -36,8 +39,8 @@ use embassy_usb::class::hid::device::{
 use embassy_usb::class::hid::{HidBootProtocol, HidSubclass};
 use embassy_usb::driver::EndpointError;
 use embassy_usb::{Builder, Config as UsbConfig};
-use hal::usbd::Driver;
 use hal::bind_interrupts;
+use hal::usbd::Driver;
 use librekey_board::{Board, MsgTag};
 use librekey_board_ch32v203_ref::{Ch32v203RefBoard, Ch32v203RefPins, now_ms};
 use librekey_ch32v203::hw::usb as usb_ident;
@@ -47,9 +50,6 @@ use librekey_core::platform::TransportId;
 use librekey_core::router::Router;
 use librekey_ui::MenuAction;
 use panic_halt as _;
-use core::future::Future;
-use core::pin::Pin;
-use core::task::{Context, Poll};
 
 struct NoInline<F>(F);
 impl<F: Future> Future for NoInline<F> {
@@ -132,8 +132,12 @@ async fn main(_spawner: Spawner) {
     };
 
     let (mut hid_reader, mut hid_writer) =
-        HidReaderWriter::<_, HID_PACKET_SIZE, HID_PACKET_SIZE>::new(&mut builder, &mut hid_state, hid_config)
-            .split();
+        HidReaderWriter::<_, HID_PACKET_SIZE, HID_PACKET_SIZE>::new(
+            &mut builder,
+            &mut hid_state,
+            hid_config,
+        )
+        .split();
     let mut usb = builder.build();
     let usb_fut = usb.run();
 
@@ -204,13 +208,19 @@ async fn main(_spawner: Spawner) {
             match action {
                 Some(MenuAction::ChangePin) => {
                     if let Err(e) = router.engine_mut().start_change_pin(now) {
-                        router.engine_mut().platform_mut().show_message(error_tag(e), now);
+                        router
+                            .engine_mut()
+                            .platform_mut()
+                            .show_message(error_tag(e), now);
                     }
                 }
                 Some(MenuAction::UnpairBle) => {
                     // No BLE backend is wired on CH32V203 yet; report it
                     // instead of silently doing nothing.
-                    router.engine_mut().platform_mut().show_message(MsgTag::NoBle, now);
+                    router
+                        .engine_mut()
+                        .platform_mut()
+                        .show_message(MsgTag::NoBle, now);
                 }
                 Some(MenuAction::FactoryReset) => {
                     let tag = match router.engine_mut().local_factory_reset() {
@@ -242,5 +252,9 @@ async fn main(_spawner: Spawner) {
         }
     };
 
-    join(NoInline(usb_fut), join(NoInline(reader_fut), NoInline(device_fut))).await;
+    join(
+        NoInline(usb_fut),
+        join(NoInline(reader_fut), NoInline(device_fut)),
+    )
+    .await;
 }

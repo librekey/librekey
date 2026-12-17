@@ -65,9 +65,23 @@ impl CtapHidLink {
             channels: [0; MAX_CHANNELS],
             channel_rr: 0,
             channel_counter: seed,
-            rx: RxState { active: false, cid: 0, cmd: 0, total: 0, got: 0, seq: 0 },
+            rx: RxState {
+                active: false,
+                cid: 0,
+                cmd: 0,
+                total: 0,
+                got: 0,
+                seq: 0,
+            },
             rx_buf: [0; MAX_MSG],
-            tx: TxState { active: false, cid: 0, cmd: 0, len: 0, offset: 0, seq: 0 },
+            tx: TxState {
+                active: false,
+                cid: 0,
+                cmd: 0,
+                len: 0,
+                offset: 0,
+                seq: 0,
+            },
             tx_buf: [0; MAX_TX],
         }
     }
@@ -82,7 +96,14 @@ impl CtapHidLink {
             return false;
         }
         self.tx_buf[..payload.len()].copy_from_slice(payload);
-        self.tx = TxState { active: true, cid, cmd, len: payload.len(), offset: 0, seq: 0 };
+        self.tx = TxState {
+            active: true,
+            cid,
+            cmd,
+            len: payload.len(),
+            offset: 0,
+            seq: 0,
+        };
         true
     }
 
@@ -169,7 +190,11 @@ impl CtapHidLink {
             }
             let mut nonce = [0u8; 8];
             nonce.copy_from_slice(&payload[..8]);
-            let assigned = if cid == BROADCAST_CID { self.alloc_channel() } else { cid };
+            let assigned = if cid == BROADCAST_CID {
+                self.alloc_channel()
+            } else {
+                cid
+            };
             let mut resp = [0u8; 17];
             resp[..8].copy_from_slice(&nonce);
             resp[8..12].copy_from_slice(&assigned.to_be_bytes());
@@ -196,18 +221,36 @@ impl CtapHidLink {
                 return None;
             }
             self.rx_buf[..57].copy_from_slice(&payload[..57]);
-            self.rx = RxState { active: true, cid, cmd, total: bcnt, got: 57, seq: 0 };
+            self.rx = RxState {
+                active: true,
+                cid,
+                cmd,
+                total: bcnt,
+                got: 57,
+                seq: 0,
+            };
             return None;
         }
         if bcnt <= 57 {
             self.rx_buf[..bcnt].copy_from_slice(&payload[..bcnt]);
-            return Some(Inbound { cid, cmd, len: bcnt });
+            return Some(Inbound {
+                cid,
+                cmd,
+                len: bcnt,
+            });
         }
         if payload.len() < 57 {
             return None;
         }
         self.rx_buf[..57].copy_from_slice(&payload[..57]);
-        self.rx = RxState { active: true, cid, cmd, total: bcnt, got: 57, seq: 0 };
+        self.rx = RxState {
+            active: true,
+            cid,
+            cmd,
+            total: bcnt,
+            got: 57,
+            seq: 0,
+        };
         None
     }
 
@@ -276,9 +319,18 @@ impl<S: Storage, P: Platform> Router<S, P> {
         let mut engine = Authenticator::new(storage, platform);
         let mut seeds = [0u8; 8];
         engine.platform_mut().fill_random(&mut seeds);
-        let usb = CtapHidLink::new(TransportId::Usb, u32::from_le_bytes([seeds[0], seeds[1], seeds[2], seeds[3]]));
-        let ble = CtapHidLink::new(TransportId::Ble, u32::from_le_bytes([seeds[4], seeds[5], seeds[6], seeds[7]]));
-        Self { engine, links: [usb, ble] }
+        let usb = CtapHidLink::new(
+            TransportId::Usb,
+            u32::from_le_bytes([seeds[0], seeds[1], seeds[2], seeds[3]]),
+        );
+        let ble = CtapHidLink::new(
+            TransportId::Ble,
+            u32::from_le_bytes([seeds[4], seeds[5], seeds[6], seeds[7]]),
+        );
+        Self {
+            engine,
+            links: [usb, ble],
+        }
     }
 
     pub fn engine(&self) -> &Authenticator<S, P> {

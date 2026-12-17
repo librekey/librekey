@@ -118,7 +118,9 @@ fn randomized_scalar_sequences_roundtrip() {
 
     let mut rng = 0x0BAD_F00D_CAFE_BEEFu64;
     let next = |rng: &mut u64| -> u32 {
-        *rng = rng.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        *rng = rng
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
         (*rng >> 33) as u32
     };
     for _ in 0..128 {

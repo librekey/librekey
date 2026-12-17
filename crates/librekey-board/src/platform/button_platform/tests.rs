@@ -49,7 +49,10 @@ fn fill_random_delegates_to_chip_source() {
 
 #[test]
 fn button_press_confirms_touch_prompt_once() {
-    let buttons = FakeButtons { confirm: true, cancel: false };
+    let buttons = FakeButtons {
+        confirm: true,
+        cancel: false,
+    };
     let mut p = ButtonPlatform::new(FakeRandom, buttons, NoFingerprint);
     p.set_prompt(touch_prompt());
     assert!(matches!(p.poll_user(), UserEvent::Confirm));
@@ -75,7 +78,10 @@ fn idle_press_requests_discovery_window() {
 
 #[test]
 fn cancel_button_denies_touch_prompt() {
-    let buttons = FakeButtons { confirm: false, cancel: true };
+    let buttons = FakeButtons {
+        confirm: false,
+        cancel: true,
+    };
     let mut p = ButtonPlatform::new(FakeRandom, buttons, NoFingerprint);
     p.set_prompt(touch_prompt());
     assert!(matches!(p.poll_user(), UserEvent::Deny));
@@ -83,7 +89,10 @@ fn cancel_button_denies_touch_prompt() {
 
 #[test]
 fn pin_prompt_stays_pending_without_keypad() {
-    let buttons = FakeButtons { confirm: true, cancel: false };
+    let buttons = FakeButtons {
+        confirm: true,
+        cancel: false,
+    };
     let mut p = ButtonPlatform::new(FakeRandom, buttons, NoFingerprint);
     p.set_prompt(Prompt::Pin {
         purpose: librekey_core::platform::PinPurpose::Verify,

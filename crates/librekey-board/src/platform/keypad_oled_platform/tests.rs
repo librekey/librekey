@@ -229,7 +229,10 @@ fn pin_star_backspaces_and_long_hash_cancels() {
     let _ = tap(&mut p, K2, &mut t);
     let _ = tap(&mut p, KSTAR, &mut t);
     assert_eq!(p.pin_entry.len(), 1);
-    assert!(matches!(hold_long(&mut p, KHASH, &mut t), UserEvent::Pin(PinInput::Cancel)));
+    assert!(matches!(
+        hold_long(&mut p, KHASH, &mut t),
+        UserEvent::Pin(PinInput::Cancel)
+    ));
     assert_eq!(p.pin_entry.len(), 0);
 }
 

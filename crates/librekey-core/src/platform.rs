@@ -92,7 +92,10 @@ impl PinBuffer {
         }
         let mut buf = [0u8; 63];
         buf[..bytes.len()].copy_from_slice(bytes);
-        Some(Self { buf, len: bytes.len() as u8 })
+        Some(Self {
+            buf,
+            len: bytes.len() as u8,
+        })
     }
 
     pub fn as_bytes(&self) -> &[u8] {
@@ -109,7 +112,10 @@ impl PinBuffer {
 
     /// Number of Unicode code points (UTF-8 leading bytes) in the PIN.
     pub fn char_count(&self) -> u8 {
-        self.as_bytes().iter().filter(|b| (*b & 0xC0) != 0x80).count() as u8
+        self.as_bytes()
+            .iter()
+            .filter(|b| (*b & 0xC0) != 0x80)
+            .count() as u8
     }
 }
 

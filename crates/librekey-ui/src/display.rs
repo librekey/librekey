@@ -8,7 +8,7 @@
 
 #[cfg(feature = "zh")]
 use crate::cjk_font;
-use crate::i18n::{tr, Lang, Text};
+use crate::i18n::{Lang, Text, tr};
 use crate::menu::Menu;
 use crate::pin_entry::PinEntry;
 
@@ -61,7 +61,9 @@ pub struct DisplayBuffer {
 
 impl DisplayBuffer {
     pub const fn new() -> Self {
-        Self { pages: [[0u8; SSD1306_PAGE_STRIDE]; 8] }
+        Self {
+            pages: [[0u8; SSD1306_PAGE_STRIDE]; 8],
+        }
     }
 
     pub fn clear(&mut self) {
@@ -351,7 +353,6 @@ fn draw_centered_parts(fb: &mut DisplayBuffer, y: i32, a: &str, b: &str) {
     }
     fb.draw_str(x, y, b, 1);
 }
-
 
 fn draw_centered_with_ellipsis(fb: &mut DisplayBuffer, y: i32, s: &str) {
     let n = s.chars().count() as i32 + 2;

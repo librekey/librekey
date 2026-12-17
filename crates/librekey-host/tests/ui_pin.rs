@@ -148,7 +148,12 @@ fn prompt_records_operation_rp_user_and_transport() {
     let resp = va.pump(cid, 10).unwrap();
     assert_eq!(resp[0], 0x00);
     assert_eq!(va.platform().prompt, RecordedPrompt::None);
-    assert!(va.platform().prompt_history.iter().any(|p| matches!(p, RecordedPrompt::None)));
+    assert!(
+        va.platform()
+            .prompt_history
+            .iter()
+            .any(|p| matches!(p, RecordedPrompt::None))
+    );
 }
 
 #[test]
@@ -174,7 +179,10 @@ fn deny_returns_operation_denied_and_cooldown_applies() {
     va.send_message(cid, 0x10, &payload);
     assert!(matches!(va.pump(cid, 2), Err(HostError::HostTimeout)));
     va.platform_mut().push_confirm();
-    assert!(matches!(va.pump(cid, 1), Err(HostError::HostTimeout)), "confirm must be ignored in cooldown");
+    assert!(
+        matches!(va.pump(cid, 1), Err(HostError::HostTimeout)),
+        "confirm must be ignored in cooldown"
+    );
     assert!(va.inner().is_waiting_for_user());
 
     // After the cooldown expires the next confirm completes the operation.
@@ -206,7 +214,10 @@ fn internal_uv_get_info_and_client_pin_rejected() {
     assert_eq!(opts.get_text("uv").unwrap().as_bool(), Some(true));
     assert_eq!(opts.get_text("clientPin").unwrap().as_bool(), Some(false));
 
-    expect_err(va.ctap2(0x06, &client_pin_retries()), CtapError::UnsupportedOption);
+    expect_err(
+        va.ctap2(0x06, &client_pin_retries()),
+        CtapError::UnsupportedOption,
+    );
 }
 
 #[test]
@@ -251,7 +262,11 @@ fn internal_pin_first_set_verify_and_wrong_pin() {
     va.platform_mut().push_pin("1234");
     let resp = va.ctap2(0x02, &ga_uv(RP, 2)).unwrap();
     let ad = Value::parse(&resp).at(2).as_bytes().unwrap().to_vec();
-    assert_ne!(ad[32] & 0x04, 0, "UV flag must be set after onboard PIN verify");
+    assert_ne!(
+        ad[32] & 0x04,
+        0,
+        "UV flag must be set after onboard PIN verify"
+    );
     assert_ne!(ad[32] & 0x01, 0, "UP flag after touch confirm");
 
     // Wrong PIN: single failure returns PIN_INVALID and persists one fewer retry.
@@ -281,7 +296,11 @@ fn internal_pin_first_set_verify_and_wrong_pin() {
     va.platform_mut().push_confirm();
     let resp = va.pump(cid, 10).unwrap();
     assert_eq!(resp[0], 0);
-    assert_eq!(va.inner().state().pin_retries, 8, "successful verify resets retries");
+    assert_eq!(
+        va.inner().state().pin_retries,
+        8,
+        "successful verify resets retries"
+    );
 }
 
 #[test]
@@ -324,9 +343,17 @@ fn internal_pin_blocks_after_eight_failures_and_reset_clears() {
     va.platform_mut().push_pin("5678");
     va.platform_mut().push_pin("5678");
     va.ctap2(0x01, &mc_uv(RP, 30)).unwrap();
-    assert!(va.platform().prompt_history[hist..]
-        .iter()
-        .any(|p| matches!(p, RecordedPrompt::Pin { purpose: PinPurpose::SetFirst, .. })));
+    assert!(
+        va.platform().prompt_history[hist..]
+            .iter()
+            .any(|p| matches!(
+                p,
+                RecordedPrompt::Pin {
+                    purpose: PinPurpose::SetFirst,
+                    ..
+                }
+            ))
+    );
 }
 
 #[test]
@@ -379,7 +406,10 @@ fn local_change_pin_workflow() {
         va.inner_mut().tick(now);
         va.now_ms += 5;
     }
-    assert!(matches!(va.inner_mut().take_change_pin_result(), Some(Err(CtapError::PinInvalid))));
+    assert!(matches!(
+        va.inner_mut().take_change_pin_result(),
+        Some(Err(CtapError::PinInvalid))
+    ));
     assert_eq!(va.inner().state().pin_retries, 7);
 
     // Correct old PIN + new PIN entered twice.
@@ -420,9 +450,16 @@ fn internal_uv_silent_assertion_verifies_pin_without_touch() {
     // One more resident credential so the allowList variant has a credential
     // id to reference (auto_present is still on).
     va.platform_mut().push_pin("1234");
-    let created = Value::parse(&va.ctap2(0x01, &mc_uv(RP, 49)).unwrap()).at(2).as_bytes().unwrap().to_vec();
+    let created = Value::parse(&va.ctap2(0x01, &mc_uv(RP, 49)).unwrap())
+        .at(2)
+        .as_bytes()
+        .unwrap()
+        .to_vec();
     let id_len = u16::from_be_bytes([created[53], created[54]]);
-    assert!(id_len > 0 && id_len < 64, "unexpected credential id length {id_len}");
+    assert!(
+        id_len > 0 && id_len < 64,
+        "unexpected credential id length {id_len}"
+    );
     let cred_id = created[55..55 + id_len as usize].to_vec();
 
     va.platform_mut().auto_present = false;
@@ -445,7 +482,11 @@ fn internal_uv_silent_assertion_verifies_pin_without_touch() {
     });
     let before = va.platform().prompt_history.len();
     expect_err(va.ctap2(0x02, &no_allow), CtapError::InvalidOption);
-    assert_eq!(va.platform().prompt_history.len(), before, "must reject before prompting");
+    assert_eq!(
+        va.platform().prompt_history.len(),
+        before,
+        "must reject before prompting"
+    );
 
     // With an allowList, silent UV assertion needs the PIN but no touch.
     va.platform_mut().push_pin("1234");

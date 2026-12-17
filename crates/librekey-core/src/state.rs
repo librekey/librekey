@@ -27,7 +27,7 @@
 
 use crate::error::StorageError;
 use crate::storage::{
-    Storage, HOT_DATA_LEN, HOT_OFF_EPOCH, HOT_OFF_PIN_RETRIES, HOT_OFF_SIGN_COUNT, PAGE_SIZE,
+    HOT_DATA_LEN, HOT_OFF_EPOCH, HOT_OFF_PIN_RETRIES, HOT_OFF_SIGN_COUNT, PAGE_SIZE, Storage,
 };
 
 pub const MAX_CREDENTIALS: usize = 8;
@@ -45,9 +45,16 @@ pub const MAX_PIN_RETRIES: u8 = 8;
 /// RP hashes, PIN hash or large blob).
 const STATE_HEADER_LEN: usize = 4 + 4 + 32 + 1 + 1 + 1 + 4 + 1 + 1 + 1 + 1 + 4 + 1;
 /// Maximum serialized size of one credential record.
-const CRED_MAX_SERIALIZED_LEN: usize =
-    32 + 32 + 32 + 4 + 4 + 1 + (1 + MAX_USER_ID_LEN) + (1 + MAX_USER_NAME_LEN)
-    + (1 + MAX_USER_DISPLAY_NAME_LEN) + (1 + MAX_CRED_BLOB_LEN);
+const CRED_MAX_SERIALIZED_LEN: usize = 32
+    + 32
+    + 32
+    + 4
+    + 4
+    + 1
+    + (1 + MAX_USER_ID_LEN)
+    + (1 + MAX_USER_NAME_LEN)
+    + (1 + MAX_USER_DISPLAY_NAME_LEN)
+    + (1 + MAX_CRED_BLOB_LEN);
 
 /// Largest snapshot the core will ever produce with [`MAX_CREDENTIALS`],
 /// derived from the field limits so it cannot drift from the encoder.
@@ -160,7 +167,6 @@ impl StoredCredential {
     pub fn cred_blob(&self) -> &[u8] {
         &self.cred_blob[..self.cred_blob_len as usize]
     }
-
 }
 
 pub struct State {
@@ -224,8 +230,7 @@ impl State {
         // Empty large-blob array: magic byte 0x80 followed by the 16-byte
         // SHA-256 prefix of the preceding bytes.
         s.large_blob[0] = 0x80;
-        s.large_blob[1..LARGE_BLOB_MIN_LEN]
-            .copy_from_slice(&crate::crypto::sha256(&[0x80])[..16]);
+        s.large_blob[1..LARGE_BLOB_MIN_LEN].copy_from_slice(&crate::crypto::sha256(&[0x80])[..16]);
         s
     }
 
@@ -238,7 +243,9 @@ impl State {
     }
 
     pub fn min_pin_length_allowed_for(&self, rp_id_hash: &[u8; 32]) -> bool {
-        self.min_pin_length_rp_hashes().iter().any(|h| h == rp_id_hash)
+        self.min_pin_length_rp_hashes()
+            .iter()
+            .any(|h| h == rp_id_hash)
     }
 
     pub fn large_blob(&self) -> &[u8] {
@@ -664,7 +671,9 @@ impl<'a, S: Storage> StateReader<'a, S> {
                 if want == 0 {
                     return Err(StorageError::Corrupt);
                 }
-                let n = self.storage.read_state(self.fetched, &mut self.buf[..want])?;
+                let n = self
+                    .storage
+                    .read_state(self.fetched, &mut self.buf[..want])?;
                 if n == 0 {
                     return Err(StorageError::Corrupt);
                 }
@@ -673,8 +682,7 @@ impl<'a, S: Storage> StateReader<'a, S> {
                 self.buf_len = n;
             }
             let n = core::cmp::min(out.len() - done, self.buf_len - self.buf_start);
-            out[done..done + n]
-                .copy_from_slice(&self.buf[self.buf_start..self.buf_start + n]);
+            out[done..done + n].copy_from_slice(&self.buf[self.buf_start..self.buf_start + n]);
             self.buf_start += n;
             done += n;
         }

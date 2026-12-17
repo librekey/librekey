@@ -62,7 +62,9 @@ fn parses_and_generates_sample() {
     assert!(code.contains("pub const BOARD_ID: &str = \"luatos-core-esp32c3\";"));
     assert!(code.contains("pub const BOARD_FLASH_MODE: &str = \"dio\";"));
     assert!(code.contains("StatusLeds::new($p.GPIO12, $p.GPIO13, true, true)"));
-    assert!(code.contains("Console::new($p.USB_DEVICE, $p.GPIO19, $p.GPIO18, $p.UART0, $p.GPIO21, $p.GPIO20)?"));
+    assert!(code.contains(
+        "Console::new($p.USB_DEVICE, $p.GPIO19, $p.GPIO18, $p.UART0, $p.GPIO21, $p.GPIO20)?"
+    ));
     assert!(code.contains("$p.GPIO9"));
 }
 

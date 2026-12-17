@@ -213,8 +213,8 @@ pub fn boards_dir_default() -> PathBuf {
 }
 
 pub fn load_all(dir: &Path) -> Result<Vec<BoardConfig>, Error> {
-    let entries = fs::read_dir(dir)
-        .map_err(|e| Error::new(format!("cannot read {}: {e}", dir.display())))?;
+    let entries =
+        fs::read_dir(dir).map_err(|e| Error::new(format!("cannot read {}: {e}", dir.display())))?;
     let mut files: Vec<PathBuf> = entries
         .filter_map(|e| e.ok().map(|e| e.path()))
         .filter(|p| p.extension().and_then(|e| e.to_str()) == Some(BOARD_FILE_EXT))
@@ -225,9 +225,12 @@ pub fn load_all(dir: &Path) -> Result<Vec<BoardConfig>, Error> {
     for file in files {
         let src = fs::read_to_string(&file)
             .map_err(|e| Error::new(format!("cannot read {}: {e}", file.display())))?;
-        let cfg = parse_profile(&src)
-            .map_err(|e| Error::new(format!("{}: {e}", file.display())))?;
-        let cfg = BoardConfig { source: file.clone(), ..cfg };
+        let cfg =
+            parse_profile(&src).map_err(|e| Error::new(format!("{}: {e}", file.display())))?;
+        let cfg = BoardConfig {
+            source: file.clone(),
+            ..cfg
+        };
         if let Some(prev) = seen.insert(cfg.id.clone(), file.clone()) {
             return Err(Error::new(format!(
                 "duplicate board id `{}` in {} and {}",
@@ -239,7 +242,10 @@ pub fn load_all(dir: &Path) -> Result<Vec<BoardConfig>, Error> {
         out.push(cfg);
     }
     if out.is_empty() {
-        return Err(Error::new(format!("no board profiles (*.{BOARD_FILE_EXT}) in {}", dir.display())));
+        return Err(Error::new(format!(
+            "no board profiles (*.{BOARD_FILE_EXT}) in {}",
+            dir.display()
+        )));
     }
     Ok(out)
 }
@@ -281,7 +287,10 @@ pub fn select_profile(
         }
         many => Err(Error::new(format!(
             "multiple board profiles selected: {} (enable exactly one board-* feature)",
-            many.iter().map(|b| b.id.as_str()).collect::<Vec<_>>().join(", ")
+            many.iter()
+                .map(|b| b.id.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
         ))),
     }
 }
@@ -310,10 +319,16 @@ fn parse_size(raw: &str) -> Result<usize, Error> {
 
 fn expect_leaf(node: &KNode, context: &str) -> Result<(), Error> {
     if !node.children.is_empty() {
-        return Err(Error::new(format!("{context}: `{}` must not have children", node.name)));
+        return Err(Error::new(format!(
+            "{context}: `{}` must not have children",
+            node.name
+        )));
     }
     if !node.props.is_empty() {
-        return Err(Error::new(format!("{context}: `{}` does not take properties", node.name)));
+        return Err(Error::new(format!(
+            "{context}: `{}` does not take properties",
+            node.name
+        )));
     }
     Ok(())
 }
@@ -321,55 +336,79 @@ fn expect_leaf(node: &KNode, context: &str) -> Result<(), Error> {
 fn expect_string_arg(node: &KNode, context: &str) -> Result<String, Error> {
     expect_leaf(node, context)?;
     if node.args.len() != 1 {
-        return Err(Error::new(format!("{context}: `{}` expects exactly one string argument", node.name)));
+        return Err(Error::new(format!(
+            "{context}: `{}` expects exactly one string argument",
+            node.name
+        )));
     }
-    node.arg_str(0)
-        .map(str::to_string)
-        .ok_or_else(|| Error::new(format!("{context}: `{}` argument must be a string", node.name)))
+    node.arg_str(0).map(str::to_string).ok_or_else(|| {
+        Error::new(format!(
+            "{context}: `{}` argument must be a string",
+            node.name
+        ))
+    })
 }
 
 fn expect_u8(node: &KNode, context: &str, what: &str) -> Result<u8, Error> {
     expect_leaf(node, context)?;
     if node.args.len() != 1 {
-        return Err(Error::new(format!("{context}: `{what}` expects one integer argument")));
+        return Err(Error::new(format!(
+            "{context}: `{what}` expects one integer argument"
+        )));
     }
     match node.arg(0).and_then(Value::as_i128) {
         Some(v) if (0..=255).contains(&v) => Ok(v as u8),
-        Some(v) => Err(Error::new(format!("{context}: `{what}` = {v} is not a GPIO number (0..=255)"))),
-        None => Err(Error::new(format!("{context}: `{what}` must be an integer"))),
+        Some(v) => Err(Error::new(format!(
+            "{context}: `{what}` = {v} is not a GPIO number (0..=255)"
+        ))),
+        None => Err(Error::new(format!(
+            "{context}: `{what}` must be an integer"
+        ))),
     }
 }
 
 fn expect_u32(node: &KNode, context: &str, what: &str) -> Result<u32, Error> {
     expect_leaf(node, context)?;
     if node.args.len() != 1 {
-        return Err(Error::new(format!("{context}: `{what}` expects one integer argument")));
+        return Err(Error::new(format!(
+            "{context}: `{what}` expects one integer argument"
+        )));
     }
     match node.arg(0).and_then(Value::as_i128) {
         Some(v) if (0..=u32::MAX as i128).contains(&v) => Ok(v as u32),
-        _ => Err(Error::new(format!("{context}: `{what}` must be a non-negative integer"))),
+        _ => Err(Error::new(format!(
+            "{context}: `{what}` must be a non-negative integer"
+        ))),
     }
 }
 
 fn expect_usize(node: &KNode, context: &str, what: &str) -> Result<usize, Error> {
     expect_leaf(node, context)?;
     if node.args.len() != 1 {
-        return Err(Error::new(format!("{context}: `{what}` expects one integer argument")));
+        return Err(Error::new(format!(
+            "{context}: `{what}` expects one integer argument"
+        )));
     }
     match node.arg(0).and_then(Value::as_i128) {
         Some(v) if v >= 0 => Ok(v as usize),
-        _ => Err(Error::new(format!("{context}: `{what}` must be a non-negative integer"))),
+        _ => Err(Error::new(format!(
+            "{context}: `{what}` must be a non-negative integer"
+        ))),
     }
 }
 
 fn expect_bool(node: &KNode, context: &str, what: &str) -> Result<bool, Error> {
     expect_leaf(node, context)?;
     if node.args.len() != 1 {
-        return Err(Error::new(format!("{context}: `{what}` expects one boolean argument")));
+        return Err(Error::new(format!(
+            "{context}: `{what}` expects one boolean argument"
+        )));
     }
     match node.arg(0) {
         Some(Value::Bool(b)) => Ok(*b),
-        _ => Err(Error::new(format!("{context}: `{what}` must be true or false"))),
+        _ => Err(Error::new(format!(
+            "{context}: `{what}` must be true or false"
+        ))),
     }
 }
 
@@ -397,15 +436,27 @@ fn parse_board_node(node: &KNode) -> Result<BoardConfig, Error> {
         .arg_str(0)
         .ok_or_else(|| Error::new("board: id must be a string"))?
         .to_string();
-    if !id.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-') {
+    if !id
+        .chars()
+        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+    {
         return Err(Error::new(format!(
             "board: id `{id}` must be lowercase ASCII letters/digits/hyphens"
         )));
     }
     let context = format!("board `{id}`");
     let allowed = [
-        "name", "chip", "target", "flash", "transports", "console", "button", "led",
-        "peripherals", "storage", "pairing",
+        "name",
+        "chip",
+        "target",
+        "flash",
+        "transports",
+        "console",
+        "button",
+        "led",
+        "peripherals",
+        "storage",
+        "pairing",
     ];
     check_children(node, &context, &allowed)?;
 
@@ -477,7 +528,10 @@ fn parse_board_node(node: &KNode) -> Result<BoardConfig, Error> {
                 if !child.args.is_empty() || !child.props.is_empty() {
                     return Err(Error::new(format!("{cctx}: expects child nodes only")));
                 }
-                flash = Some(FlashConfig { size_bytes: size, mode });
+                flash = Some(FlashConfig {
+                    size_bytes: size,
+                    mode,
+                });
             }
             "transports" => {
                 if transports.is_some() {
@@ -486,12 +540,18 @@ fn parse_board_node(node: &KNode) -> Result<BoardConfig, Error> {
                 if !child.args.is_empty() || !child.props.is_empty() {
                     return Err(Error::new(format!("{cctx}: expects child nodes only")));
                 }
-                let mut cfg = TransportConfig { ble: false, usb_hid: false };
+                let mut cfg = TransportConfig {
+                    ble: false,
+                    usb_hid: false,
+                };
                 check_children(child, &cctx, &["ble", "usb-hid"])?;
                 for t in &child.children {
                     expect_leaf(t, &cctx)?;
                     if !t.args.is_empty() {
-                        return Err(Error::new(format!("{cctx}: `{}` takes no arguments", t.name)));
+                        return Err(Error::new(format!(
+                            "{cctx}: `{}` takes no arguments",
+                            t.name
+                        )));
                     }
                     match t.name.as_str() {
                         "ble" => cfg.ble = true,
@@ -526,7 +586,11 @@ fn parse_board_node(node: &KNode) -> Result<BoardConfig, Error> {
                                 match f.name.as_str() {
                                     "dp" => dp = Some(expect_u8(f, &sub, "dp")?),
                                     "dm" => dm = Some(expect_u8(f, &sub, "dm")?),
-                                    other => return Err(Error::new(format!("{sub}: unknown node `{other}`"))),
+                                    other => {
+                                        return Err(Error::new(format!(
+                                            "{sub}: unknown node `{other}`"
+                                        )));
+                                    }
                                 }
                             }
                             let (dp, dm) = (
@@ -534,7 +598,9 @@ fn parse_board_node(node: &KNode) -> Result<BoardConfig, Error> {
                                 dm.ok_or_else(|| Error::new(format!("{sub}: missing `dm`")))?,
                             );
                             if dp == dm {
-                                return Err(Error::new(format!("{sub}: dp and dm cannot be the same pin")));
+                                return Err(Error::new(format!(
+                                    "{sub}: dp and dm cannot be the same pin"
+                                )));
                             }
                             console_usb = Some(UsbConsole { dp, dm });
                         }
@@ -551,13 +617,21 @@ fn parse_board_node(node: &KNode) -> Result<BoardConfig, Error> {
                                     "tx" => tx = Some(expect_u8(f, &sub, "tx")?),
                                     "rx" => rx = Some(expect_u8(f, &sub, "rx")?),
                                     "baud" => baud = expect_u32(f, &sub, "baud")?,
-                                    other => return Err(Error::new(format!("{sub}: unknown node `{other}`"))),
+                                    other => {
+                                        return Err(Error::new(format!(
+                                            "{sub}: unknown node `{other}`"
+                                        )));
+                                    }
                                 }
                             }
-                            let tx = tx.ok_or_else(|| Error::new(format!("{sub}: missing `tx`")))?;
-                            let rx = rx.ok_or_else(|| Error::new(format!("{sub}: missing `rx`")))?;
+                            let tx =
+                                tx.ok_or_else(|| Error::new(format!("{sub}: missing `tx`")))?;
+                            let rx =
+                                rx.ok_or_else(|| Error::new(format!("{sub}: missing `rx`")))?;
                             if tx == rx {
-                                return Err(Error::new(format!("{sub}: tx and rx cannot be the same pin")));
+                                return Err(Error::new(format!(
+                                    "{sub}: tx and rx cannot be the same pin"
+                                )));
                             }
                             console_uart0 = Some(UartConsole { tx, rx, baud });
                         }
@@ -565,15 +639,21 @@ fn parse_board_node(node: &KNode) -> Result<BoardConfig, Error> {
                     }
                 }
                 if console_usb.is_none() && console_uart0.is_none() {
-                    return Err(Error::new(format!("{cctx}: at least one console transport is required")));
+                    return Err(Error::new(format!(
+                        "{cctx}: at least one console transport is required"
+                    )));
                 }
             }
             "button" => {
                 if button.is_some() {
-                    return Err(Error::new(format!("{cctx}: duplicate button (only one is supported)")));
+                    return Err(Error::new(format!(
+                        "{cctx}: duplicate button (only one is supported)"
+                    )));
                 }
                 if child.args.len() != 1 {
-                    return Err(Error::new(format!("{cctx}: expects one string name argument")));
+                    return Err(Error::new(format!(
+                        "{cctx}: expects one string name argument"
+                    )));
                 }
                 let bname = child
                     .arg_str(0)
@@ -591,7 +671,9 @@ fn parse_board_node(node: &KNode) -> Result<BoardConfig, Error> {
                         "active" => {
                             let a = expect_string_arg(f, &format!("{cctx} active"))?;
                             if a != "low" && a != "high" {
-                                return Err(Error::new(format!("{cctx}: active must be \"low\" or \"high\"")));
+                                return Err(Error::new(format!(
+                                    "{cctx}: active must be \"low\" or \"high\""
+                                )));
                             }
                             active = a;
                         }
@@ -599,11 +681,17 @@ fn parse_board_node(node: &KNode) -> Result<BoardConfig, Error> {
                     }
                 }
                 let pin = pin.ok_or_else(|| Error::new(format!("{cctx}: missing `pin`")))?;
-                button = Some(ButtonConfig { name: bname, pin, active_low: active == "low" });
+                button = Some(ButtonConfig {
+                    name: bname,
+                    pin,
+                    active_low: active == "low",
+                });
             }
             "led" => {
                 if child.args.len() != 1 {
-                    return Err(Error::new(format!("{cctx}: expects one string name argument")));
+                    return Err(Error::new(format!(
+                        "{cctx}: expects one string name argument"
+                    )));
                 }
                 let lname = child
                     .arg_str(0)
@@ -622,7 +710,9 @@ fn parse_board_node(node: &KNode) -> Result<BoardConfig, Error> {
                         "active" => {
                             let a = expect_string_arg(f, &format!("{cctx} active"))?;
                             if a != "low" && a != "high" {
-                                return Err(Error::new(format!("{cctx}: active must be \"low\" or \"high\"")));
+                                return Err(Error::new(format!(
+                                    "{cctx}: active must be \"low\" or \"high\""
+                                )));
                             }
                             active = a;
                         }
@@ -631,7 +721,12 @@ fn parse_board_node(node: &KNode) -> Result<BoardConfig, Error> {
                     }
                 }
                 let pin = pin.ok_or_else(|| Error::new(format!("{cctx}: missing `pin`")))?;
-                leds.push(LedConfig { name: lname, pin, active_high: active == "high", role });
+                leds.push(LedConfig {
+                    name: lname,
+                    pin,
+                    active_high: active == "high",
+                    role,
+                });
             }
             "peripherals" => {
                 if !child.args.is_empty() || !child.props.is_empty() {
@@ -651,7 +746,9 @@ fn parse_board_node(node: &KNode) -> Result<BoardConfig, Error> {
                             peripherals.display = d;
                         }
                         "keypad" => peripherals.keypad = expect_bool(f, &cctx, "keypad")?,
-                        "fingerprint" => peripherals.fingerprint = expect_bool(f, &cctx, "fingerprint")?,
+                        "fingerprint" => {
+                            peripherals.fingerprint = expect_bool(f, &cctx, "fingerprint")?
+                        }
                         _ => unreachable!(),
                     }
                 }
@@ -663,13 +760,19 @@ fn parse_board_node(node: &KNode) -> Result<BoardConfig, Error> {
                 if !child.args.is_empty() || !child.props.is_empty() {
                     return Err(Error::new(format!("{cctx}: expects child nodes only")));
                 }
-                check_children(child, &cctx, &["partition", "credential-bytes", "bond-bytes"])?;
+                check_children(
+                    child,
+                    &cctx,
+                    &["partition", "credential-bytes", "bond-bytes"],
+                )?;
                 let mut partition = "storage".to_string();
                 let mut credential_bytes = None;
                 let mut bond_bytes = None;
                 for f in &child.children {
                     match f.name.as_str() {
-                        "partition" => partition = expect_string_arg(f, &format!("{cctx} partition"))?,
+                        "partition" => {
+                            partition = expect_string_arg(f, &format!("{cctx} partition"))?
+                        }
                         "credential-bytes" => {
                             credential_bytes = Some(expect_usize(f, &cctx, "credential-bytes")?)
                         }
@@ -679,12 +782,18 @@ fn parse_board_node(node: &KNode) -> Result<BoardConfig, Error> {
                 }
                 let credential_bytes = credential_bytes
                     .ok_or_else(|| Error::new(format!("{cctx}: missing `credential-bytes`")))?;
-                let bond_bytes =
-                    bond_bytes.ok_or_else(|| Error::new(format!("{cctx}: missing `bond-bytes`")))?;
+                let bond_bytes = bond_bytes
+                    .ok_or_else(|| Error::new(format!("{cctx}: missing `bond-bytes`")))?;
                 if credential_bytes == 0 || bond_bytes == 0 {
-                    return Err(Error::new(format!("{cctx}: storage sizes must be non-zero")));
+                    return Err(Error::new(format!(
+                        "{cctx}: storage sizes must be non-zero"
+                    )));
                 }
-                storage = Some(StorageConfig { partition, credential_bytes, bond_bytes });
+                storage = Some(StorageConfig {
+                    partition,
+                    credential_bytes,
+                    bond_bytes,
+                });
             }
             "pairing" => {
                 if pairing.is_some() {
@@ -723,7 +832,8 @@ fn parse_board_node(node: &KNode) -> Result<BoardConfig, Error> {
         chip: chip.ok_or_else(|| Error::new(format!("{context}: missing `chip`")))?,
         target: target.ok_or_else(|| Error::new(format!("{context}: missing `target`")))?,
         flash: flash.ok_or_else(|| Error::new(format!("{context}: missing `flash`")))?,
-        transports: transports.ok_or_else(|| Error::new(format!("{context}: missing `transports`")))?,
+        transports: transports
+            .ok_or_else(|| Error::new(format!("{context}: missing `transports`")))?,
         console_usb,
         console_uart0,
         button,
@@ -739,8 +849,13 @@ fn parse_board_node(node: &KNode) -> Result<BoardConfig, Error> {
 
 fn validate_board(b: &BoardConfig) -> Result<(), Error> {
     let ctx = format!("board `{}`", b.id);
-    let chip_display = chip_display_name(&b.chip)
-        .ok_or_else(|| Error::new(format!("{ctx}: unsupported chip `{}` (supported: {})", b.chip, CHIPS.join(", "))))?;
+    let chip_display = chip_display_name(&b.chip).ok_or_else(|| {
+        Error::new(format!(
+            "{ctx}: unsupported chip `{}` (supported: {})",
+            b.chip,
+            CHIPS.join(", ")
+        ))
+    })?;
     let expected_target = chip_target(&b.chip).unwrap();
     if b.target != expected_target {
         return Err(Error::new(format!(
@@ -752,7 +867,9 @@ fn validate_board(b: &BoardConfig) -> Result<(), Error> {
         return Err(Error::new(format!("{ctx}: name must not be empty")));
     }
     if !b.transports.ble && !b.transports.usb_hid {
-        return Err(Error::new(format!("{ctx}: at least one transport (ble or usb-hid) is required")));
+        return Err(Error::new(format!(
+            "{ctx}: at least one transport (ble or usb-hid) is required"
+        )));
     }
     if b.flash.mode.eq_ignore_ascii_case("default") {
         // ok: leave the toolchain default
@@ -761,7 +878,9 @@ fn validate_board(b: &BoardConfig) -> Result<(), Error> {
         return Err(Error::new(format!("{ctx}: flash size must be non-zero")));
     }
     if b.storage.partition.is_empty() {
-        return Err(Error::new(format!("{ctx}: storage partition must not be empty")));
+        return Err(Error::new(format!(
+            "{ctx}: storage partition must not be empty"
+        )));
     }
 
     // Board/console combinations supported by the current ESP32 board crate.
@@ -801,7 +920,9 @@ fn validate_board(b: &BoardConfig) -> Result<(), Error> {
     // LEDs are currently wired for ESP32-C3 only, in heartbeat/ble-status pairs.
     if !b.leds.is_empty() {
         if b.chip != "esp32c3" {
-            return Err(Error::new(format!("{ctx}: LEDs are currently supported on ESP32-C3 only")));
+            return Err(Error::new(format!(
+                "{ctx}: LEDs are currently supported on ESP32-C3 only"
+            )));
         }
         if b.leds.len() != 2 {
             return Err(Error::new(format!(
@@ -810,10 +931,9 @@ fn validate_board(b: &BoardConfig) -> Result<(), Error> {
         }
         let mut roles = BTreeMap::new();
         for led in &b.leds {
-            let role = led
-                .role
-                .as_deref()
-                .ok_or_else(|| Error::new(format!("{ctx}: LED `{}` is missing `role`", led.name)))?;
+            let role = led.role.as_deref().ok_or_else(|| {
+                Error::new(format!("{ctx}: LED `{}` is missing `role`", led.name))
+            })?;
             if role != "heartbeat" && role != "ble-status" {
                 return Err(Error::new(format!(
                     "{ctx}: LED `{}` has unknown role `{role}` (expected heartbeat or ble-status)",
@@ -869,7 +989,10 @@ pub fn parse_profile(src: &str) -> Result<BoardConfig, Error> {
     let mut board = None;
     for node in &nodes {
         if !node.props.is_empty() {
-            return Err(Error::new(format!("top-level `{}` does not take properties", node.name)));
+            return Err(Error::new(format!(
+                "top-level `{}` does not take properties",
+                node.name
+            )));
         }
         match node.name.as_str() {
             "schema-version" => {
@@ -887,14 +1010,16 @@ pub fn parse_profile(src: &str) -> Result<BoardConfig, Error> {
             }
             "board" => {
                 if board.is_some() {
-                    return Err(Error::new("board: only one board per KDL file is supported"));
+                    return Err(Error::new(
+                        "board: only one board per KDL file is supported",
+                    ));
                 }
                 board = Some(parse_board_node(node)?);
             }
             other => {
                 return Err(Error::new(format!(
                     "unknown top-level node `{other}` (expected schema-version, board)"
-                )))
+                )));
             }
         }
     }
@@ -933,33 +1058,65 @@ fn rust_bytes(s: &str) -> String {
 pub fn generate_rust(b: &BoardConfig) -> Result<String, Error> {
     validate_board(b)?;
     let chip_display = chip_display_name(&b.chip).unwrap();
-    let boot_pin = b
-        .button
-        .as_ref()
-        .map(|b| b.pin)
-        .ok_or_else(|| Error::new(format!("board `{}`: ESP32 firmware requires a boot button", b.id)))?;
-    let heartbeat = b.leds.iter().find(|l| l.role.as_deref() == Some("heartbeat"));
-    let ble_status = b.leds.iter().find(|l| l.role.as_deref() == Some("ble-status"));
+    let boot_pin = b.button.as_ref().map(|b| b.pin).ok_or_else(|| {
+        Error::new(format!(
+            "board `{}`: ESP32 firmware requires a boot button",
+            b.id
+        ))
+    })?;
+    let heartbeat = b
+        .leds
+        .iter()
+        .find(|l| l.role.as_deref() == Some("heartbeat"));
+    let ble_status = b
+        .leds
+        .iter()
+        .find(|l| l.role.as_deref() == Some("ble-status"));
     let banner = format!(
         "\r\nLibreKey {chip_display} ready. Press BOOT (GPIO{boot_pin}) to open the 60 s BLE discovery window.\r\n"
     );
 
     let mut out = String::new();
     out.push_str("// @generated by librekey-board-config from boards/");
-    out.push_str(b.source.file_name().and_then(|s| s.to_str()).unwrap_or("<profile>"));
+    out.push_str(
+        b.source
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("<profile>"),
+    );
     out.push_str("; do not edit.\n\n");
-    out.push_str(&format!("pub const BOARD_ID: &str = {};\n", rust_str(&b.id)));
-    out.push_str(&format!("pub const BOARD_NAME: &str = {};\n", rust_str(&b.name)));
-    out.push_str(&format!("pub const CHIP_NAME: &str = {};\n", rust_str(chip_display)));
-    out.push_str(&format!("pub const FLASH_BYTES: usize = {};\n", b.flash.size_bytes));
-    out.push_str(&format!("pub const BOARD_FLASH_MODE: &str = {};\n", rust_str(&b.flash.mode)));
+    out.push_str(&format!(
+        "pub const BOARD_ID: &str = {};\n",
+        rust_str(&b.id)
+    ));
+    out.push_str(&format!(
+        "pub const BOARD_NAME: &str = {};\n",
+        rust_str(&b.name)
+    ));
+    out.push_str(&format!(
+        "pub const CHIP_NAME: &str = {};\n",
+        rust_str(chip_display)
+    ));
+    out.push_str(&format!(
+        "pub const FLASH_BYTES: usize = {};\n",
+        b.flash.size_bytes
+    ));
+    out.push_str(&format!(
+        "pub const BOARD_FLASH_MODE: &str = {};\n",
+        rust_str(&b.flash.mode)
+    ));
     out.push_str(&format!("pub const BOARD_BOOT_PIN: u8 = {boot_pin};\n"));
     out.push_str(&format!(
         "pub const BOARD_BOOT_ACTIVE_LOW: bool = {};\n",
         b.button.as_ref().is_some_and(|btn| btn.active_low)
     ));
-    out.push_str(&format!("pub const BOOT_GPIO_NAME: &str = \"GPIO{boot_pin}\";\n"));
-    out.push_str(&format!("pub const BOARD_LED_COUNT: usize = {};\n", b.leds.len()));
+    out.push_str(&format!(
+        "pub const BOOT_GPIO_NAME: &str = \"GPIO{boot_pin}\";\n"
+    ));
+    out.push_str(&format!(
+        "pub const BOARD_LED_COUNT: usize = {};\n",
+        b.leds.len()
+    ));
     out.push_str(&format!(
         "pub const BOARD_HAS_USB_CONSOLE: bool = {};\n",
         b.console_usb.is_some()
@@ -970,25 +1127,41 @@ pub fn generate_rust(b: &BoardConfig) -> Result<String, Error> {
     ));
     out.push_str(&format!(
         "pub const BOARD_UART0_TX: Option<u8> = {};\n",
-        b.console_uart0.as_ref().map(|u| format!("Some({})", u.tx)).unwrap_or_else(|| "None".to_string())
+        b.console_uart0
+            .as_ref()
+            .map(|u| format!("Some({})", u.tx))
+            .unwrap_or_else(|| "None".to_string())
     ));
     out.push_str(&format!(
         "pub const BOARD_UART0_RX: Option<u8> = {};\n",
-        b.console_uart0.as_ref().map(|u| format!("Some({})", u.rx)).unwrap_or_else(|| "None".to_string())
+        b.console_uart0
+            .as_ref()
+            .map(|u| format!("Some({})", u.rx))
+            .unwrap_or_else(|| "None".to_string())
     ));
     out.push_str(&format!(
         "pub const BOARD_UART0_BAUD: u32 = {};\n",
         b.console_uart0.as_ref().map(|u| u.baud).unwrap_or(0)
     ));
-    out.push_str(&format!("pub const BOARD_PAIRING_IO: &str = {};\n", rust_str(&b.pairing.io)));
-    out.push_str(&format!("pub const READY_BANNER: &[u8] = {};\n", rust_bytes(&banner)));
+    out.push_str(&format!(
+        "pub const BOARD_PAIRING_IO: &str = {};\n",
+        rust_str(&b.pairing.io)
+    ));
+    out.push_str(&format!(
+        "pub const READY_BANNER: &[u8] = {};\n",
+        rust_bytes(&banner)
+    ));
     out.push_str(&format!(
         "pub const BOARD_LED_HEARTBEAT_PIN: Option<u8> = {};\n",
-        heartbeat.map(|l| format!("Some({})", l.pin)).unwrap_or_else(|| "None".to_string())
+        heartbeat
+            .map(|l| format!("Some({})", l.pin))
+            .unwrap_or_else(|| "None".to_string())
     ));
     out.push_str(&format!(
         "pub const BOARD_LED_BLE_STATUS_PIN: Option<u8> = {};\n",
-        ble_status.map(|l| format!("Some({})", l.pin)).unwrap_or_else(|| "None".to_string())
+        ble_status
+            .map(|l| format!("Some({})", l.pin))
+            .unwrap_or_else(|| "None".to_string())
     ));
     out.push_str(&format!(
         "pub const BOARD_STORAGE_PARTITION: &str = {};\n",
@@ -1034,7 +1207,9 @@ pub fn generate_rust(b: &BoardConfig) -> Result<String, Error> {
     // Pin-wiring macros, expanded inside `Esp32DevkitBoard::new` where
     // `Console` and `StatusLeds` are in scope and `peripherals` is partially
     // moved field by field.
-    out.push_str("#[allow(unused_macros)]\nmacro_rules! board_boot_pin {\n    ($p:expr) => { $p.GPIO");
+    out.push_str(
+        "#[allow(unused_macros)]\nmacro_rules! board_boot_pin {\n    ($p:expr) => { $p.GPIO",
+    );
     out.push_str(&boot_pin.to_string());
     out.push_str(" };\n}\n\n");
 
@@ -1090,12 +1265,36 @@ pub fn field_value(b: &BoardConfig, field: &str) -> Result<String, Error> {
             // Legacy query used by flashing scripts: true when UART0 is wired.
             b.console_uart0.is_some().to_string()
         }
-        "console.usb.dp" => b.console_usb.as_ref().map(|u| u.dp.to_string()).unwrap_or_default(),
-        "console.usb.dm" => b.console_usb.as_ref().map(|u| u.dm.to_string()).unwrap_or_default(),
-        "console.uart0.tx" => b.console_uart0.as_ref().map(|u| u.tx.to_string()).unwrap_or_default(),
-        "console.uart0.rx" => b.console_uart0.as_ref().map(|u| u.rx.to_string()).unwrap_or_default(),
-        "console.uart0.baud" => b.console_uart0.as_ref().map(|u| u.baud.to_string()).unwrap_or_else(|| "0".to_string()),
-        "button.boot.pin" => b.button.as_ref().map(|x| x.pin.to_string()).unwrap_or_default(),
+        "console.usb.dp" => b
+            .console_usb
+            .as_ref()
+            .map(|u| u.dp.to_string())
+            .unwrap_or_default(),
+        "console.usb.dm" => b
+            .console_usb
+            .as_ref()
+            .map(|u| u.dm.to_string())
+            .unwrap_or_default(),
+        "console.uart0.tx" => b
+            .console_uart0
+            .as_ref()
+            .map(|u| u.tx.to_string())
+            .unwrap_or_default(),
+        "console.uart0.rx" => b
+            .console_uart0
+            .as_ref()
+            .map(|u| u.rx.to_string())
+            .unwrap_or_default(),
+        "console.uart0.baud" => b
+            .console_uart0
+            .as_ref()
+            .map(|u| u.baud.to_string())
+            .unwrap_or_else(|| "0".to_string()),
+        "button.boot.pin" => b
+            .button
+            .as_ref()
+            .map(|x| x.pin.to_string())
+            .unwrap_or_default(),
         "button.boot.active" => b
             .button
             .as_ref()

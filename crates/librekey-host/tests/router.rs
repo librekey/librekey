@@ -37,9 +37,13 @@ fn links_have_independent_channels_and_pings() {
     assert_ne!(usb, ble);
 
     // PING is echoed on its own transport only.
-    assert_eq!(va.transact(usb, hid_cmd::PING, b"usb-ping").unwrap(), b"usb-ping");
     assert_eq!(
-        va.transact_on(TransportId::Ble, ble, hid_cmd::PING, b"ble-ping").unwrap(),
+        va.transact(usb, hid_cmd::PING, b"usb-ping").unwrap(),
+        b"usb-ping"
+    );
+    assert_eq!(
+        va.transact_on(TransportId::Ble, ble, hid_cmd::PING, b"ble-ping")
+            .unwrap(),
         b"ble-ping"
     );
 
@@ -65,7 +69,10 @@ fn pending_operation_on_one_transport_makes_the_other_busy() {
     let mut payload = vec![0x01];
     payload.extend_from_slice(&mc_plain("usb.example", 1));
     va.send_message(usb, hid_cmd::CBOR, &payload);
-    assert!(matches!(va.pump_on(TransportId::Usb, usb, 3), Err(HostError::HostTimeout)));
+    assert!(matches!(
+        va.pump_on(TransportId::Usb, usb, 3),
+        Err(HostError::HostTimeout)
+    ));
 
     // getInfo over BLE is rejected with CTAP2_ERR_OPERATION_PENDING.
     match va.ctap2_on(TransportId::Ble, ble, 0x04, &[0xa0]) {
@@ -76,7 +83,10 @@ fn pending_operation_on_one_transport_makes_the_other_busy() {
     // CANCEL on BLE must not abort the USB operation (CANCEL has no reply).
     va.send_message_on(TransportId::Ble, ble, hid_cmd::CANCEL, &[]);
     assert!(va.inner().is_waiting_for_user());
-    assert!(matches!(va.pump_on(TransportId::Ble, ble, 2), Err(HostError::HostTimeout)));
+    assert!(matches!(
+        va.pump_on(TransportId::Ble, ble, 2),
+        Err(HostError::HostTimeout)
+    ));
 
     // CANCEL on USB aborts it and the error goes back on the USB channel.
     va.send_message(usb, hid_cmd::CANCEL, &[]);
@@ -87,7 +97,10 @@ fn pending_operation_on_one_transport_makes_the_other_busy() {
     assert!(!va.inner().is_waiting_for_user());
 
     // And BLE did not receive the cancellation error.
-    assert!(matches!(va.pump_on(TransportId::Ble, ble, 2), Err(HostError::HostTimeout)));
+    assert!(matches!(
+        va.pump_on(TransportId::Ble, ble, 2),
+        Err(HostError::HostTimeout)
+    ));
 }
 
 #[test]
@@ -100,17 +113,26 @@ fn deferred_response_is_delivered_on_the_originating_transport() {
     let mut payload = vec![0x01];
     payload.extend_from_slice(&mc_plain("ble.example", 2));
     va.send_message_on(TransportId::Ble, ble, hid_cmd::CBOR, &payload);
-    assert!(matches!(va.pump_on(TransportId::Ble, ble, 3), Err(HostError::HostTimeout)));
+    assert!(matches!(
+        va.pump_on(TransportId::Ble, ble, 3),
+        Err(HostError::HostTimeout)
+    ));
 
     // The prompt shows the BLE transport.
     assert!(matches!(
         va.platform().prompt,
-        librekey_host::RecordedPrompt::Touch { transport: TransportId::Ble, .. }
+        librekey_host::RecordedPrompt::Touch {
+            transport: TransportId::Ble,
+            ..
+        }
     ));
 
     // A keepalive while waiting is sent on the BLE link only.
     let _ = va.pump_on(TransportId::Ble, ble, 12);
-    assert!(matches!(va.pump_on(TransportId::Usb, usb, 1), Err(HostError::HostTimeout)));
+    assert!(matches!(
+        va.pump_on(TransportId::Usb, usb, 1),
+        Err(HostError::HostTimeout)
+    ));
 
     va.platform_mut().push_confirm();
     let mut got_ble = false;
@@ -122,15 +144,25 @@ fn deferred_response_is_delivered_on_the_originating_transport() {
         }
     }
     assert!(got_ble, "response must arrive on the BLE link");
-    assert!(matches!(va.pump_on(TransportId::Usb, usb, 1), Err(HostError::HostTimeout)));
+    assert!(matches!(
+        va.pump_on(TransportId::Usb, usb, 1),
+        Err(HostError::HostTimeout)
+    ));
 }
 
 #[test]
 fn wink_is_handled_per_transport() {
     let mut va = VirtualAuthenticator::new(b"wink-seed", 4096);
     let ble = va.init_on(TransportId::Ble).unwrap();
-    assert_eq!(va.transact_on(TransportId::Ble, ble, hid_cmd::WINK, &[]).unwrap(), b"");
-    assert_eq!(va.inner().activity(va.now_ms), librekey_core::authenticator::Activity::Wink);
+    assert_eq!(
+        va.transact_on(TransportId::Ble, ble, hid_cmd::WINK, &[])
+            .unwrap(),
+        b""
+    );
+    assert_eq!(
+        va.inner().activity(va.now_ms),
+        librekey_core::authenticator::Activity::Wink
+    );
 }
 
 #[test]
@@ -140,6 +172,13 @@ fn idle_tick_polls_platform_and_keeps_scripted_events() {
     va.platform_mut().push_confirm();
     let now = va.now_ms;
     va.router_mut().tick(now);
-    assert_eq!(va.platform().pending_events(), 1, "idle poll must not consume events");
-    assert!(matches!(va.platform().prompt, librekey_host::RecordedPrompt::None));
+    assert_eq!(
+        va.platform().pending_events(),
+        1,
+        "idle poll must not consume events"
+    );
+    assert!(matches!(
+        va.platform().prompt,
+        librekey_host::RecordedPrompt::None
+    ));
 }

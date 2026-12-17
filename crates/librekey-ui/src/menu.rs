@@ -32,7 +32,11 @@ pub struct Menu {
 
 impl Menu {
     pub const fn new() -> Self {
-        Self { open: false, index: 0, confirm_reset: false }
+        Self {
+            open: false,
+            index: 0,
+            confirm_reset: false,
+        }
     }
 
     pub fn open(&mut self) {

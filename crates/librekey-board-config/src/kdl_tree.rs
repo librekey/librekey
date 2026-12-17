@@ -72,7 +72,9 @@ pub struct Error {
 
 impl Error {
     pub fn new(message: impl Into<String>) -> Self {
-        Self { message: message.into() }
+        Self {
+            message: message.into(),
+        }
     }
 }
 
@@ -114,14 +116,23 @@ fn convert_node(node: &KdlNode) -> KNode {
         .children()
         .map(|doc: &KdlDocument| doc.nodes().iter().map(convert_node).collect())
         .unwrap_or_default();
-    KNode { name: node.name().value().to_string(), args, props, children }
+    KNode {
+        name: node.name().value().to_string(),
+        args,
+        props,
+        children,
+    }
 }
 
 fn format_error(err: &kdl::KdlError, src: &str) -> String {
     let mut out = String::from("KDL parse error");
     for d in &err.diagnostics {
         let offset = d.span.offset().min(src.len());
-        let line = src.as_bytes()[..offset].iter().filter(|b| **b == b'\n').count() + 1;
+        let line = src.as_bytes()[..offset]
+            .iter()
+            .filter(|b| **b == b'\n')
+            .count()
+            + 1;
         let column = offset
             - src.as_bytes()[..offset]
                 .iter()
@@ -129,7 +140,10 @@ fn format_error(err: &kdl::KdlError, src: &str) -> String {
                 .map(|p| p + 1)
                 .unwrap_or(0)
             + 1;
-        let message = d.message.clone().unwrap_or_else(|| "invalid syntax".to_string());
+        let message = d
+            .message
+            .clone()
+            .unwrap_or_else(|| "invalid syntax".to_string());
         out.push_str(&format!(" at line {line}, column {column}: {message}"));
     }
     out

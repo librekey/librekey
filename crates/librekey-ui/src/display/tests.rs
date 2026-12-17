@@ -69,16 +69,39 @@ fn renderers_paint_and_differ() {
     assert!(idle.pages().iter().any(|p| p.iter().any(|&b| b != 0)));
 
     let mut touch = DisplayBuffer::new();
-    render_touch(&mut touch, "[USB] ", "Register?", "example.com", "alice", Lang::En);
+    render_touch(
+        &mut touch,
+        "[USB] ",
+        "Register?",
+        "example.com",
+        "alice",
+        Lang::En,
+    );
     assert_ne!(touch.pages(), idle.pages());
 
     let mut pin = DisplayBuffer::new();
     let mut entry = PinEntry::new();
     entry.push_digit(1, 8);
     entry.push_digit(2, 8);
-    render_pin(&mut pin, "[USB] ", "Enter PIN", Some(7), &entry, PinNotice::None, Lang::En);
+    render_pin(
+        &mut pin,
+        "[USB] ",
+        "Enter PIN",
+        Some(7),
+        &entry,
+        PinNotice::None,
+        Lang::En,
+    );
     let mut pin2 = DisplayBuffer::new();
-    render_pin(&mut pin2, "[USB] ", "Enter PIN", Some(7), &entry, PinNotice::TooShort, Lang::En);
+    render_pin(
+        &mut pin2,
+        "[USB] ",
+        "Enter PIN",
+        Some(7),
+        &entry,
+        PinNotice::TooShort,
+        Lang::En,
+    );
     assert_ne!(pin.pages(), pin2.pages());
 
     let mut menu = Menu::new();

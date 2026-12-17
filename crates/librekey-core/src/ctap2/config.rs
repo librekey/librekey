@@ -13,14 +13,14 @@ use crate::authenticator::{Authenticator, perm};
 use crate::crypto;
 use crate::error::{CtapError, CtapResult};
 use crate::platform::Platform;
-use crate::state::{MAX_MIN_PIN_LENGTH_RP_IDS, MAX_PIN_LENGTH, INITIAL_MIN_PIN_LENGTH};
+use crate::state::{INITIAL_MIN_PIN_LENGTH, MAX_MIN_PIN_LENGTH_RP_IDS, MAX_PIN_LENGTH};
 use crate::storage::Storage;
 
 const SUB_ENABLE_ENTERPRISE_ATTESTATION: u64 = 0x01;
 const SUB_TOGGLE_ALWAYS_UV: u64 = 0x02;
 const SUB_SET_MIN_PIN_LENGTH: u64 = 0x03;
 
-    #[inline(never)]
+#[inline(never)]
 pub(crate) fn handle<S: Storage, P: Platform>(
     auth: &mut Authenticator<S, P>,
     data: &[u8],

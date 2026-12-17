@@ -173,7 +173,10 @@ fn multi_page_snapshot_and_corruption_detection() {
     st.commit(&mut s).unwrap();
     let loaded = State::load(&mut s).unwrap();
     assert_eq!(loaded.cred_count, MAX_CREDENTIALS);
-    assert_eq!(loaded.creds[MAX_CREDENTIALS - 1].user_id[63], MAX_CREDENTIALS as u8);
+    assert_eq!(
+        loaded.creds[MAX_CREDENTIALS - 1].user_id[63],
+        MAX_CREDENTIALS as u8
+    );
 
     // Truncation is detected.
     s.committed.truncate(s.committed.len() - 1);
@@ -213,7 +216,9 @@ fn hot_record_applies_only_to_matching_epoch() {
 fn randomized_states_roundtrip_through_storage() {
     let mut rng = 0x1234_5678_9ABC_DEF0u64;
     let next = |rng: &mut u64| {
-        *rng = rng.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        *rng = rng
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
         (*rng >> 33) as u32
     };
     for case in 0..48u32 {
@@ -247,20 +252,34 @@ fn randomized_states_roundtrip_through_storage() {
         st.cred_count = cred_count;
         for i in 0..cred_count {
             let c = &mut st.creds[i];
-            for b in c.cred_id.iter_mut() { *b = next(&mut rng) as u8; }
-            for b in c.rp_id_hash.iter_mut() { *b = next(&mut rng) as u8; }
-            for b in c.private_key.iter_mut() { *b = next(&mut rng) as u8; }
+            for b in c.cred_id.iter_mut() {
+                *b = next(&mut rng) as u8;
+            }
+            for b in c.rp_id_hash.iter_mut() {
+                *b = next(&mut rng) as u8;
+            }
+            for b in c.private_key.iter_mut() {
+                *b = next(&mut rng) as u8;
+            }
             c.sign_count = next(&mut rng);
             c.seq = next(&mut rng);
             c.flags = (next(&mut rng) & 0x03) as u8;
             c.user_id_len = (next(&mut rng) % (MAX_USER_ID_LEN as u32 + 1)) as u8;
-            for b in c.user_id.iter_mut() { *b = next(&mut rng) as u8; }
+            for b in c.user_id.iter_mut() {
+                *b = next(&mut rng) as u8;
+            }
             c.user_name_len = (next(&mut rng) % (MAX_USER_NAME_LEN as u32 + 1)) as u8;
-            for b in c.user_name.iter_mut() { *b = next(&mut rng) as u8; }
+            for b in c.user_name.iter_mut() {
+                *b = next(&mut rng) as u8;
+            }
             c.user_display_len = (next(&mut rng) % (MAX_USER_DISPLAY_NAME_LEN as u32 + 1)) as u8;
-            for b in c.user_display.iter_mut() { *b = next(&mut rng) as u8; }
+            for b in c.user_display.iter_mut() {
+                *b = next(&mut rng) as u8;
+            }
             c.cred_blob_len = (next(&mut rng) % (MAX_CRED_BLOB_LEN as u32 + 1)) as u8;
-            for b in c.cred_blob.iter_mut() { *b = next(&mut rng) as u8; }
+            for b in c.cred_blob.iter_mut() {
+                *b = next(&mut rng) as u8;
+            }
         }
 
         let mut s = storage();
@@ -272,6 +291,10 @@ fn randomized_states_roundtrip_through_storage() {
         let mut s2 = storage();
         loaded.commit(&mut s2).unwrap();
         assert_eq!(s2.committed, bytes, "case {case} did not roundtrip");
-        assert_eq!(loaded.hot_bytes(), st.hot_bytes(), "hot mismatch in case {case}");
+        assert_eq!(
+            loaded.hot_bytes(),
+            st.hot_bytes(),
+            "hot mismatch in case {case}"
+        );
     }
 }

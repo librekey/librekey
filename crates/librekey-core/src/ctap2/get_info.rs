@@ -7,7 +7,7 @@ use crate::error::CtapResult;
 use crate::platform::{Platform, TRANSPORT_BLE, TRANSPORT_USB};
 use crate::storage::Storage;
 
-    #[inline(never)]
+#[inline(never)]
 pub(crate) fn handle<S: Storage, P: Platform>(
     auth: &mut Authenticator<S, P>,
     data: &[u8],
@@ -74,7 +74,8 @@ pub(crate) fn handle<S: Storage, P: Platform>(
     w.text("plat").cbor()?;
     w.bool(false).cbor()?;
     w.text("clientPin").cbor()?;
-    w.bool(if internal { false } else { auth.state.pin_set }).cbor()?;
+    w.bool(if internal { false } else { auth.state.pin_set })
+        .cbor()?;
     w.text("alwaysUv").cbor()?;
     w.bool(auth.state.always_uv).cbor()?;
     // authenticatorConfig and largeBlobs need a pinUvAuthToken, which the host
@@ -145,7 +146,8 @@ pub(crate) fn handle<S: Storage, P: Platform>(
 
     // 0x10: maxRPIDsForSetMinPINLength
     w.uint(0x10).cbor()?;
-    w.uint(crate::state::MAX_MIN_PIN_LENGTH_RP_IDS as u64).cbor()?;
+    w.uint(crate::state::MAX_MIN_PIN_LENGTH_RP_IDS as u64)
+        .cbor()?;
 
     // 0x13: remainingDiscoverableCredentials
     w.uint(0x13).cbor()?;

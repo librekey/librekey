@@ -30,7 +30,10 @@ pub struct PinEntry {
 
 impl PinEntry {
     pub const fn new() -> Self {
-        Self { buf: [0u8; MAX_PIN_LEN], len: 0 }
+        Self {
+            buf: [0u8; MAX_PIN_LEN],
+            len: 0,
+        }
     }
 
     fn wipe(&mut self) {
@@ -106,7 +109,11 @@ impl PinEntry {
         if long {
             return match key {
                 Key::KStar => {
-                    if self.clear() { PinAction::Updated } else { PinAction::None }
+                    if self.clear() {
+                        PinAction::Updated
+                    } else {
+                        PinAction::None
+                    }
                 }
                 Key::KHash => PinAction::Cancel,
                 _ => PinAction::None,
@@ -114,14 +121,26 @@ impl PinEntry {
         }
         match key {
             Key::KStar => {
-                if self.backspace() { PinAction::Updated } else { PinAction::None }
+                if self.backspace() {
+                    PinAction::Updated
+                } else {
+                    PinAction::None
+                }
             }
             Key::KHash => {
-                if self.can_submit() { PinAction::Submit } else { PinAction::Incomplete }
+                if self.can_submit() {
+                    PinAction::Submit
+                } else {
+                    PinAction::Incomplete
+                }
             }
             other => match other.digit() {
                 Some(d) => {
-                    if self.push_digit(d, max_len) { PinAction::Updated } else { PinAction::None }
+                    if self.push_digit(d, max_len) {
+                        PinAction::Updated
+                    } else {
+                        PinAction::None
+                    }
                 }
                 None => PinAction::None,
             },

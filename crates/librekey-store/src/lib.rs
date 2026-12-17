@@ -60,7 +60,7 @@
 #![no_std]
 
 use librekey_core::error::StorageError;
-use librekey_core::storage::{Storage, HOT_DATA_LEN, PAGE_PAYLOAD, PAGE_SIZE};
+use librekey_core::storage::{HOT_DATA_LEN, PAGE_PAYLOAD, PAGE_SIZE, Storage};
 
 /// Physical flash page size (program/erase granularity of the CH32V203).
 pub const FLASH_PAGE_SIZE: usize = 256;
@@ -230,8 +230,12 @@ fn decode_hot_page(page: &[u8; FLASH_PAGE_SIZE]) -> Option<[u8; HOT_DATA_LEN]> {
     if page[0] != HOT_MAGIC[0] || page[1] != HOT_MAGIC[1] || page[2] != HOT_VERSION {
         return None;
     }
-    let stored_crc =
-        u32::from_le_bytes([page[HOT_CRC_OFF], page[HOT_CRC_OFF + 1], page[HOT_CRC_OFF + 2], page[HOT_CRC_OFF + 3]]);
+    let stored_crc = u32::from_le_bytes([
+        page[HOT_CRC_OFF],
+        page[HOT_CRC_OFF + 1],
+        page[HOT_CRC_OFF + 2],
+        page[HOT_CRC_OFF + 3],
+    ]);
     if crc32(&page[..HOT_CRC_OFF], &[]) != stored_crc {
         return None;
     }
@@ -443,8 +447,7 @@ impl<F: PageFlash> FlashStore<F> {
         let mut latest: Option<[u8; HOT_DATA_LEN]> = None;
         let mut cursor = 0;
         for page in 0..F::HOT_PAGES {
-            self.flash
-                .read(base + page * FLASH_PAGE_SIZE, &mut raw);
+            self.flash.read(base + page * FLASH_PAGE_SIZE, &mut raw);
             if is_erased(&raw) {
                 break;
             }
@@ -646,8 +649,7 @@ impl<F: PageFlash> Storage for FlashStore<F> {
         let mut raw = [0u8; FLASH_PAGE_SIZE];
         let mut page = self.hot_cursor;
         while page < F::HOT_PAGES {
-            self.flash
-                .read(base + page * FLASH_PAGE_SIZE, &mut raw);
+            self.flash.read(base + page * FLASH_PAGE_SIZE, &mut raw);
             if is_erased(&raw) {
                 let mut encoded = [0u8; FLASH_PAGE_SIZE];
                 encode_hot_page(data, &mut encoded);

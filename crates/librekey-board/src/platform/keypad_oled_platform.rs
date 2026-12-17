@@ -22,8 +22,7 @@
 //! pages (with retry on bus failure).
 
 use librekey_core::platform::{
-    Operation, PinBuffer, PinInput, PinPurpose, Prompt, Rng, TransportId, UiPlatform,
-    UserEvent,
+    Operation, PinBuffer, PinInput, PinPurpose, Prompt, Rng, TransportId, UiPlatform, UserEvent,
 };
 use librekey_core::ui::{self, LedMode, UiProfile, UiView};
 use librekey_ui::{
@@ -83,18 +82,26 @@ pub enum MsgTag {
 impl MsgTag {
     fn lines(self, lang: Lang) -> (&'static str, &'static str) {
         match self {
-            MsgTag::PinUpdated => (tr(lang, Text::MsgPinUpdated1), tr(lang, Text::MsgPinUpdated2)),
+            MsgTag::PinUpdated => (
+                tr(lang, Text::MsgPinUpdated1),
+                tr(lang, Text::MsgPinUpdated2),
+            ),
             MsgTag::PinFailed => (tr(lang, Text::MsgPinFailed1), tr(lang, Text::MsgPinFailed2)),
             MsgTag::PinNotSet => (tr(lang, Text::MsgPinNotSet1), tr(lang, Text::MsgPinNotSet2)),
-            MsgTag::PinBlocked => (tr(lang, Text::MsgPinBlocked1), tr(lang, Text::MsgPinBlocked2)),
+            MsgTag::PinBlocked => (
+                tr(lang, Text::MsgPinBlocked1),
+                tr(lang, Text::MsgPinBlocked2),
+            ),
             MsgTag::Busy => (tr(lang, Text::MsgBusy1), tr(lang, Text::MsgBusy2)),
             MsgTag::NoBle => (tr(lang, Text::MsgNoBle1), tr(lang, Text::MsgNoBle2)),
             MsgTag::ResetDone => (tr(lang, Text::MsgResetDone1), tr(lang, Text::MsgResetDone2)),
-            MsgTag::ResetFailed => (tr(lang, Text::MsgResetFailed1), tr(lang, Text::MsgResetFailed2)),
+            MsgTag::ResetFailed => (
+                tr(lang, Text::MsgResetFailed1),
+                tr(lang, Text::MsgResetFailed2),
+            ),
         }
     }
 }
-
 
 const TRANSPORT_PREFIX_USB: &str = "[USB] ";
 const TRANSPORT_PREFIX_BLE: &str = "[BLE] ";
@@ -274,7 +281,12 @@ fn render_state(
                 lang,
             );
         }
-        OwnedPrompt::Pin { purpose, retries_left, transport, .. } => {
+        OwnedPrompt::Pin {
+            purpose,
+            retries_left,
+            transport,
+            ..
+        } => {
             let retries = if matches!(purpose, PinPurpose::Verify | PinPurpose::ChangeOld)
                 && *retries_left <= 8
             {
@@ -360,7 +372,10 @@ where
     /// Show a transient status message for [`MESSAGE_MS`] (cleared early by
     /// any key press).
     pub fn show_message(&mut self, tag: MsgTag, now_ms: u64) {
-        self.message = Some(Message { tag, until_ms: now_ms.saturating_add(MESSAGE_MS) });
+        self.message = Some(Message {
+            tag,
+            until_ms: now_ms.saturating_add(MESSAGE_MS),
+        });
         self.bump();
     }
 
@@ -439,8 +454,26 @@ where
             || (self.pending_draw && now_ms >= self.retry_at);
         if due {
             {
-                let Self { fb, prompt, menu, pin_entry, pin_notice, message, lang, .. } = self;
-                render_state(fb, prompt, menu, pin_entry, *pin_notice, *message, now_ms, *lang);
+                let Self {
+                    fb,
+                    prompt,
+                    menu,
+                    pin_entry,
+                    pin_notice,
+                    message,
+                    lang,
+                    ..
+                } = self;
+                render_state(
+                    fb,
+                    prompt,
+                    menu,
+                    pin_entry,
+                    *pin_notice,
+                    *message,
+                    now_ms,
+                    *lang,
+                );
             }
             match self.display.flush(&self.fb) {
                 Ok(()) => self.pending_draw = false,
@@ -456,7 +489,12 @@ where
     fn set_prompt_impl(&mut self, prompt: Prompt<'_>) {
         let new = match prompt {
             Prompt::None => OwnedPrompt::None,
-            Prompt::Touch { operation, rp_id, user_name, transport } => {
+            Prompt::Touch {
+                operation,
+                rp_id,
+                user_name,
+                transport,
+            } => {
                 let mut rp_id_buf = [0u8; RP_MAX];
                 let rp_len = copy_str(&mut rp_id_buf, rp_id);
                 let mut user_buf = [0u8; USER_MAX];
@@ -470,9 +508,19 @@ where
                     transport,
                 }
             }
-            Prompt::Pin { purpose, retries_left, min_len, max_len, transport } => {
-                OwnedPrompt::Pin { purpose, retries_left, min_len, max_len, transport }
-            }
+            Prompt::Pin {
+                purpose,
+                retries_left,
+                min_len,
+                max_len,
+                transport,
+            } => OwnedPrompt::Pin {
+                purpose,
+                retries_left,
+                min_len,
+                max_len,
+                transport,
+            },
         };
         if new == self.prompt {
             return;

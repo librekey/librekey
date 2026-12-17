@@ -49,6 +49,15 @@ pub const CHIP_NAME: &str = "ESP32-H2";
 
 /// Compile-time guard: exactly one ESP32 chip feature must be enabled.
 const _: () = {
-    let enabled = 0 + cfg!(feature = "esp32c2") as u8 + cfg!(feature = "esp32c3") as u8 + cfg!(feature = "esp32c5") as u8 + cfg!(feature = "esp32c6") as u8 + cfg!(feature = "esp32c61") as u8 + cfg!(feature = "esp32h2") as u8;
-    assert!(enabled == 1, "enable exactly one ESP32 chip feature (esp32c2/esp32c3/esp32c5/esp32c6/esp32c61/esp32h2)");
+    let enabled = 0
+        + cfg!(feature = "esp32c2") as u8
+        + cfg!(feature = "esp32c3") as u8
+        + cfg!(feature = "esp32c5") as u8
+        + cfg!(feature = "esp32c6") as u8
+        + cfg!(feature = "esp32c61") as u8
+        + cfg!(feature = "esp32h2") as u8;
+    assert!(
+        enabled == 1,
+        "enable exactly one ESP32 chip feature (esp32c2/esp32c3/esp32c5/esp32c6/esp32c61/esp32h2)"
+    );
 };

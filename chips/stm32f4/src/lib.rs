@@ -22,9 +22,7 @@ pub mod store;
 #[cfg(target_arch = "arm")]
 pub mod hw;
 
-pub use store::{
-    FLASH_BYTES, FlashStore, PageFlash, STORE_BYTES, STORE_CAPACITY, STORE_OFFSET,
-};
+pub use store::{FLASH_BYTES, FlashStore, PageFlash, STORE_BYTES, STORE_CAPACITY, STORE_OFFSET};
 
 #[cfg(target_arch = "arm")]
 pub use hw::{Entropy, HwFlash};

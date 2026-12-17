@@ -11,7 +11,7 @@
 //! * PIN prompts are left unanswered — a board without a keypad stays in
 //!   `clientPIN` mode (`uv_mode = false`), the host collects the PIN.
 
-use librekey_core::platform::{Prompt, Rng, UiPlatform, UserEvent, TRANSPORT_USB};
+use librekey_core::platform::{Prompt, Rng, TRANSPORT_USB, UiPlatform, UserEvent};
 
 use crate::peripherals::{Buttons, Fingerprint, FingerprintEvent, NoFingerprint};
 use crate::random::RandomSource;
@@ -106,9 +106,7 @@ impl<R: RandomSource, B: Buttons, F: Fingerprint> Rng for ButtonPlatform<R, B, F
     }
 }
 
-impl<R: RandomSource, B: Buttons, F: Fingerprint> UiPlatform
-    for ButtonPlatform<R, B, F>
-{
+impl<R: RandomSource, B: Buttons, F: Fingerprint> UiPlatform for ButtonPlatform<R, B, F> {
     fn transport_mask(&self) -> u8 {
         self.transport_mask
     }

@@ -113,7 +113,8 @@ impl Value {
 
     /// Integer-key lookup that panics with context (for tests).
     pub fn at(&self, key: i64) -> &Value {
-        self.get(key).unwrap_or_else(|| panic!("missing CBOR key {key} in {self:?}"))
+        self.get(key)
+            .unwrap_or_else(|| panic!("missing CBOR key {key} in {self:?}"))
     }
 
     pub fn as_u64(&self) -> Option<u64> {

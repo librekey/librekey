@@ -25,8 +25,8 @@ pub mod policy;
 
 pub use backend::{BleBackend, BleControl, BleError, PairingIo};
 pub use fido::{CtapBleBridge, FidoFrameAssembler, FidoFrameSplitter, HostOutcome};
-pub use policy::{BleSecurityPolicy, PolicyAction};
 pub use packet::{BleReportAssembler, BleReportSplitter};
+pub use policy::{BleSecurityPolicy, PolicyAction};
 
 /// CTAPHID report size carried over BLE (identical to USB HID).
 pub const REPORT_SIZE: usize = 64;

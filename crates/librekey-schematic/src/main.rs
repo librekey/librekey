@@ -96,7 +96,10 @@ fn main() {
     }
     if let Some(s) = &style {
         if lookup_theme(s).is_none() {
-            eprintln!("error: unknown style {s:?}; available: {}", theme_names().join(", "));
+            eprintln!(
+                "error: unknown style {s:?}; available: {}",
+                theme_names().join(", ")
+            );
             std::process::exit(2);
         }
     }
@@ -136,7 +139,9 @@ fn main() {
 
     let chrome = if no_png { None } else { find_chrome() };
     if !no_png && chrome.is_none() {
-        eprintln!("note: no Chrome/Chromium found; writing SVG only (set CHROME=/path/to/chrome to enable PNG)");
+        eprintln!(
+            "note: no Chrome/Chromium found; writing SVG only (set CHROME=/path/to/chrome to enable PNG)"
+        );
     }
     let mut fail = false;
     for f in &files {
@@ -159,7 +164,9 @@ fn print_styles() {
     for t in themes() {
         println!("{:<10} {:<10} {}", t.name, t.label, t.description);
     }
-    println!("\naliases: datasheet/default -> paper, blue -> blueprint, slate/night -> dark, print/monochrome/bw -> mono, poster/colorful/tag/sipeed -> pinout, handdraw/handdrawn/hand/doodle/notebook -> sketch, 8bit/8-bit/nes/retro/arcade/pixelart -> pixel");
+    println!(
+        "\naliases: datasheet/default -> paper, blue -> blueprint, slate/night -> dark, print/monochrome/bw -> mono, poster/colorful/tag/sipeed -> pinout, handdraw/handdrawn/hand/doodle/notebook -> sketch, 8bit/8-bit/nes/retro/arcade/pixelart -> pixel"
+    );
 }
 
 fn resolve_theme_list(raw: &str) -> Result<Vec<&'static str>, String> {
@@ -172,8 +179,12 @@ fn resolve_theme_list(raw: &str) -> Result<Vec<&'static str>, String> {
         if part.is_empty() {
             continue;
         }
-        let t = lookup_theme(part)
-            .ok_or_else(|| format!("unknown style {part:?}; available: {}", theme_names().join(", ")))?;
+        let t = lookup_theme(part).ok_or_else(|| {
+            format!(
+                "unknown style {part:?}; available: {}",
+                theme_names().join(", ")
+            )
+        })?;
         if !out.contains(&t.name) {
             out.push(t.name);
         }
@@ -195,48 +206,88 @@ fn style_of(svg: &str) -> &str {
 fn check_file(path: &Path, style: Option<&str>) -> Result<(u32, u32, String), String> {
     let src = fs::read_to_string(path).map_err(|e| format!("cannot read: {e}"))?;
     let r = render_with_style(&src, style).map_err(|e| e.to_string())?;
-    Ok((r.width.round() as u32, r.height.round() as u32, style_of(&r.svg).to_string()))
+    Ok((
+        r.width.round() as u32,
+        r.height.round() as u32,
+        style_of(&r.svg).to_string(),
+    ))
 }
 
-fn render_file(path: &Path, style: Option<&str>, out_dir: Option<&Path>, chrome: Option<&Path>) -> Result<(), String> {
+fn render_file(
+    path: &Path,
+    style: Option<&str>,
+    out_dir: Option<&Path>,
+    chrome: Option<&Path>,
+) -> Result<(), String> {
     let src = fs::read_to_string(path).map_err(|e| format!("cannot read: {e}"))?;
-    let stem = path.file_stem().and_then(|s| s.to_str()).ok_or("invalid file name")?;
-    let dir = out_dir
-        .map(Path::to_path_buf)
-        .unwrap_or_else(|| path.parent().unwrap_or_else(|| Path::new(".")).to_path_buf());
+    let stem = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .ok_or("invalid file name")?;
+    let dir = out_dir.map(Path::to_path_buf).unwrap_or_else(|| {
+        path.parent()
+            .unwrap_or_else(|| Path::new("."))
+            .to_path_buf()
+    });
     render_one(&src, style, &dir, stem, chrome)
 }
 
-fn render_variants(path: &Path, list: &[&'static str], out_dir: Option<&Path>, chrome: Option<&Path>) -> Result<(), String> {
+fn render_variants(
+    path: &Path,
+    list: &[&'static str],
+    out_dir: Option<&Path>,
+    chrome: Option<&Path>,
+) -> Result<(), String> {
     let src = fs::read_to_string(path).map_err(|e| format!("cannot read: {e}"))?;
-    let stem = path.file_stem().and_then(|s| s.to_str()).ok_or("invalid file name")?;
-    let dir = out_dir
-        .map(Path::to_path_buf)
-        .unwrap_or_else(|| path.parent().unwrap_or_else(|| Path::new(".")).to_path_buf());
+    let stem = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .ok_or("invalid file name")?;
+    let dir = out_dir.map(Path::to_path_buf).unwrap_or_else(|| {
+        path.parent()
+            .unwrap_or_else(|| Path::new("."))
+            .to_path_buf()
+    });
     for t in list {
         render_one(&src, Some(t), &dir, &format!("{stem}-{t}"), chrome)?;
     }
     Ok(())
 }
 
-fn render_one(src: &str, style: Option<&str>, dir: &Path, stem: &str, chrome: Option<&Path>) -> Result<(), String> {
+fn render_one(
+    src: &str,
+    style: Option<&str>,
+    dir: &Path,
+    stem: &str,
+    chrome: Option<&Path>,
+) -> Result<(), String> {
     let r = render_with_style(src, style).map_err(|e| e.to_string())?;
     fs::create_dir_all(dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
     let used = style_of(&r.svg);
     let svg_path = dir.join(format!("{stem}.svg"));
-    fs::write(&svg_path, &r.svg).map_err(|e| format!("cannot write {}: {e}", svg_path.display()))?;
-    println!("svg  {} ({} B, style={used})", svg_path.display(), r.svg.len());
+    fs::write(&svg_path, &r.svg)
+        .map_err(|e| format!("cannot write {}: {e}", svg_path.display()))?;
+    println!(
+        "svg  {} ({} B, style={used})",
+        svg_path.display(),
+        r.svg.len()
+    );
 
     if let Some(chrome) = chrome {
         let png_path = dir.join(format!("{stem}.png"));
         rasterize(chrome, &svg_path, &png_path, r.width, r.height)?;
-        println!("png  {} ({} B)", png_path.display(), fs::metadata(&png_path).map(|m| m.len()).unwrap_or(0));
+        println!(
+            "png  {} ({} B)",
+            png_path.display(),
+            fs::metadata(&png_path).map(|m| m.len()).unwrap_or(0)
+        );
     }
     Ok(())
 }
 
 fn rasterize(chrome: &Path, svg: &Path, png: &Path, w: f64, h: f64) -> Result<(), String> {
-    let svg_abs = fs::canonicalize(svg).map_err(|e| format!("cannot resolve {}: {e}", svg.display()))?;
+    let svg_abs =
+        fs::canonicalize(svg).map_err(|e| format!("cannot resolve {}: {e}", svg.display()))?;
     let png_abs = if png.is_absolute() {
         png.to_path_buf()
     } else {
@@ -247,7 +298,10 @@ fn rasterize(chrome: &Path, svg: &Path, png: &Path, w: f64, h: f64) -> Result<()
     }
     let url = format!(
         "file://{}",
-        svg_abs.to_string_lossy().replace(' ', "%20").replace('#', "%23")
+        svg_abs
+            .to_string_lossy()
+            .replace(' ', "%20")
+            .replace('#', "%23")
     );
     let size = format!("{},{}", w.round() as u32, h.round() as u32);
     let shot = format!("--screenshot={}", png_abs.display());
@@ -271,7 +325,11 @@ fn rasterize(chrome: &Path, svg: &Path, png: &Path, w: f64, h: f64) -> Result<()
     }
     let len = fs::metadata(png).map(|m| m.len()).unwrap_or(0);
     if len == 0 {
-        return Err(format!("{} did not produce {}", chrome.display(), png.display()));
+        return Err(format!(
+            "{} did not produce {}",
+            chrome.display(),
+            png.display()
+        ));
     }
     Ok(())
 }
@@ -287,7 +345,14 @@ fn find_chrome() -> Option<PathBuf> {
     if mac.is_file() {
         return Some(mac);
     }
-    let names = ["google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "chrome", "msedge"];
+    let names = [
+        "google-chrome",
+        "google-chrome-stable",
+        "chromium",
+        "chromium-browser",
+        "chrome",
+        "msedge",
+    ];
     for dir in env::split_paths(&env::var_os("PATH").unwrap_or_default()) {
         for name in names {
             let cand = dir.join(name);

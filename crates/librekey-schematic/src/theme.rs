@@ -579,7 +579,9 @@ pub fn lookup(name: &str) -> Option<&'static Theme> {
         "mono" | "monochrome" | "print" | "bw" => "mono",
         "pinout" | "poster" | "colorful" | "tag" | "sipeed" => "pinout",
         "sketch" | "handdraw" | "handdrawn" | "hand" | "doodle" | "notebook" => "sketch",
-        "pixel" | "8bit" | "8-bit" | "pixelart" | "pixel-art" | "nes" | "retro" | "arcade" => "pixel",
+        "pixel" | "8bit" | "8-bit" | "pixelart" | "pixel-art" | "nes" | "retro" | "arcade" => {
+            "pixel"
+        }
         _ => return None,
     };
     THEMES.iter().find(|t| t.name == canonical)

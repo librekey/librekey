@@ -34,9 +34,7 @@ use embassy_usb::class::hid::{HidBootProtocol, HidSubclass};
 use embassy_usb::driver::EndpointError;
 use embassy_usb::{Builder, Config as UsbConfig};
 use librekey_board::Led;
-use librekey_board_rp2040_pico::{
-    BoardParts, Rp2040PicoBoard, Rp2040PicoPins, now_ms,
-};
+use librekey_board_rp2040_pico::{BoardParts, Rp2040PicoBoard, Rp2040PicoPins, now_ms};
 use librekey_core::authenticator::{Activity, HID_PACKET_SIZE};
 use librekey_core::platform::TransportId;
 use librekey_core::router::Router;
@@ -57,7 +55,11 @@ async fn main(_spawner: Spawner) {
         confirm: p.PIN_15,
         led: p.PIN_25,
     });
-    let BoardParts { storage, platform, mut led } = board.into_parts();
+    let BoardParts {
+        storage,
+        platform,
+        mut led,
+    } = board.into_parts();
 
     // --- USB device HID (CTAPHID) -----------------------------------------
     let driver = embassy_rp::usb::Driver::new(p.USB, Irqs);
@@ -96,8 +98,12 @@ async fn main(_spawner: Spawner) {
     };
 
     let (mut hid_reader, mut hid_writer) =
-        HidReaderWriter::<_, HID_PACKET_SIZE, HID_PACKET_SIZE>::new(&mut builder, &mut hid_state, hid_config)
-            .split();
+        HidReaderWriter::<_, HID_PACKET_SIZE, HID_PACKET_SIZE>::new(
+            &mut builder,
+            &mut hid_state,
+            hid_config,
+        )
+        .split();
     let mut usb = builder.build();
     let usb_fut = usb.run();
 

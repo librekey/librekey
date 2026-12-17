@@ -15,8 +15,7 @@ use librekey_core::authenticator::{
 };
 use librekey_core::crypto::Drbg;
 use librekey_core::platform::{
-    Operation, PinBuffer, PinInput, PinPurpose, Prompt, Rng, TransportId, UiPlatform,
-    UserEvent,
+    Operation, PinBuffer, PinInput, PinPurpose, Prompt, Rng, TransportId, UiPlatform, UserEvent,
 };
 use librekey_core::router::Router;
 use librekey_core::storage::MemoryStorage;

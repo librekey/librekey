@@ -36,11 +36,9 @@ use embassy_usb::class::hid::device::{
 use embassy_usb::class::hid::{HidBootProtocol, HidSubclass};
 use embassy_usb::driver::EndpointError;
 use embassy_usb::{Builder, Config as UsbConfig};
-use librekey_board_stm32f411_blackpill::{
-    Stm32f411BlackPillBoard, Stm32f411BlackPillPins, now_ms,
-};
-use librekey_core::authenticator::{Activity, HID_PACKET_SIZE};
 use librekey_board::Led;
+use librekey_board_stm32f411_blackpill::{Stm32f411BlackPillBoard, Stm32f411BlackPillPins, now_ms};
+use librekey_core::authenticator::{Activity, HID_PACKET_SIZE};
 use librekey_core::platform::TransportId;
 use librekey_core::router::Router;
 use librekey_stm32f4::hw::usb as usb_ident;
@@ -73,7 +71,11 @@ async fn main(_spawner: Spawner) {
         confirm: p.PA0,
         led: p.PC13,
     });
-    let librekey_board_stm32f411_blackpill::BoardParts { storage, platform, mut led } = board.into_parts();
+    let librekey_board_stm32f411_blackpill::BoardParts {
+        storage,
+        platform,
+        mut led,
+    } = board.into_parts();
 
     // --- USB OTG FS HID (CTAPHID) ------------------------------------------
     let mut ep_out_buffer = [0u8; 256];
@@ -120,8 +122,12 @@ async fn main(_spawner: Spawner) {
     };
 
     let (mut hid_reader, mut hid_writer) =
-        HidReaderWriter::<_, HID_PACKET_SIZE, HID_PACKET_SIZE>::new(&mut builder, &mut hid_state, hid_config)
-            .split();
+        HidReaderWriter::<_, HID_PACKET_SIZE, HID_PACKET_SIZE>::new(
+            &mut builder,
+            &mut hid_state,
+            hid_config,
+        )
+        .split();
     let mut usb = builder.build();
     let usb_fut = usb.run();
 

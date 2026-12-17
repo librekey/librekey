@@ -49,7 +49,9 @@ fn main() -> ExitCode {
                 eprintln!("error: field requires <profile> <field>\n\n{HELP}");
                 return ExitCode::from(2);
             }
-            load_profile(&dir, &args[1]).and_then(|b| field_value(&b, &args[2])).map(|v| println!("{v}"))
+            load_profile(&dir, &args[1])
+                .and_then(|b| field_value(&b, &args[2]))
+                .map(|v| println!("{v}"))
         }
         other => {
             eprintln!("error: unknown command `{other}`\n\n{HELP}");

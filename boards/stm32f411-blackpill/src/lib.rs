@@ -30,8 +30,15 @@ pub const BOARD_NAME: &str = "LibreKey STM32F411 Black Pill";
 /// Static description of the STM32F411 Black Pill board.
 pub const BOARD_INFO: BoardInfo = BoardInfo {
     name: BOARD_NAME,
-    chip: ChipInfo { name: CHIP_NAME, hardware_rng: false, flash_bytes: FLASH_BYTES },
-    transports: Transports { usb_hid: true, ble: false },
+    chip: ChipInfo {
+        name: CHIP_NAME,
+        hardware_rng: false,
+        flash_bytes: FLASH_BYTES,
+    },
+    transports: Transports {
+        usb_hid: true,
+        ble: false,
+    },
     peripherals: PeripheralsInfo {
         display: DisplayKind::None,
         keypad: false,
@@ -40,7 +47,10 @@ pub const BOARD_INFO: BoardInfo = BoardInfo {
         fingerprint: false,
         console: false,
     },
-    storage: StorageInfo { kind: StorageKind::InternalFlash, capacity: STORE_BYTES },
+    storage: StorageInfo {
+        kind: StorageKind::InternalFlash,
+        capacity: STORE_BYTES,
+    },
 };
 
 /// Monotonic millisecond timebase from `embassy-time`.
@@ -51,10 +61,10 @@ pub fn now_ms() -> u64 {
 
 #[cfg(target_arch = "arm")]
 mod board {
+    use embassy_stm32::Peri;
     use embassy_stm32::flash::Flash;
     use embassy_stm32::gpio::{Input, Level, Output, Pull, Speed};
     use embassy_stm32::peripherals::{FLASH, PA0, PC13};
-    use embassy_stm32::Peri;
     use embassy_time::Instant;
 
     use librekey_board::{
@@ -127,7 +137,9 @@ mod board {
 
     impl<'d> BlackPillButton<'d> {
         pub fn new(pin: Peri<'d, PA0>) -> Self {
-            Self { pin: Input::new(pin, Pull::Down) }
+            Self {
+                pin: Input::new(pin, Pull::Down),
+            }
         }
     }
 
@@ -149,7 +161,9 @@ mod board {
     impl<'d> BlackPillLed<'d> {
         pub fn new(pin: Peri<'d, PC13>) -> Self {
             // Start with the LED off (pin high).
-            Self { pin: Output::new(pin, Level::High, Speed::Low) }
+            Self {
+                pin: Output::new(pin, Level::High, Speed::Low),
+            }
         }
     }
 
@@ -191,13 +205,21 @@ mod board {
                 NoFingerprint,
             );
             let led = BlackPillLed::new(pins.led);
-            Self { storage, platform, led }
+            Self {
+                storage,
+                platform,
+                led,
+            }
         }
 
         /// Consume the board into the store, platform and LED that the
         /// firmware loop drives.
         pub fn into_parts(self) -> BoardParts<'d> {
-            BoardParts { storage: self.storage, platform: self.platform, led: self.led }
+            BoardParts {
+                storage: self.storage,
+                platform: self.platform,
+                led: self.led,
+            }
         }
     }
 

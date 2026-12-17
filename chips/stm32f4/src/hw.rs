@@ -38,11 +38,7 @@ impl PageFlash for HwFlash<'_> {
         let _ = self.flash.blocking_read(flash_offset(offset), out);
     }
 
-    fn program(
-        &mut self,
-        offset: usize,
-        data: &[u8; FLASH_PAGE_SIZE],
-    ) -> Result<(), StorageError> {
+    fn program(&mut self, offset: usize, data: &[u8; FLASH_PAGE_SIZE]) -> Result<(), StorageError> {
         self.flash
             .blocking_write(flash_offset(offset), data)
             .map_err(|_| StorageError::Io)
@@ -106,7 +102,9 @@ impl Entropy {
             folded = sha256(&h_in[..32 + chunk]);
             off += chunk;
         }
-        Self { drbg: Drbg::from_seed(&folded) }
+        Self {
+            drbg: Drbg::from_seed(&folded),
+        }
     }
 
     /// Mix additional jitter into the DRBG.

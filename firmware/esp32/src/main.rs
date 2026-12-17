@@ -48,9 +48,7 @@ use static_cell::StaticCell;
 use trouble_host::prelude::ExternalController;
 
 use librekey_ble::REPORT_SIZE;
-use librekey_ble::{
-    BleBackend, BleControl, BleSecurityPolicy, PairingIo, PolicyAction,
-};
+use librekey_ble::{BleBackend, BleControl, BleSecurityPolicy, PairingIo, PolicyAction};
 use librekey_board::Board;
 use librekey_board_esp32_devkit::{
     BoardHandles, BoardParts, Esp32Console, Esp32DevkitBoard, Esp32Leds, Esp32Platform,
@@ -95,9 +93,7 @@ fn describe_control(ctrl: BleControl) -> &'static [u8] {
             }
         }
         BleControl::Disconnected => b"LibreKey: BLE disconnected\r\n",
-        BleControl::BondsLoaded { count } if count > 0 => {
-            b"LibreKey: BLE bonds restored\r\n"
-        }
+        BleControl::BondsLoaded { count } if count > 0 => b"LibreKey: BLE bonds restored\r\n",
         BleControl::PairingComplete { .. } => b"LibreKey: BLE pairing complete\r\n",
         BleControl::PairingFailed(_) => b"LibreKey: BLE pairing failed\r\n",
         BleControl::BondStoreFailed => b"LibreKey: BLE bond save failed\r\n",
@@ -177,7 +173,9 @@ async fn device_loop(
         if router.engine_mut().platform_mut().take_discovery_request() {
             let action = policy.open_discoverable(now);
             apply_action(&mut ble, action);
-            console.write(b"LibreKey: discovery window open for 60 s\r\n").await;
+            console
+                .write(b"LibreKey: discovery window open for 60 s\r\n")
+                .await;
         }
 
         // 4. Reports from the BLE backend (host MSG after the GATT layer has
@@ -194,7 +192,9 @@ async fn device_loop(
         if router.engine_mut().take_reset_performed() {
             let action = policy.on_reset();
             apply_action(&mut ble, action);
-            console.write(b"LibreKey: authenticator reset, BLE bonds cleared\r\n").await;
+            console
+                .write(b"LibreKey: authenticator reset, BLE bonds cleared\r\n")
+                .await;
         }
 
         // 5. Router → BLE backend. Keep one packet back if the channel is
@@ -243,7 +243,13 @@ async fn main(_spawner: Spawner) {
     esp_rtos::start(timg0.timer0);
 
     let _ = board.info();
-    let BoardParts { storage, platform, console, leds, bond_flash } = board.into_parts();
+    let BoardParts {
+        storage,
+        platform,
+        console,
+        leds,
+        bond_flash,
+    } = board.into_parts();
 
     // --- BLE controller (native backend) ------------------------------------
     let connector = BleConnector::new(

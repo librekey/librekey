@@ -1,12 +1,12 @@
 //! Storage resilience: hot-region persistence, compaction, corrupt-state
 //! lockout and multi-transport output filtering.
 
-use librekey_core::authenticator::{hid_cmd, Authenticator};
+use librekey_core::authenticator::{Authenticator, hid_cmd};
 use librekey_core::error::{CtapError, StorageError};
 use librekey_core::platform::TransportId;
 use librekey_core::router::Router;
-use librekey_core::storage::{MemoryStorage, Storage, HOT_DATA_LEN};
-use librekey_host::{encode, HostError, HostPlatform, VirtualAuthenticator};
+use librekey_core::storage::{HOT_DATA_LEN, MemoryStorage, Storage};
+use librekey_host::{HostError, HostPlatform, VirtualAuthenticator, encode};
 
 fn mc_payload(rp: &str, user: &[u8], rk: bool) -> Vec<u8> {
     let body = encode(|w| {
@@ -72,11 +72,14 @@ fn expect_processing<T: std::fmt::Debug>(r: Result<T, HostError>) {
 fn resident_login_persists_through_hot_region_across_reboot() {
     let mut va = VirtualAuthenticator::new(b"hot-seed", 4096);
     let cid = va.init().unwrap();
-    va.ctap2(0x01, &mc_payload("hot.example", b"user-1", true)[1..]).unwrap();
+    va.ctap2(0x01, &mc_payload("hot.example", b"user-1", true)[1..])
+        .unwrap();
     let epoch_after_register = va.inner().state().epoch;
     let cold_before = va.storage_snapshot().committed_bytes().to_vec();
 
-    let resp = va.transact(cid, hid_cmd::CBOR, &ga_resident_payload("hot.example")).unwrap();
+    let resp = va
+        .transact(cid, hid_cmd::CBOR, &ga_resident_payload("hot.example"))
+        .unwrap();
     assert_eq!(resp[0], 0x00);
     assert_eq!(va.inner().state().global_sign_count, 1);
     // The full snapshot was not rewritten: only the hot record changed.
@@ -90,7 +93,8 @@ fn resident_login_persists_through_hot_region_across_reboot() {
     let mut va2 = VirtualAuthenticator::with_parts(snapshot, HostPlatform::new(b"hot-seed"));
     let cid2 = va2.init().unwrap();
     assert_eq!(va2.inner().state().global_sign_count, 1);
-    va2.transact(cid2, hid_cmd::CBOR, &ga_resident_payload("hot.example")).unwrap();
+    va2.transact(cid2, hid_cmd::CBOR, &ga_resident_payload("hot.example"))
+        .unwrap();
     assert_eq!(va2.inner().state().global_sign_count, 2);
 }
 
@@ -98,7 +102,8 @@ fn resident_login_persists_through_hot_region_across_reboot() {
 fn corrupt_snapshot_locks_down_until_reset() {
     let mut va = VirtualAuthenticator::new(b"corrupt-seed", 4096);
     let _cid = va.init().unwrap();
-    va.ctap2(0x01, &mc_payload("corrupt.example", b"user-1", false)[1..]).unwrap();
+    va.ctap2(0x01, &mc_payload("corrupt.example", b"user-1", false)[1..])
+        .unwrap();
 
     let mut storage = va.storage_snapshot();
     storage.corrupt_committed_byte(0);
@@ -114,7 +119,8 @@ fn corrupt_snapshot_locks_down_until_reset() {
     // A factory reset is the only way out and clears the lock.
     va2.ctap2(0x07, &[0xa0]).unwrap();
     assert!(!va2.inner().is_state_corrupt());
-    va2.ctap2(0x01, &mc_payload("corrupt.example", b"user-2", false)[1..]).unwrap();
+    va2.ctap2(0x01, &mc_payload("corrupt.example", b"user-2", false)[1..])
+        .unwrap();
 }
 
 struct BoundedHot {
@@ -201,22 +207,37 @@ fn full_hot_region_compacts_into_snapshot_and_clears() {
     };
     let mut engine = Authenticator::new(storage, HostPlatform::new(b"compact-seed"));
     let mut now = 0u64;
-    let r = send_cbor(&mut engine, &mc_payload("compact.example", b"user-1", true), &mut now);
+    let r = send_cbor(
+        &mut engine,
+        &mc_payload("compact.example", b"user-1", true),
+        &mut now,
+    );
     assert_eq!(r[0], 0x00);
     let commits_after_register = engine.storage_mut().cold_commits;
 
     // First login uses the single hot slot.
-    let r = send_cbor(&mut engine, &ga_resident_payload("compact.example"), &mut now);
+    let r = send_cbor(
+        &mut engine,
+        &ga_resident_payload("compact.example"),
+        &mut now,
+    );
     assert_eq!(r[0], 0x00);
     assert_eq!(engine.state().global_sign_count, 1);
     assert_eq!(engine.storage_mut().cold_commits, commits_after_register);
 
     // Second login finds the hot region full: it folds into a full snapshot
     // commit (new epoch) and clears the hot region, keeping the counter.
-    let r = send_cbor(&mut engine, &ga_resident_payload("compact.example"), &mut now);
+    let r = send_cbor(
+        &mut engine,
+        &ga_resident_payload("compact.example"),
+        &mut now,
+    );
     assert_eq!(r[0], 0x00);
     assert_eq!(engine.state().global_sign_count, 2);
-    assert_eq!(engine.storage_mut().cold_commits, commits_after_register + 1);
+    assert_eq!(
+        engine.storage_mut().cold_commits,
+        commits_after_register + 1
+    );
     assert_eq!(engine.storage_mut().clears, 1);
     assert_eq!(engine.storage_mut().writes, 1);
     assert_eq!(engine.state().epoch, 2);

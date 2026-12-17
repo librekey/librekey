@@ -85,7 +85,10 @@ impl BleSecurityPolicy {
     /// Open a 60 s discovery window (user pressed the pairing button/menu).
     pub fn open_discoverable(&mut self, now_ms: u64) -> PolicyAction {
         self.discoverable_until_ms = Some(now_ms + DISCOVERY_WINDOW_MS);
-        PolicyAction { set_discoverable: Some(true), ..Default::default() }
+        PolicyAction {
+            set_discoverable: Some(true),
+            ..Default::default()
+        }
     }
 
     /// Is the device currently discoverable/advertising?
@@ -96,7 +99,10 @@ impl BleSecurityPolicy {
     /// Close the discovery window (e.g. pairing finished or link connected).
     pub fn close_discoverable(&mut self) -> PolicyAction {
         self.discoverable_until_ms = None;
-        PolicyAction { set_discoverable: Some(false), ..Default::default() }
+        PolicyAction {
+            set_discoverable: Some(false),
+            ..Default::default()
+        }
     }
 
     /// Time-driven maintenance: close the discovery window on expiry.
@@ -104,7 +110,10 @@ impl BleSecurityPolicy {
         if let Some(until) = self.discoverable_until_ms {
             if now_ms >= until {
                 self.discoverable_until_ms = None;
-                return PolicyAction { set_discoverable: Some(false), ..Default::default() };
+                return PolicyAction {
+                    set_discoverable: Some(false),
+                    ..Default::default()
+                };
             }
         }
         PolicyAction::default()
@@ -115,7 +124,10 @@ impl BleSecurityPolicy {
         !self.pairing_active
             && matches!(
                 self.link,
-                Link::Connected { bonded: true, encrypted: true }
+                Link::Connected {
+                    bonded: true,
+                    encrypted: true
+                }
             )
     }
 
@@ -275,7 +287,11 @@ impl BleSecurityPolicy {
         self.pairing_active = false;
         self.pairing_failures = 0;
         self.pairing_lockout_until_ms = 0;
-        PolicyAction { set_discoverable: Some(false), unbind_all: true, pairing_io: None }
+        PolicyAction {
+            set_discoverable: Some(false),
+            unbind_all: true,
+            pairing_io: None,
+        }
     }
 }
 

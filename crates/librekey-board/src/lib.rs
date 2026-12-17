@@ -30,11 +30,11 @@ pub mod random;
 pub use info::{
     BoardInfo, ChipInfo, DisplayKind, PeripheralsInfo, StorageInfo, StorageKind, Transports,
 };
+pub use librekey_ui::DisplayBuffer;
 pub use peripherals::{
     Buttons, Display, Fingerprint, FingerprintEvent, KeyMatrix, Led, NoFingerprint, NoLed,
     NullDisplay,
 };
-pub use librekey_ui::DisplayBuffer;
 pub use platform::{
     ButtonPlatform, CONFIRM_HOLD_MS, DISPLAY_RETRY_MS, KeypadOledPlatform, MESSAGE_MS, MsgTag,
 };

@@ -35,10 +35,7 @@ fn parses_nodes_args_props_and_children() {
 
 #[test]
 fn parses_string_escapes_comments_and_semicolon_separators() {
-    let doc = parse(
-        "/* block\ncomment */ text x=1 \"a\\\"b\\n\"; row \"r\"\n",
-    )
-    .unwrap();
+    let doc = parse("/* block\ncomment */ text x=1 \"a\\\"b\\n\"; row \"r\"\n").unwrap();
     assert_eq!(doc.len(), 2);
     assert_eq!(doc[0].name, "text");
     assert_eq!(doc[0].arg_str(0), Some("a\"b\n"));

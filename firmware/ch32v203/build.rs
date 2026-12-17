@@ -12,7 +12,9 @@ fn main() {
         // 128 KiB flash = 123392 B code + 7680 B credential store, 64 KiB RAM.
         ("123392", "64K")
     } else {
-        panic!("enable the ch32v203rbt6 feature (CH32V203C8T6 is not supported yet: image is ~100 KiB)");
+        panic!(
+            "enable the ch32v203rbt6 feature (CH32V203C8T6 is not supported yet: image is ~100 KiB)"
+        );
     };
 
     let template = std::fs::read_to_string("memory.x").expect("read memory.x");

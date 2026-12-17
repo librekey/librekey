@@ -45,9 +45,8 @@ use embassy_sync::channel::Channel;
 use embassy_sync::signal::Signal;
 use trouble_host::prelude::*;
 
-use librekey_ble::bond_log::{
-    BleBond, BleBondLog, BondData, BondFlash, MAX_BONDS_USIZE,
-};
+use crate::hw::{Entropy, HwFlash};
+use librekey_ble::bond_log::{BleBond, BleBondLog, BondData, BondFlash, MAX_BONDS_USIZE};
 use librekey_ble::fido::{
     CONTROL_POINT_LENGTH, MAX_FRAME_LEN, MAX_MSG_REPORTS, SERVICE_REVISION_FIDO2,
 };
@@ -55,7 +54,6 @@ use librekey_ble::{
     BleBackend, BleControl, BleError, CtapBleBridge, FidoFrameAssembler, FidoFrameSplitter,
     HostOutcome, PairingIo, REPORT_SIZE,
 };
-use crate::hw::{Entropy, HwFlash};
 
 /// BLE local name shown during discovery and pairing (per chip).
 #[cfg(feature = "esp32c2")]
@@ -357,7 +355,11 @@ fn stored_to_bond(bond: &BleBond) -> Option<BondInformation> {
     if bond.address_kind > 1 || bond.security_level > 2 {
         return None;
     }
-    let kind = if bond.address_kind == 0 { AddrKind::PUBLIC } else { AddrKind::RANDOM };
+    let kind = if bond.address_kind == 0 {
+        AddrKind::PUBLIC
+    } else {
+        AddrKind::RANDOM
+    };
     let addr = Address::new(kind, BdAddr::new(bond.address));
     let irk = match bond.irk {
         Some(bytes) => Some(IdentityResolvingKey::from_le_bytes(bytes)?),
@@ -538,15 +540,15 @@ async fn connected_loop<C: Controller, F: BondFlash>(
                         let slot = stored.insert(stored_bond);
                         if bond_log.save(stored) {
                             sync_stack_bonds(stack, stored);
-                            let _ = CONTROLS
-                                .try_send(BleControl::PairingComplete { slot: slot as u8 });
+                            let _ =
+                                CONTROLS.try_send(BleControl::PairingComplete { slot: slot as u8 });
                         } else {
                             // Keep the RAM bond usable for this session, but
                             // tell the application it did not persist.
                             sync_stack_bonds(stack, stored);
                             let _ = CONTROLS.try_send(BleControl::BondStoreFailed);
-                            let _ = CONTROLS
-                                .try_send(BleControl::PairingComplete { slot: slot as u8 });
+                            let _ =
+                                CONTROLS.try_send(BleControl::PairingComplete { slot: slot as u8 });
                         }
                     }
                 }
@@ -698,7 +700,10 @@ where
             let mut entropy = Entropy::new();
             entropy.fill(&mut local_irk);
             local_irk[0] |= 1;
-            let data = BondData { local_irk, ..Default::default() };
+            let data = BondData {
+                local_irk,
+                ..Default::default()
+            };
             if !bond_log.save(&data) {
                 let _ = CONTROLS.try_send(BleControl::BondStoreFailed);
             }
@@ -724,7 +729,9 @@ where
             let _ = stack.add_bond_information(bond);
         }
     }
-    let _ = CONTROLS.try_send(BleControl::BondsLoaded { count: stored.count });
+    let _ = CONTROLS.try_send(BleControl::BondsLoaded {
+        count: stored.count,
+    });
     let runner = stack.runner();
     let mut peripheral = stack.peripheral();
     let server = FidoServer::new_with_config(GapConfig::Peripheral(PeripheralConfig {
@@ -745,7 +752,8 @@ where
             }
         },
         async {
-            let _ = peripheral_task(&mut peripheral, &server, &stack, &mut bond_log, &mut stored).await;
+            let _ =
+                peripheral_task(&mut peripheral, &server, &stack, &mut bond_log, &mut stored).await;
         },
     )
     .await;

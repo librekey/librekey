@@ -9,8 +9,8 @@ use crate::crypto;
 use crate::error::{CtapError, CtapResult};
 use crate::platform::Platform;
 use crate::state::{
-    CRED_FLAG_CRED_BLOB, CRED_FLAG_RK, CRED_PROTECT_SHIFT, MAX_CRED_BLOB_LEN, MAX_CREDENTIALS,
-    MAX_CRED_ID_LEN, MAX_USER_DISPLAY_NAME_LEN, MAX_USER_ID_LEN, MAX_USER_NAME_LEN,
+    CRED_FLAG_CRED_BLOB, CRED_FLAG_RK, CRED_PROTECT_SHIFT, MAX_CRED_BLOB_LEN, MAX_CRED_ID_LEN,
+    MAX_CREDENTIALS, MAX_USER_DISPLAY_NAME_LEN, MAX_USER_ID_LEN, MAX_USER_NAME_LEN,
     StoredCredential,
 };
 use crate::storage::Storage;
@@ -60,7 +60,7 @@ struct ExcludeId {
     len: u16,
 }
 
-    #[inline(never)]
+#[inline(never)]
 pub(crate) fn start<S: Storage, P: Platform>(
     auth: &mut Authenticator<S, P>,
     origin: Origin,
@@ -154,8 +154,7 @@ pub(crate) fn start<S: Storage, P: Platform>(
                         }
                         Key::Text("displayName") => {
                             let s = sub.r.read_text().cbor()?;
-                            user_display_len =
-                                copy_text_truncated(s, &mut user_display) as u8;
+                            user_display_len = copy_text_truncated(s, &mut user_display) as u8;
                         }
                         _ => sub.skip_value()?,
                     }
@@ -271,12 +270,14 @@ pub(crate) fn start<S: Storage, P: Platform>(
                             }
                         }
                         Key::Text("largeBlobKey") => {
-                            large_blob_key = sub.r.peek_type().map(|t| t.is_simple()).unwrap_or(false)
-                                && sub.r.read_bool().cbor()?;
+                            large_blob_key =
+                                sub.r.peek_type().map(|t| t.is_simple()).unwrap_or(false)
+                                    && sub.r.read_bool().cbor()?;
                         }
                         Key::Text("minPinLength") => {
-                            min_pin_length = sub.r.peek_type().map(|t| t.is_simple()).unwrap_or(false)
-                                && sub.r.read_bool().cbor()?;
+                            min_pin_length =
+                                sub.r.peek_type().map(|t| t.is_simple()).unwrap_or(false)
+                                    && sub.r.read_bool().cbor()?;
                         }
                         _ => sub.skip_value()?,
                     }
@@ -392,8 +393,8 @@ pub(crate) fn start<S: Storage, P: Platform>(
 
     let mut cred_id = [0u8; 32];
     auth.platform.fill_random(&mut cred_id);
-    let private_key =
-        crypto::generate_keypair(&mut |out| auth.platform.fill_random(out)).map_err(|_| CtapError::Processing)?;
+    let private_key = crypto::generate_keypair(&mut |out| auth.platform.fill_random(out))
+        .map_err(|_| CtapError::Processing)?;
 
     let inner = PendingMakeCredential {
         rp_id_hash,
@@ -422,7 +423,11 @@ pub(crate) fn start<S: Storage, P: Platform>(
     };
 
     if local_uv {
-        let stage = if auth.state.pin_set { PinStage::Verify } else { PinStage::SetFirst };
+        let stage = if auth.state.pin_set {
+            PinStage::Verify
+        } else {
+            PinStage::SetFirst
+        };
         auth.enter_uv(origin, now_ms, stage, UvResume::MakeCredential(inner));
     } else {
         let mut rp_buf = [0u8; 64];
@@ -451,7 +456,7 @@ pub(crate) fn start<S: Storage, P: Platform>(
 
 /// Called once the user confirmed presence: emit a packed self-attestation,
 /// persist the credential and emit the makeCredential response.
-    #[inline(never)]
+#[inline(never)]
 pub(crate) fn finish<S: Storage, P: Platform>(
     auth: &mut Authenticator<S, P>,
     pm: PendingMakeCredential,
@@ -461,7 +466,11 @@ pub(crate) fn finish<S: Storage, P: Platform>(
 
     // Discoverable credentials report the global signature counter; other
     // credentials start at 0 (CTAP 2.1 §6.1).
-    let sign_count = if pm.rk { auth.state.global_sign_count } else { 0 };
+    let sign_count = if pm.rk {
+        auth.state.global_sign_count
+    } else {
+        0
+    };
 
     // Non-discoverable credentials are stateless: their material is wrapped
     // into the credential ID with the device key instead of consuming one of
@@ -552,7 +561,9 @@ pub(crate) fn finish<S: Storage, P: Platform>(
         cred.user_display_len = pm.user_display_len;
         cred.user_display = pm.user_display;
 
-        auth.state.add_credential(cred).map_err(|_| CtapError::KeyStoreFull)?;
+        auth.state
+            .add_credential(cred)
+            .map_err(|_| CtapError::KeyStoreFull)?;
         let next_seq = auth.state.next_seq.wrapping_add(1);
         auth.commit_state_changes(&mut |s| s.next_seq = next_seq)?;
     } else if key_new {
@@ -563,8 +574,7 @@ pub(crate) fn finish<S: Storage, P: Platform>(
         auth.pin_token_after_up();
     }
 
-    let min_pin_out = pm.min_pin_length
-        && auth.state.min_pin_length_allowed_for(&pm.rp_id_hash);
+    let min_pin_out = pm.min_pin_length && auth.state.min_pin_length_allowed_for(&pm.rp_id_hash);
     let ext_entries = usize::from(pm.hmac_secret)
         + usize::from(pm.cred_blob_requested)
         + usize::from(min_pin_out);

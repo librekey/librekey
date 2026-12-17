@@ -41,7 +41,10 @@ pub struct TextBuf {
 
 impl TextBuf {
     pub const fn new() -> Self {
-        Self { buf: [0; 96], len: 0 }
+        Self {
+            buf: [0; 96],
+            len: 0,
+        }
     }
 
     pub fn clear(&mut self) {
