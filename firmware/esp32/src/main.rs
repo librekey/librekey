@@ -53,7 +53,7 @@ use librekey_ble::{BleBackend, BleControl, BleSecurityPolicy, PairingIo, PolicyA
 use librekey_board::Board;
 use librekey_board_esp32_devkit::{
     BoardHandles, BoardParts, Esp32Console, Esp32DevkitBoard, Esp32Leds, Esp32Platform,
-    Esp32Storage, READY_BANNER,
+    Esp32Storage, PasskeyEntry, PasskeyPoll, READY_BANNER,
 };
 use librekey_core::platform::TransportId;
 use librekey_core::router::Router;
@@ -138,11 +138,29 @@ async fn device_loop(
     let mut report = [0u8; REPORT_SIZE];
     let mut pkt = [0u8; REPORT_SIZE];
     let mut pending_tx: Option<[u8; REPORT_SIZE]> = None;
+    let mut passkey_entry: Option<PasskeyEntry> = None;
 
     loop {
         ticker.next().await;
         let now = now_ms();
         router.engine_mut().platform_mut().set_time(now);
+
+        // 0. Advance an active Passkey Entry prompt without blocking the
+        //    BLE/CTAPHID loop (the BLE task waits on PASSKEY_INPUT/PAIRING_IO
+        //    in parallel while console bytes arrive).
+        if let Some(entry) = passkey_entry.as_mut() {
+            match console.poll_passkey(entry).await {
+                PasskeyPoll::Pending => {}
+                PasskeyPoll::Complete(code) => {
+                    ble.pairing_passkey(code);
+                    passkey_entry = None;
+                }
+                PasskeyPoll::Cancelled => {
+                    ble.pairing_io(PairingIo::Reject);
+                    passkey_entry = None;
+                }
+            }
+        }
 
         // 1. BLE link / pairing events → security policy → backend actions.
         loop {
@@ -155,13 +173,21 @@ async fn device_loop(
                 console.write(text).await;
             }
             let action = policy.on_control(ctrl, now);
+            let pairing_io = action.pairing_io;
             apply_action(&mut ble, action);
+            if matches!(
+                ctrl,
+                BleControl::Disconnected
+                    | BleControl::PairingComplete { .. }
+                    | BleControl::PairingFailed(_)
+            ) {
+                passkey_entry = None;
+            }
             if let BleControl::PairingPasskeyInput { .. } = ctrl {
-                // Policy already answered `KeyboardOnly`; now collect the code
-                // typed on the console and hand it to the BLE stack.
-                match console.prompt_passkey().await {
-                    Some(code) => ble.pairing_passkey(code),
-                    None => ble.pairing_io(PairingIo::Reject),
+                // Only prompt when the policy actually selected KeyboardOnly;
+                // a locked-out / Reject policy answer was already applied.
+                if pairing_io == Some(PairingIo::KeyboardOnly) {
+                    passkey_entry = Some(console.begin_passkey_prompt().await);
                 }
             }
         }

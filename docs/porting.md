@@ -170,8 +170,8 @@ loop {
 Keep the credential store out of the linker's code region. The CH32V203 and
 RP2040 `build.rs` files render `memory.x` with the code region shortened by
 12 KiB default (`RP2040` also reserves the 256-byte `BOOT2` region and links
-`link-rp.x`); STM32F411 reserves flash sectors 6/7 (256 KiB) and links a
-256 KiB `FLASH` region. For a new chip:
+`link-rp.x`); STM32F411 reserves flash sectors 5/6/7 (384 KiB) and links a
+128 KiB `FLASH` region (sectors 0..4). For a new chip:
 
 1. Set `FLASH_BYTES` for the variant (feature-gated).
 2. Reserve the store sectors in the linker script (and remember any boot

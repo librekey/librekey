@@ -344,10 +344,16 @@ On the BLE link the host speaks the FIDO CTAP2-over-BLE framing
 * Passkey Entry (legacy, not used by these firmware builds):
   1. Host initiates pairing; trouble would emit `PassKeyInput`.
   2. The BLE task sends `BleControl::PairingPasskeyInput` to the main loop;
-     the policy answers `PairingIo::KeyboardOnly`.
+     the policy answers `PairingIo::KeyboardOnly` (a locked-out / `Reject`
+     policy answer skips the prompt and cancels pairing immediately).
   3. The firmware prints `LibreKey: enter 6-digit pairing passkey:` on the
-     serial console and reads 6 digits + Enter (30 s timeout).
-  4. `ble.pairing_passkey(code)` delivers the code.
+     serial console and returns a `PasskeyEntry` state machine to the 10 ms
+     device loop; each tick polls the console non-blockingly (6 digits,
+     Enter, backspace, 30 s timeout) instead of awaiting input inside the
+     loop, so BLE reports, CTAPHID traffic, LED updates and discovery
+     timing continue while the user types.
+  4. `ble.pairing_passkey(code)` delivers the code; timeout/closed console
+     cancels via `ble.pairing_io(PairingIo::Reject)`.
 * Numeric Comparison (`PassKeyConfirm`/`PassKeyDisplay`) is only possible if
   the backend answers `DisplayYesNo`; these boards have no display, so the
   policy rejects it. The GATT control point is writable once the link is

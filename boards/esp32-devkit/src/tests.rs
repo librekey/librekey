@@ -49,3 +49,31 @@ fn c3_default_profile_is_luatos() {
         assert_eq!(FLASH_BYTES, 8 * 1024 * 1024);
     }
 }
+
+#[test]
+fn passkey_entry_accepts_six_digits_with_backspace() {
+    let mut entry = PasskeyEntry::new(0);
+    for b in b"12" {
+        assert_eq!(entry.push_byte(*b, 10), PasskeyInput::Digit(*b));
+    }
+    assert_eq!(entry.push_byte(0x7f, 11), PasskeyInput::Backspace);
+    for b in b"3456" {
+        assert_eq!(entry.push_byte(*b, 12), PasskeyInput::Digit(*b));
+    }
+    assert_eq!(entry.push_byte(b'7', 13), PasskeyInput::Digit(b'7'));
+    assert_eq!(entry.push_byte(b'8', 14), PasskeyInput::Ignore);
+    assert_eq!(entry.push_byte(b'\r', 15), PasskeyInput::Complete(134567));
+}
+
+#[test]
+fn passkey_entry_incomplete_enter_resets_and_timeout_cancels() {
+    let mut entry = PasskeyEntry::new(1_000);
+    assert_eq!(entry.push_byte(b'1', 1_000), PasskeyInput::Digit(b'1'));
+    assert_eq!(entry.push_byte(b'\r', 1_001), PasskeyInput::Incomplete);
+    assert_eq!(entry.push_byte(b'2', 1_002), PasskeyInput::Digit(b'2'));
+    assert_eq!(
+        entry.push_byte(b'3', 1_000 + PASSKEY_TIMEOUT_MS),
+        PasskeyInput::Expired
+    );
+    assert!(entry.is_expired(1_000 + PASSKEY_TIMEOUT_MS));
+}

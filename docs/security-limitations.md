@@ -108,6 +108,12 @@ rewrite the counter. Meaningful protection needs one of:
 * Remaining: headless ESP32 boards cannot list or remove individual bonds
   from a local menu (only reset / `UNBIND` clears them); bond log wear is
   concentrated in one erase sector.
+* **Accepted trade-off**: STM32F411 full snapshot commits erase a 128 KiB
+  sector synchronously, which stalls CPU flash fetches and therefore USB
+  servicing for the erase duration (the command response is drained after the
+  commit; the host may see a transient USB stall/disconnect). This follows
+  from the F411CE sector layout plus the 89 KiB firmware image; see
+  `docs/stm32f411.md`.
 * **Accepted trade-off**: ESP32 boards are headless, so SMP uses
   `NoInputNoOutput` / Just Works. The link is encrypted and bonded but not
   MITM-authenticated (no PIN/passkey prompt); an active attacker during

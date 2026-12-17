@@ -27,9 +27,10 @@
 | 文档主图切换 8-bit 像素风 | ✅ 已完成（三张文档主图已按 pixel 重渲染检查） | `2a69a21` | 三份 `docs/schematics/*.kdl` 根节点写入 `style="pixel"`；`just schematics` 产出 pixel 版 `ch32v203-ref-schematic` / `esp32c3-devkit-schematic` / `architecture-overview` 主图；渲染器未写 style 时默认主题仍为 `paper`，其余样式对照仍在 `docs/schematics/styles/` |
 | CTAP 2.1 协议能力补全：权限令牌、扩展、largeBlobs、config、attestation | ✅ 已完成（host 测试全过；两固件编译链接通过） | 未提交（工作区） | `PinUvAuthToken` 权限模型（0x09 权限位/绑定/30 s 超时/UP 后降为 lbw）；hmac-secret / credBlob / largeBlobKey / minPinLength 扩展；`authenticatorLargeBlobs`（0x0C）；`authenticatorConfig`（0x0D：toggleAlwaysUv、setMinPINLength）；packed 自证明；常驻凭据全局签名计数；状态快照 LKS3；存储缩到 8 KiB、凭据槽 8 个、代码区 120 KiB 以容纳功能；新增 4 项 flows 集成测试 |
 | 架构优化：冷热存储分离、损坏锁定与接口收敛 | ✅ 已完成（160 项 host 测试通过；四芯片固件 release 构建通过，未提交） | 工作区改动 | LKS5（epoch）+ 12 KiB 默认存储（两 4 KiB bank + 4 KiB 热区日志；CH32V203 紧凑 7.5 KiB 布局）；`MAX_STATE_LEN = 3314`；损坏快照显式锁定（仅 getInfo/reset）；`Origin` 枚举、`Rng`/`UiPlatform` 拆分、Router 未知传输丢弃；事务式提交、CI、随机化往返测试与文档同步 |
-| 安全与传输架构收敛（评审整改） | ✅ 已完成（188 项 host 测试通过；12 个固件目标 release 构建通过，未提交） | 工作区改动 | 密钥 Drop 清零；`getNextAssertion`/largeBlobs 分片绑定 Origin + 30 s 超时；PIN 重试持久化失败 fail-closed；outbox 公平排空（跳过忙链路）/keepalive 槽回收；Router 按 `transport_mask` 只建所需链路；状态快照 `LKS` v6（兼容读取旧 `LKS5` 并在下次提交重写）；PIN/列表上限常量单源；板级 build.rs 共享 driver；抽出 `chips/rp-common`；getInfo 静态 CBOR 预编码与 `Router::tick` 非内联回收 CH32 体积；文档同步 |
+| 安全与传输架构收敛（评审整改） | ✅ 已完成（188 项 host 测试通过；12 个固件目标 release 构建通过） | `30bcf9a` | 密钥 Drop 清零；`getNextAssertion`/largeBlobs 分片绑定 Origin + 30 s 超时；PIN 重试持久化失败 fail-closed；outbox 公平排空（跳过忙链路）/keepalive 槽回收；Router 按 `transport_mask` 只建所需链路；状态快照 `LKS` v6（兼容读取旧 `LKS5` 并在下次提交重写）；PIN/列表上限常量单源；板级 build.rs 共享 driver；抽出 `chips/rp-common`；getInfo 静态 CBOR 预编码与 `Router::tick` 非内联回收 CH32 体积；文档同步 |
+| ESP32 非阻塞 Passkey 输入与文档收敛 | ✅ 已完成（190 项 host 测试通过；ESP32 七款 release 构建通过） | 工作区改动 | ESP32 配对码输入改为 `PasskeyEntry` 状态机 + 每 10 ms 非阻塞轮询，不再卡住 BLE/CTAPHID 主循环最长 30 s；policy 为 `Reject` 时不再误弹输入；抽离纯逻辑并补 2 项 host 单测；同步 STM32 128 KiB 代码区/阻塞擦除说明与 porting/安全文档 |
 
-最新测试计数：core 20、host 53（flows 21 + ui_pin 13 + router 8 + ble_frames 6 + storage_resilience 5）、librekey-store 15、librekey-ble 30、librekey-ui 21、librekey-board 18、librekey-board-config 9、板级 crate 共 6（CH32V203/STM32F411/RP2040/RP2350 各 1，ESP32 devkit 2，ESP32-P4 0）、librekey-schematic 16，共 **188** 项，全部通过（`cargo test --workspace --exclude librekey-fw-esp32`；ESP32 固件为 RISC-V `no_main` 且 `esp-hal` 与 `ch32-hal` 的 `critical-section` restore-state feature 冲突，host 测试需排除）。
+最新测试计数：core 20、host 53（flows 21 + ui_pin 13 + router 8 + ble_frames 6 + storage_resilience 5）、librekey-store 15、librekey-ble 30、librekey-ui 21、librekey-board 18、librekey-board-config 9、板级 crate 共 8（CH32V203/STM32F411/RP2040/RP2350 各 1，ESP32 devkit 4，ESP32-P4 0）、librekey-schematic 16，共 **190** 项，全部通过（`cargo test --workspace --exclude librekey-fw-esp32`；ESP32 固件为 RISC-V `no_main` 且 `esp-hal` 与 `ch32-hal` 的 `critical-section` restore-state feature 冲突，host 测试需排除）。
 
 ## 各阶段完成内容
 
@@ -405,3 +406,13 @@ just package            # 打包 9 个 ELF + 文档
 * **构建/CI/文档**：workspace 注册 `librekey-esp32p4`、`librekey-board-esp32p4-devkit`、`librekey-fw-esp32p4`；`just build-esp32p4` 并纳入 `build-all`/`size`/`package`；CI 固件矩阵新增 `esp32p4`（`riscv32imafc-unknown-none-elf`）；`scripts/package.sh` 支持 `esp32p4`/`rp2350` ELF 与 P4 合并镜像；README、`docs/esp32.md`、`docs/architecture.md` 同步。
 * **验证**：`cargo build -p librekey-fw-esp32p4 --release --target riscv32imafc-unknown-none-elf --offline` 成功（ELF 约 190 KiB）；P4 target clippy `-D warnings` 通过；`librekey-usb --features usb-next` 宿主 clippy 通过；宿主 workspace 测试全部通过；`just board-check` 12 个 profile 通过。
 * **待验证**：ESP32-P4 真机枚举/WebAuthn 联调未做；`boards/esp32p4-devkit.kdl` 的 LED（GPIO2）与按键（GPIO35）引脚为参考板配置，需按实际开发板调整；ESP32-S3 仍缺 Xtensa 工具链（`xtensa-esp32s3-none-elf` / espup），未实现。
+
+
+## ESP32 非阻塞 Passkey Entry 输入（2026-12-17）
+
+* **问题**：`firmware/esp32/src/main.rs` 的 10 ms 主循环在收到 `BleControl::PairingPasskeyInput` 时直接 `console.prompt_passkey().await`，最长阻塞 30 s；期间 BLE 控制事件、CTAPHID 报告、`Router::tick` 与 LED 全部停摆。
+* **状态机**：`boards/esp32-devkit` 抽离纯逻辑 [`PasskeyEntry`] / [`PasskeyInput`] / [`PasskeyPoll`]（6 位数字、回车提交、退格、30 s 超时、不完整回车重置），host 可直接单测；设备端 `Console::begin_passkey_prompt()` 只打印提示并返回状态，`Console::poll_passkey()` 每个循环 tick 以零时长 race 检查串口输入（USB Serial/JTAG / UART0 双控制台规则不变），不再 await 输入。
+* **主循环接线**：`device_loop` 维护 `Option<PasskeyEntry>`，每 tick 先推进一次并处理 `Complete`/`Cancelled`（分别调用 `ble.pairing_passkey(code)` / `ble.pairing_io(PairingIo::Reject)`），同时继续处理 BLE 控制事件、`Router::on_report`/`tick`、响应排空与 LED；仅在 policy 实际返回 `KeyboardOnly` 时启动提示，锁定/拒绝策略不会误弹输入；断开/配对完成/失败时清除活动提示。
+* **新增测试**：`boards/esp32-devkit/src/tests.rs` +2（6 位输入含退格、不完整回车重置与 30 s 超时），板级测试 2 → 4。
+* **文档同步**：`docs/esp32.md` 更新 Passkey Entry 流程；`docs/stm32f411.md`、`docs/porting.md`、`docs/security-limitations.md` 修正 STM32 代码区为 128 KiB（sectors 0..4）并明确 128 KiB 扇区同步擦除阻塞 USB 是当前 F411CE 硬件布局下的已接受限制。
+* **验证**：`cargo fmt --all -- --check`；host 测试 190 项通过；宿主 clippy `-D warnings`；board-config check；ESP32 七款 release 构建通过；`just build-all` 12 个固件目标通过（CH32V203 123114 / 123392，余 278 B）。

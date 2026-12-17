@@ -66,6 +66,97 @@ pub enum BoardInitError {
     Console,
 }
 
+/// Non-blocking 6-digit BLE Passkey Entry state machine.
+///
+/// Pure logic so the prompt can be driven from the 10 ms device loop without
+/// blocking BLE/CTAPHID servicing, and unit-tested on the host.
+pub const PASSKEY_DIGITS: u8 = 6;
+/// Upper bound for typing the pairing code (matches the console prompt).
+pub const PASSKEY_TIMEOUT_MS: u64 = 30_000;
+
+/// State transition produced by feeding one console byte to [`PasskeyEntry`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PasskeyInput {
+    /// Byte ignored (non-digit, extra digit, ...).
+    Ignore,
+    /// Accepted a digit; echo it.
+    Digit(u8),
+    /// Removed the last digit; erase it on the console.
+    Backspace,
+    /// Enter pressed before six digits; prompt was reset.
+    Incomplete,
+    /// Six digits confirmed with CR/LF.
+    Complete(u32),
+    /// Deadline elapsed; prompt is cancelled.
+    Expired,
+}
+
+/// Non-blocking state of a 6-digit BLE Passkey Entry prompt.
+pub struct PasskeyEntry {
+    digits: u32,
+    count: u8,
+    deadline_ms: u64,
+}
+
+impl PasskeyEntry {
+    pub fn new(now_ms: u64) -> Self {
+        Self {
+            digits: 0,
+            count: 0,
+            deadline_ms: now_ms + PASSKEY_TIMEOUT_MS,
+        }
+    }
+
+    /// True once the entry window has elapsed.
+    pub fn is_expired(&self, now_ms: u64) -> bool {
+        now_ms >= self.deadline_ms
+    }
+
+    /// Feed one console byte at `now_ms`.
+    pub fn push_byte(&mut self, byte: u8, now_ms: u64) -> PasskeyInput {
+        if self.is_expired(now_ms) {
+            return PasskeyInput::Expired;
+        }
+        match byte {
+            b'0'..=b'9' if self.count < PASSKEY_DIGITS => {
+                self.digits = self.digits * 10 + (byte - b'0') as u32;
+                self.count += 1;
+                PasskeyInput::Digit(byte)
+            }
+            b'\r' | b'\n' => {
+                if self.count == PASSKEY_DIGITS {
+                    PasskeyInput::Complete(self.digits)
+                } else {
+                    self.digits = 0;
+                    self.count = 0;
+                    PasskeyInput::Incomplete
+                }
+            }
+            0x7f | 0x08 => {
+                if self.count > 0 {
+                    self.digits /= 10;
+                    self.count -= 1;
+                    PasskeyInput::Backspace
+                } else {
+                    PasskeyInput::Ignore
+                }
+            }
+            _ => PasskeyInput::Ignore,
+        }
+    }
+}
+
+/// Outcome of polling an active Passkey Entry prompt.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PasskeyPoll {
+    /// No complete code yet (still waiting for digits/Enter).
+    Pending,
+    /// Six digits were entered and confirmed with CR/LF.
+    Complete(u32),
+    /// Timed out, cancelled, or the console closed.
+    Cancelled,
+}
+
 #[cfg(any(target_arch = "riscv32", target_arch = "xtensa"))]
 mod board {
     use core::cell::RefCell;
@@ -86,7 +177,9 @@ mod board {
     use librekey_esp32::hw::{Entropy, HwFlash};
     use librekey_esp32::store::{BOND_OFFSET, FlashStore, SECTOR_SIZE, STORE_BYTES};
 
-    use crate::{BOARD_BOOT_ACTIVE_LOW, BOARD_INFO, BoardInitError};
+    use crate::{
+        BOARD_BOOT_ACTIVE_LOW, BOARD_INFO, BoardInitError, PasskeyEntry, PasskeyInput, PasskeyPoll,
+    };
 
     /// Scratch buffer for reading the ESP-IDF partition table at boot.
     static PARTITION_TABLE_BUF: StaticCell<[u8; 0xC00]> = StaticCell::new();
@@ -285,13 +378,9 @@ mod board {
             Self::write_usb(&mut self.usb, msg).await;
         }
 
-        /// Wait for one input byte from any console transport until `deadline`.
-        async fn read_byte(&mut self, deadline: Instant) -> ConsoleRead {
-            let now = Instant::now();
-            if now >= deadline {
-                return ConsoleRead::Timeout;
-            }
-            let timeout = Timer::after(deadline - now);
+        /// Wait up to `wait` for one input byte from any console transport.
+        async fn read_byte_for(&mut self, wait: Duration) -> ConsoleRead {
+            let timeout = Timer::after(wait);
 
             #[cfg(feature = "esp32c3")]
             {
@@ -334,51 +423,55 @@ mod board {
             }
         }
 
-        /// Ask the user to type the 6-digit Passkey Entry code on the serial
-        /// console. Returns `None` on timeout (30 s) or if the console input
-        /// stops.
-        pub async fn prompt_passkey(&mut self) -> Option<u32> {
+        /// Write the Passkey Entry prompt and return the prompt state to poll
+        /// from the main device loop (never blocks waiting for input).
+        pub async fn begin_passkey_prompt(&mut self) -> PasskeyEntry {
             self.write(b"\r\nLibreKey: enter 6-digit pairing passkey: ")
                 .await;
-            let mut digits: u32 = 0;
-            let mut count = 0u8;
-            let deadline = Instant::now() + Duration::from_secs(30);
-            loop {
-                match self.read_byte(deadline).await {
-                    ConsoleRead::Byte(byte) => match byte {
-                        b'0'..=b'9' if count < 6 => {
-                            digits = digits * 10 + (byte - b'0') as u32;
-                            count += 1;
-                            self.write(&[byte]).await;
+            PasskeyEntry::new(Instant::now().as_millis())
+        }
+
+        /// Poll the console once for Passkey Entry input. Only the immediate
+        /// console state is inspected (zero-length timer race), so the BLE /
+        /// CTAPHID loop keeps running while the user types.
+        pub async fn poll_passkey(&mut self, entry: &mut PasskeyEntry) -> PasskeyPoll {
+            if entry.is_expired(Instant::now().as_millis()) {
+                self.write(b"\r\nLibreKey: passkey entry timed out\r\n")
+                    .await;
+                return PasskeyPoll::Cancelled;
+            }
+            match self.read_byte_for(Duration::from_ticks(0)).await {
+                ConsoleRead::Byte(byte) => {
+                    match entry.push_byte(byte, Instant::now().as_millis()) {
+                        PasskeyInput::Digit(d) => {
+                            self.write(&[d]).await;
+                            PasskeyPoll::Pending
                         }
-                        b'\r' | b'\n' => {
-                            if count == 6 {
-                                self.write(b"\r\n").await;
-                                return Some(digits);
-                            }
-                            // Incomplete entry: restart on the next digit.
-                            digits = 0;
-                            count = 0;
-                            self.write(b"\r\nLibreKey: enter 6 digits: ").await;
-                        }
-                        0x7f | 0x08 => {
-                            // Backspace
-                            digits /= 10;
-                            count = count.saturating_sub(1);
+                        PasskeyInput::Backspace => {
                             self.write(b"\x08 \x08").await;
+                            PasskeyPoll::Pending
                         }
-                        _ => {}
-                    },
-                    ConsoleRead::Timeout => {
-                        self.write(b"\r\nLibreKey: passkey entry timed out\r\n")
-                            .await;
-                        return None;
+                        PasskeyInput::Incomplete => {
+                            self.write(b"\r\nLibreKey: enter 6 digits: ").await;
+                            PasskeyPoll::Pending
+                        }
+                        PasskeyInput::Complete(code) => {
+                            self.write(b"\r\n").await;
+                            PasskeyPoll::Complete(code)
+                        }
+                        PasskeyInput::Expired => {
+                            self.write(b"\r\nLibreKey: passkey entry timed out\r\n")
+                                .await;
+                            PasskeyPoll::Cancelled
+                        }
+                        PasskeyInput::Ignore => PasskeyPoll::Pending,
                     }
-                    ConsoleRead::Closed => {
-                        self.write(b"\r\nLibreKey: passkey entry cancelled\r\n")
-                            .await;
-                        return None;
-                    }
+                }
+                ConsoleRead::Timeout => PasskeyPoll::Pending,
+                ConsoleRead::Closed => {
+                    self.write(b"\r\nLibreKey: passkey entry cancelled\r\n")
+                        .await;
+                    PasskeyPoll::Cancelled
                 }
             }
         }
