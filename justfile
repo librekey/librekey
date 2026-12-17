@@ -6,6 +6,7 @@
 #   just build-esp32-all  build every ESP32 RISC-V family firmware (C2/C3/C5/C6/C61/H2)
 #   just build-stm32  build the STM32F411 (ARM Cortex-M4F) firmware
 #   just build-rp     build the RP2040 (ARM Cortex-M0+) firmware
+#   just build-rp2350 build the RP2350 (ARM Cortex-M33) firmware
 #   just test         host tests (protocol/core/BLE/store/board/UI)
 #   just package      build + bundle dist/librekey-<version>-<rev>.tar.gz
 #   just flash-ch32   flash CH32V203 via probe-rs (WCH-LinkE in RV mode)
@@ -36,10 +37,12 @@ target := "riscv32imc-unknown-none-elf"
 riscv_imac_target := "riscv32imac-unknown-none-elf"
 arm_stm32_target := "thumbv7em-none-eabihf"
 arm_rp_target := "thumbv6m-none-eabi"
+arm_rp2350_target := "thumbv8m.main-none-eabihf"
 outdir := "target/" + target + "/release"
 imac_outdir := "target/" + riscv_imac_target + "/release"
 stm32_outdir := "target/" + arm_stm32_target + "/release"
 rp_outdir := "target/" + arm_rp_target + "/release"
+rp2350_outdir := "target/" + arm_rp2350_target + "/release"
 dist := "dist"
 pkg_name := "librekey-" + version + "-" + revision
 ch32_elf := outdir + "/librekey-ch32v203"
@@ -51,6 +54,7 @@ esp32_c61_elf := imac_outdir + "/librekey-esp32c61"
 esp32_h2_elf := imac_outdir + "/librekey-esp32h2"
 stm32_elf := stm32_outdir + "/librekey-stm32f411"
 rp_elf := rp_outdir + "/librekey-rp2040"
+rp2350_elf := rp2350_outdir + "/librekey-rp2350"
 ch32_chip := "CH32V203RBT6"
 stm32_chip := "STM32F411CEUx"
 rp_chip := "RP2040"
@@ -147,7 +151,7 @@ check-esp32-all:
 build: build-ch32 build-esp32
 
 # Build every firmware ELF (RISC-V + ARM ports).
-build-all: build build-esp32-all build-stm32 build-rp
+build-all: build build-esp32-all build-stm32 build-rp build-rp2350
 
 # Build the STM32F411 (ARM Cortex-M4F) firmware.
 build-stm32:
@@ -156,6 +160,10 @@ build-stm32:
 # Build the RP2040 (ARM Cortex-M0+) firmware.
 build-rp:
     cargo build -p librekey-fw-rp2040 --release --target {{arm_rp_target}} {{cargo_flags}}
+
+# Build the RP2350 (ARM Cortex-M33) firmware.
+build-rp2350:
+    cargo build -p librekey-fw-rp2350 --release --target {{arm_rp2350_target}} {{cargo_flags}}
 
 # Build the CH32V203 firmware.
 build-ch32:

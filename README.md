@@ -84,6 +84,9 @@ chips/
   rp/                RP2040 (ARM Cortex-M0+) chip layer: store in top 12 KiB
                      of 2 MiB QSPI flash (one 4 KiB sector per bank/hot log), HwFlash
                      over embassy-rp, UID/JEDEC+jitter DRBG, USB IDs + HID desc
+  rp2350/            RP2350 (ARM Cortex-M33) chip layer: store in top 12 KiB
+                     of 4 MiB QSPI flash, HwFlash over embassy-rp (rp235xa),
+                     hardware TRNG entropy, USB IDs + HID desc
 boards/
   *.kdl              KDL v2 board profiles (chip, target, flash size/mode,
                      transports, console/BOOT/LED pins, storage, pairing IO);
@@ -108,6 +111,9 @@ boards/
   rp2040-pico/       Raspberry Pi Pico: FlashStore in top 12 KiB, flash-UID
                      DRBG, confirm GPIO15, LED GPIO25, ButtonPlatform;
                      BOARD_INFO/pin macros generated from its KDL profile
+  rp2350-pico/       Raspberry Pi Pico 2 (RP2350): FlashStore in top 12 KiB
+                     of 4 MiB flash, hardware TRNG, confirm GPIO15, LED GPIO25,
+                     ButtonPlatform; BOARD_INFO/pin macros from its KDL profile
 firmware/
   ch32v203/          Bare-metal firmware: embassy-executor + embassy-usb HID,
                      5 ms/event loop; all pins/UI live in the board crate
@@ -119,6 +125,9 @@ firmware/
                      USB OTG FS HID (PA11/PA12), HSI→PLL 48 MHz, 5 ms loop
   rp2040/            RP2040 firmware: embassy-rp + embassy-executor, USB
                      device HID, boot2 + custom memory.x, 5 ms loop
+  rp2350/            RP2350 firmware: embassy-rp (rp235xa) + embassy-executor,
+                     USB device HID via librekey-usb, IMAGE_DEF + custom
+                     memory.x, hardware TRNG, 5 ms loop
 vendor/              Minimal USB-driver API shims for embassy-stm32 /
                      embassy-rp crates.io releases (see vendor/README.md)
 docs/                Architecture, porting guide, CH32V203 / ESP32 RISC-V

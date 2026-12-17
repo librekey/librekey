@@ -78,6 +78,7 @@ Current profiles:
 | `ch32v203-ref` (CH32V203 default) | `ch32v203` | 128 KiB | none (USB HID only) | confirm PA0 + cancel PA2, active high | status PC13, active low | 4×3 keypad PC0..PC3 × PC4..PC6, SSD1306 I2C1 PB8/PB9, ADC noise PA1, 7.5 KiB storage |
 | `stm32f411-blackpill` (STM32F411 default) | `stm32f411` | 512 KiB | none (USB HID only) | confirm PA0, active high | status PC13, active low | 12 KiB storage |
 | `rp2040-pico` (RP2040 default) | `rp2040` | 2 MiB | none (USB HID only) | confirm GPIO15, active low | status GPIO25, active high | 12 KiB storage |
+| `rp2350-pico` (RP2350 default) | `rp2350` | 4 MiB | none (USB HID only) | confirm GPIO15, active low | status GPIO25, active high | 12 KiB storage, hardware TRNG |
 
 A profile declares `name`, `chip`, `target`, `flash { size; mode }`,
 `transports { ble; usb-hid }`, `console` (`usb-serial-jtag { dp; dm }` and/or

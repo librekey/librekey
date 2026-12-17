@@ -50,6 +50,10 @@ jobs:
             pkg: librekey-fw-rp2040
             target: thumbv6m-none-eabi
             args: ""
+          - name: rp2350
+            pkg: librekey-fw-rp2350
+            target: thumbv8m.main-none-eabihf
+            args: ""
           - name: esp32c2
             pkg: librekey-fw-esp32
             target: riscv32imc-unknown-none-elf

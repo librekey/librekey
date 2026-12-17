@@ -237,4 +237,8 @@ fn usb_board_default_selection() {
         select_profile(&dir, "rp2040", &[]).unwrap().id,
         "rp2040-pico"
     );
+    assert_eq!(
+        select_profile(&dir, "rp2350", &[]).unwrap().id,
+        "rp2350-pico"
+    );
 }

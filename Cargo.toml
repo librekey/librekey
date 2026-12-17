@@ -14,14 +14,17 @@ members = [
     "chips/esp32",
     "chips/stm32f4",
     "chips/rp",
+    "chips/rp2350",
     "boards/ch32v203-ref",
     "boards/esp32-devkit",
     "boards/stm32f411-blackpill",
     "boards/rp2040-pico",
+    "boards/rp2350-pico",
     "firmware/ch32v203",
     "firmware/esp32",
     "firmware/stm32f411",
     "firmware/rp2040",
+    "firmware/rp2350",
 ]
 
 [workspace.package]
@@ -44,7 +47,9 @@ librekey-ui = { path = "crates/librekey-ui" }
 librekey-ch32v203 = { path = "chips/ch32v203" }
 librekey-stm32f4 = { path = "chips/stm32f4" }
 librekey-rp = { path = "chips/rp" }
+librekey-rp2350 = { path = "chips/rp2350" }
 librekey-board-rp2040-pico = { path = "boards/rp2040-pico" }
+librekey-board-rp2350-pico = { path = "boards/rp2350-pico" }
 
 # p256 0.13 (RustCrypto) is used instead of 0.14 because it pairs with the
 # sha2 0.10 / hmac 0.12 / aes 0.8 generation that builds cleanly for

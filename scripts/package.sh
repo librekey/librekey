@@ -78,6 +78,7 @@ cp "$esp32_elf" "$stage/librekey-esp32c3.elf"
 cp "$partitions" "$stage/partitions.csv"
 [[ -n "$stm32_elf" ]] && cp "$stm32_elf" "$stage/librekey-stm32f411.elf"
 [[ -n "$rp_elf" ]] && cp "$rp_elf" "$stage/librekey-rp2040.elf"
+[[ -n "$rp2350_elf" ]] && cp "$rp2350_elf" "$stage/librekey-rp2350.elf"
 for i in "${!extra_chips[@]}"; do
     cp "${extra_elfs[$i]}" "$stage/librekey-${extra_chips[$i]}.elf"
 done

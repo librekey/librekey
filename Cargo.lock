@@ -2118,6 +2118,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "librekey-board-rp2350-pico"
+version = "0.1.0"
+dependencies = [
+ "embassy-rp",
+ "embassy-time",
+ "librekey-board",
+ "librekey-board-config",
+ "librekey-rp2350",
+]
+
+[[package]]
 name = "librekey-board-stm32f411-blackpill"
 version = "0.1.0"
 dependencies = [
@@ -2229,6 +2240,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "librekey-fw-rp2350"
+version = "0.1.0"
+dependencies = [
+ "cortex-m-rt",
+ "embassy-executor",
+ "embassy-futures 0.1.2 (registry+https://github.com/rust-lang/crates.io-index)",
+ "embassy-rp",
+ "embassy-sync 0.8.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "embassy-time",
+ "embassy-usb",
+ "embassy-usb-driver",
+ "librekey-board",
+ "librekey-board-rp2350-pico",
+ "librekey-core",
+ "librekey-rp2350",
+ "librekey-usb",
+ "panic-halt",
+]
+
+[[package]]
 name = "librekey-fw-stm32f411"
 version = "0.1.0"
 dependencies = [
@@ -2260,6 +2291,15 @@ dependencies = [
 
 [[package]]
 name = "librekey-rp"
+version = "0.1.0"
+dependencies = [
+ "embassy-rp",
+ "librekey-core",
+ "librekey-store",
+]
+
+[[package]]
+name = "librekey-rp2350"
 version = "0.1.0"
 dependencies = [
  "embassy-rp",

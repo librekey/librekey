@@ -1,0 +1,8 @@
+# Used when building from this directory; from the workspace root pass
+#   --target thumbv8m.main-none-eabihf
+[build]
+target = "thumbv8m.main-none-eabihf"
+
+[target.thumbv8m.main-none-eabihf]
+# Flash / debug with probe-rs over SWD (Pico 2 SWD pins 3, 4, 5 + GND).
+runner = "probe-rs run --chip RP235x"

@@ -79,11 +79,12 @@ pub const CHIPS: &[&str] = &[
     "ch32v203",
     "stm32f411",
     "rp2040",
+    "rp2350",
 ];
 
 /// Chips with a hardware true random number generator.
 pub fn chip_has_hardware_rng(chip: &str) -> bool {
-    chip.starts_with("esp32")
+    chip.starts_with("esp32") || chip == "rp2350"
 }
 
 /// Supported pairing IO capabilities (SMP); `none` marks USB-only boards.
@@ -286,6 +287,7 @@ pub fn chip_display_name(chip: &str) -> Option<&'static str> {
         "ch32v203" => "CH32V203",
         "stm32f411" => "STM32F411",
         "rp2040" => "RP2040",
+        "rp2350" => "RP2350",
         _ => return None,
     })
 }
@@ -297,6 +299,7 @@ pub fn chip_target(chip: &str) -> Option<&'static str> {
         "ch32v203" => "riscv32imc-unknown-none-elf",
         "stm32f411" => "thumbv7em-none-eabihf",
         "rp2040" => "thumbv6m-none-eabi",
+        "rp2350" => "thumbv8m.main-none-eabihf",
         _ => return None,
     })
 }
@@ -309,6 +312,7 @@ pub fn default_board_id(chip: &str) -> String {
         "ch32v203" => "ch32v203-ref".to_string(),
         "stm32f411" => "stm32f411-blackpill".to_string(),
         "rp2040" => "rp2040-pico".to_string(),
+        "rp2350" => "rp2350-pico".to_string(),
         other => format!("{other}-devkit"),
     }
 }
@@ -1066,7 +1070,7 @@ fn is_rp_gpio(s: &str) -> bool {
 fn validate_pin_style(ctx: &str, chip: &str, pin: &Pin, what: &str) -> Result<(), Error> {
     let ok = match chip {
         c if c.starts_with("esp32") => pin.as_gpio().is_some(),
-        "rp2040" => matches!(pin, Pin::Named(s) if is_rp_gpio(s)),
+        "rp2040" | "rp2350" => matches!(pin, Pin::Named(s) if is_rp_gpio(s)),
         "ch32v203" | "stm32f411" => matches!(pin, Pin::Named(s) if is_port_pin(s)),
         _ => true,
     };
@@ -1075,7 +1079,7 @@ fn validate_pin_style(ctx: &str, chip: &str, pin: &Pin, what: &str) -> Result<()
     } else {
         let expected = match chip {
             c if c.starts_with("esp32") => "a GPIO number (e.g. pin 9)",
-            "rp2040" => "an RP2040 pin name like \"GPIO15\"",
+            "rp2040" | "rp2350" => "an RP2040/RP2350 pin name like \"GPIO15\"",
             _ => "an MCU port pin like \"PA0\"",
         };
         Err(Error::new(format!(
@@ -1159,7 +1163,7 @@ fn validate_board(b: &BoardConfig) -> Result<(), Error> {
                 )));
             }
         }
-        "ch32v203" | "stm32f411" | "rp2040" => {
+        "ch32v203" | "stm32f411" | "rp2040" | "rp2350" => {
             if has_usb || has_uart {
                 return Err(Error::new(format!(
                     "{ctx}: {chip_display} is a USB-only board; omit the console block"
@@ -1236,7 +1240,7 @@ fn validate_board(b: &BoardConfig) -> Result<(), Error> {
                 }
             }
         }
-        "stm32f411" | "rp2040" => {
+        "stm32f411" | "rp2040" | "rp2350" => {
             if b.button("confirm").is_none() {
                 return Err(Error::new(format!(
                     "{ctx}: {} firmware requires a \"confirm\" button",

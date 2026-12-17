@@ -1,0 +1,19 @@
+[package]
+name = "librekey-rp2350"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Raspberry Pi RP2350 (ARM Cortex-M33) chip support for the LibreKey passkey authenticator (external QSPI flash store, hardware TRNG, USB identity)"
+
+[features]
+default = ["rp2350"]
+# RP2350A (Pico 2): dual Cortex-M33 / RISC-V Hazard3, 520 KiB SRAM, 4 MiB
+# QSPI flash on the Pico 2, USB Full-Speed device, hardware TRNG.
+rp2350 = ["embassy-rp/rp235xa"]
+
+[dependencies]
+librekey-core = { workspace = true }
+librekey-store = { workspace = true }
+
+[target.'cfg(target_arch = "arm")'.dependencies]
+embassy-rp = { version = "0.10.0", default-features = false, features = ["rt"] }
