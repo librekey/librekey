@@ -440,13 +440,13 @@ where
     pub fn present(&mut self, now_ms: u64, wink: bool) {
         self.time_ms = now_ms;
         let on = if wink {
-            (now_ms / 80).is_multiple_of(2)
+            librekey_core::time::blink_even(now_ms, 80)
         } else {
             match self.led_mode() {
                 LedMode::Off => false,
                 LedMode::Solid => true,
-                LedMode::SlowBlink => (now_ms / 400).is_multiple_of(2),
-                LedMode::FastBlink => (now_ms / 120).is_multiple_of(2),
+                LedMode::SlowBlink => librekey_core::time::blink_even(now_ms, 400),
+                LedMode::FastBlink => librekey_core::time::blink_even(now_ms, 120),
             }
         };
         self.led.set(on);

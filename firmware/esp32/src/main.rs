@@ -67,7 +67,10 @@ esp_bootloader_esp_idf::esp_app_desc!();
 static RESOURCES: StaticCell<BleHostResources> = StaticCell::new();
 
 fn now_ms() -> u64 {
-    Instant::now().as_millis()
+    const TICKS_PER_MS: u32 = (embassy_time::TICK_HZ / 1_000) as u32;
+    const _: () = assert!(embassy_time::TICK_HZ.is_multiple_of(1_000));
+    const _: () = assert!(TICKS_PER_MS <= 0xffff);
+    librekey_board::ticks_to_ms(Instant::now().as_ticks(), TICKS_PER_MS)
 }
 
 fn apply_action(ble: &mut NativeBle, action: PolicyAction) {
@@ -107,13 +110,13 @@ fn describe_control(ctrl: BleControl) -> &'static [u8] {
 /// * D5 (GPIO13): off = idle, 2 Hz blink = advertising/discovery window,
 ///   solid = connected, 5 Hz blink = pairing prompt in progress.
 fn update_leds(leds: &mut Esp32Leds<'_>, policy: &BleSecurityPolicy, now_ms: u64) {
-    let heartbeat = (now_ms / 500) % 2 == 0;
+    let heartbeat = librekey_board::blink_even(now_ms, 500);
     let ble = if policy.is_pairing() {
-        (now_ms / 100) % 2 == 0
+        librekey_board::blink_even(now_ms, 100)
     } else if policy.is_connected() {
         true
     } else if policy.is_discoverable(now_ms) {
-        (now_ms / 250) % 2 == 0
+        librekey_board::blink_even(now_ms, 250)
     } else {
         false
     };

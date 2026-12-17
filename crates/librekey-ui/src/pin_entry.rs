@@ -41,7 +41,8 @@ impl PinEntry {
             // SAFETY: plain byte write that the optimizer must keep.
             unsafe { core::ptr::write_volatile(b, 0) };
         }
-        self.len = 0;
+        // SAFETY: plain byte write that the optimizer must keep.
+        unsafe { core::ptr::write_volatile(&mut self.len, 0) };
     }
 
     pub fn reset(&mut self) {

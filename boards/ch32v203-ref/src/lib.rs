@@ -29,7 +29,10 @@ include!(concat!(env!("OUT_DIR"), "/board_gen.rs"));
 /// Monotonic millisecond timebase from `embassy-time`.
 #[cfg(target_arch = "riscv32")]
 pub fn now_ms() -> u64 {
-    embassy_time::Instant::now().as_millis()
+    const TICKS_PER_MS: u32 = (embassy_time::TICK_HZ / 1_000) as u32;
+    const _: () = assert!(embassy_time::TICK_HZ.is_multiple_of(1_000));
+    const _: () = assert!(TICKS_PER_MS <= 0xffff);
+    librekey_board::ticks_to_ms(embassy_time::Instant::now().as_ticks(), TICKS_PER_MS)
 }
 
 #[cfg(target_arch = "riscv32")]
@@ -113,7 +116,7 @@ mod board {
                 let t = Instant::now().as_ticks();
                 // Vary the amount of work so the timer sampling point drifts.
                 let mut z = k.wrapping_mul(31).wrapping_add(i as u64 * 17 + 3);
-                let iters = (i as u64 * 7 + k * 3 + 1) % 61;
+                let iters = (i as u32 * 7 + k as u32 * 3 + 1) % 61;
                 for _ in 0..iters {
                     z = z.wrapping_mul(6364136223846793005).wrapping_add(v);
                     core::hint::black_box(z);

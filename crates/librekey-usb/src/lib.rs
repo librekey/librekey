@@ -88,7 +88,10 @@ impl<'d> Default for TransportBuffers<'d> {
 }
 
 fn now_ms() -> u64 {
-    Instant::now().as_millis()
+    const TICKS_PER_MS: u32 = (embassy_time::TICK_HZ / 1_000) as u32;
+    const _: () = assert!(embassy_time::TICK_HZ.is_multiple_of(1_000));
+    const _: () = assert!(TICKS_PER_MS <= 0xffff);
+    librekey_core::time::ticks_to_ms(Instant::now().as_ticks(), TICKS_PER_MS)
 }
 
 /// Shared CTAPHID reader/device-loop body for both embassy-usb wrappers.

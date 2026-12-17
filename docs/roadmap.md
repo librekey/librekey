@@ -87,8 +87,8 @@
   ADC / timer jitter → SHA-256 DRBG), USB identity + FIDO HID report descriptor.
 * CH32V203RBT6 firmware: embassy-executor + embassy-usb HID over `ch32-hal`,
   5 ms ticker, button/LED/keypad/OLED platform, 96 MHz HSI clock. Release
-  image 123 384 B in the 123 392 B compact-store code region (~8 B spare;
-  new features must reduce code size or shrink the store further).
+  image 122 164 B in the 123 392 B compact-store code region (~1.2 KiB spare;
+  re-enabling the Chinese UI still needs roughly 4 KiB more headroom).
 
 ## Next
 

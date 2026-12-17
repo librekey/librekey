@@ -41,6 +41,7 @@ pub use platform::{
 pub use random::RandomSource;
 
 pub use librekey_core::storage::Storage;
+pub use librekey_core::time::{blink_even, ticks_to_ms};
 
 /// A fully wired board.
 ///

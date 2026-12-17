@@ -29,9 +29,10 @@
 | 架构优化：冷热存储分离、损坏锁定与接口收敛 | ✅ 已完成（160 项 host 测试通过；四芯片固件 release 构建通过，未提交） | 工作区改动 | LKS5（epoch）+ 12 KiB 默认存储（两 4 KiB bank + 4 KiB 热区日志；CH32V203 紧凑 7.5 KiB 布局）；`MAX_STATE_LEN = 3314`；损坏快照显式锁定（仅 getInfo/reset）；`Origin` 枚举、`Rng`/`UiPlatform` 拆分、Router 未知传输丢弃；事务式提交、CI、随机化往返测试与文档同步 |
 | 安全与传输架构收敛（评审整改） | ✅ 已完成（188 项 host 测试通过；12 个固件目标 release 构建通过） | `30bcf9a` | 密钥 Drop 清零；`getNextAssertion`/largeBlobs 分片绑定 Origin + 30 s 超时；PIN 重试持久化失败 fail-closed；outbox 公平排空（跳过忙链路）/keepalive 槽回收；Router 按 `transport_mask` 只建所需链路；状态快照 `LKS` v6（兼容读取旧 `LKS5` 并在下次提交重写）；PIN/列表上限常量单源；板级 build.rs 共享 driver；抽出 `chips/rp-common`；getInfo 静态 CBOR 预编码与 `Router::tick` 非内联回收 CH32 体积；文档同步 |
 | ESP32 非阻塞 Passkey 输入与文档收敛 | ✅ 已完成（190 项 host 测试通过；ESP32 七款 release 构建通过） | `3adc5b9` | ESP32 配对码输入改为 `PasskeyEntry` 状态机 + 每 10 ms 非阻塞轮询，不再卡住 BLE/CTAPHID 主循环最长 30 s；policy 为 `Reject` 时不再误弹输入；抽离纯逻辑并补 2 项 host 单测；同步 STM32 128 KiB 代码区/阻塞擦除说明与 porting/安全文档 |
-| USB 传输循环单源化 | ✅ 已完成（190 项 host 测试通过；12 个固件目标 release 构建通过） | 工作区改动 | `librekey-usb` 两个 embassy-usb 版本共用 `ctaphid_loop!` 宏（reader/device 循环、5 ms tick、响应排空），仅保留各自的描述符构建胶水；CH32V203 体积保持 123114 / 123392 B 不变 |
+| USB 传输循环单源化 | ✅ 已完成（190 项 host 测试通过；12 个固件目标 release 构建通过） | `904049b` | `librekey-usb` 两个 embassy-usb 版本共用 `ctaphid_loop!` 宏（reader/device 循环、5 ms tick、响应排空），仅保留各自的描述符构建胶水；CH32V203 体积保持 123114 / 123392 B 不变 |
+| 时间换算去 64 位除法与 CH32 体积回收 | ✅ 已完成（191 项 host 测试通过；12 个固件目标 release 构建通过） | 工作区改动 | 新增 `librekey-core::time`（32 位分块 div/mod、`ticks_to_ms`、`blink_even`），替换 CH32/USB/RP/STM32/ESP32 的 `Instant::as_millis()` 与 LED 闪烁周期中的 u64 除法，移除 `__udivdi3`/`__umoddi3`/`u64_div_rem`；CH32V203 代码区 122 164 / 123 392 B（余 1 228 B，净省 950 B）；`PinEntry::wipe` 长度写入改为 volatile；同步 CH32/roadmap 文档 |
 
-最新测试计数：core 20、host 53（flows 21 + ui_pin 13 + router 8 + ble_frames 6 + storage_resilience 5）、librekey-store 15、librekey-ble 30、librekey-ui 21、librekey-board 18、librekey-board-config 9、板级 crate 共 8（CH32V203/STM32F411/RP2040/RP2350 各 1，ESP32 devkit 4，ESP32-P4 0）、librekey-schematic 16，共 **190** 项，全部通过（`cargo test --workspace --exclude librekey-fw-esp32`；ESP32 固件为 RISC-V `no_main` 且 `esp-hal` 与 `ch32-hal` 的 `critical-section` restore-state feature 冲突，host 测试需排除）。
+最新测试计数：core 21、host 53（flows 21 + ui_pin 13 + router 8 + ble_frames 6 + storage_resilience 5）、librekey-store 15、librekey-ble 30、librekey-ui 21、librekey-board 18、librekey-board-config 9、板级 crate 共 8（CH32V203/STM32F411/RP2040/RP2350 各 1，ESP32 devkit 4，ESP32-P4 0）、librekey-schematic 16，共 **191** 项，全部通过（`cargo test --workspace --exclude librekey-fw-esp32`；ESP32 固件为 RISC-V `no_main` 且 `esp-hal` 与 `ch32-hal` 的 `critical-section` restore-state feature 冲突，host 测试需排除）。
 
 ## 各阶段完成内容
 
@@ -126,10 +127,10 @@
 | 区段 | 大小 (B) |
 | --- | --- |
 | `.vector_table` | 1356 |
-| `.text` | 118582 |
+| `.text` | 117632 |
 | `.rodata` | 3144 |
 | `.data` | 32 |
-| 代码区合计 | **123 114**（上限 123392，余量 278 B） |
+| 代码区合计 | **122 164**（上限 123392，余量 1228 B） |
 | `.bss` | 21104 |
 
 > 本轮 CTAP 2.1 补全后：代码区从 112 KiB 上限改为 120 KiB、固化存储从 16 KiB 缩到 8 KiB（2 bank × 16 页，容量 3840 B ≥ `MAX_STATE_LEN` 3328），常驻凭据表 16 → 8 槽；`sign_der` 改为手写 DER 编码（省掉 `der` 编解码约 4.5 KiB 代码），`.bss` 因凭据表减半反而从 25256 降到 23072。
@@ -424,3 +425,11 @@ just package            # 打包 9 个 ELF + 文档
 * **背景**：`librekey-usb` 为 `embassy-usb` 0.6（CH32V203 / STM32F411 / RP2040 / RP2350）与 0.7（ESP32-P4）维护两条 `run_ctaphid`，此前把“主机报告队列 + 5 ms Router tick + 响应排空”的循环逐行复制在 `lib.rs` 与 `next.rs`。
 * **实现**：在 `lib.rs` 抽出 `ctaphid_loop!` 宏，统一 packet 队列、HID reader 防取消读写、`Router::on_report/tick`、`after_event` 与 `next_packet` 排空逻辑；两个模块只在描述符/配置构建（0.6 的 `UsbIdentity::usb_config` 与 0.7 多出的 `interface_name` 字段）和 `ReadError/EndpointError` 路径上不同。先用泛型 trait 尝试共享时 CH32V203 固件增大越界，改为宏展开保证生成代码与原先逐字一致，CH32 体积回到 123114 / 123392 B（余 278 B）。
 * **验证**：`librekey-usb` 默认与 `--features usb-next` 两种配置 clippy `-D warnings` 均通过；`just build-all` 12 个固件目标通过（含使用 `usb-next` 的 ESP32-P4）。
+
+
+## 时间换算去 64 位除法与 CH32 体积回收（2026-12-17）
+
+* **定位**：用 `llvm-objdump` 反汇编 CH32 release 固件发现 `compiler_builtins::u64_div_rem`（约 950 B）仍被 `Instant::as_millis()` 以及 `KeypadOledPlatform` 的 LED 闪烁相位 `(now_ms / 80|120|400).is_multiple_of(2)` 引用；RV32 在 `opt-level = "z"` 下把 64 位常量除法/取模降级为 `__udivdi3`/`__umoddi3` 调用而不是内联指令序列。
+* **实现**：新增 `librekey-core/src/time.rs`：`div_mod_u64_u32` 将 64 位被除数拆成 32 位块，仅用 RV32M 的 32 位 `divu` 得到精确商与余数（覆盖完整 u64 范围），在其上提供 `ticks_to_ms` 与 `blink_even`；`librekey-usb::now_ms`、CH32/RP2040/RP2350/STM32F411 板级 `now_ms`、ESP32 固件/板级控制台时间调用统一改用 `Instant::as_ticks()` + `ticks_to_ms`；`KeypadOledPlatform` 三处与 ESP32 固件三处 LED 闪烁相位改用 `blink_even`；`PinEntry::wipe` 对 `len` 使用 `write_volatile`。
+* **结果**：CH32V203 代码区从 `123 114` 降到 `122 164` B（上限 123 392，余量 `278 B → 1 228 B`，净省 950 B）；其余 11 个固件目标体积也同步受益或持平。
+* **验证**：`cargo fmt --all -- --check`；host 测试 191 项（新增 `librekey-core::time` 随机/边界对照 `u64 /` 与 `%` 单测）；宿主 clippy `-D warnings`；board-config 13 个 profile 校验；`just build-all` 12 个固件目标通过。

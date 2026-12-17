@@ -28,6 +28,7 @@ pub mod platform;
 pub mod router;
 pub mod state;
 pub mod storage;
+pub mod time;
 pub mod ui;
 pub mod usb;
 
