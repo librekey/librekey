@@ -1,0 +1,370 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1600" height="948" viewBox="0 0 1600 948">
+
+<defs>
+  <pattern id="p-grid" width="32" height="32" patternUnits="userSpaceOnUse">
+    <path d="M 32 0 H 0 V 32" fill="none" stroke="#E6E0D3" stroke-width="1"/>
+  </pattern>
+  <filter id="soft" x="-40%" y="-40%" width="180%" height="180%">
+    <feDropShadow dx="0" dy="12" stdDeviation="11" flood-color="#1B2230" flood-opacity="0.20"/>
+  </filter>
+  <filter id="cardShadow" x="-15%" y="-15%" width="130%" height="140%">
+    <feDropShadow dx="0" dy="6" stdDeviation="9" flood-color="#1B2230" flood-opacity="0.09"/>
+  </filter>
+  <filter id="ledGlow" x="-300%" y="-300%" width="700%" height="700%">
+    <feGaussianBlur stdDeviation="2.6"/>
+  </filter>
+  <radialGradient id="stageGlow">
+    <stop offset="0" stop-color="#14B8A6" stop-opacity="0.15"/>
+    <stop offset="0.65" stop-color="#14B8A6" stop-opacity="0.05"/>
+    <stop offset="1" stop-color="#14B8A6" stop-opacity="0"/>
+  </radialGradient>
+</defs>
+
+<defs>
+  <linearGradient id="ua-metal" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#F0F3F6"/><stop offset="0.42" stop-color="#B8C0CA"/>
+    <stop offset="0.56" stop-color="#DFE4EA"/><stop offset="1" stop-color="#98A1AC"/>
+  </linearGradient>
+  <linearGradient id="ua-shell" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.94"/>
+    <stop offset="0.55" stop-color="#DDF2F2" stop-opacity="0.80"/>
+    <stop offset="1" stop-color="#A8D6DB" stop-opacity="0.76"/>
+  </linearGradient>
+  <linearGradient id="ua-pcb" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0" stop-color="#127568"/><stop offset="1" stop-color="#0A4A43"/>
+  </linearGradient>
+  <linearGradient id="ua-gold" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#F8DA82"/><stop offset="1" stop-color="#C68F1E"/>
+  </linearGradient>
+  <clipPath id="ua-clip"><rect x="4" y="50" width="124" height="250" rx="20"/></clipPath>
+</defs>
+
+<defs>
+  <linearGradient id="uc-metal" x1="0" y1="0" x2="1" y2="0">
+    <stop offset="0" stop-color="#8E98A5"/><stop offset="0.3" stop-color="#E8ECF1"/>
+    <stop offset="0.62" stop-color="#B4BDC8"/><stop offset="1" stop-color="#7C8794"/>
+  </linearGradient>
+  <linearGradient id="uc-body" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0" stop-color="#4B5666"/><stop offset="0.45" stop-color="#2A323E"/><stop offset="1" stop-color="#151A22"/>
+  </linearGradient>
+  <linearGradient id="uc-btn" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#3F4A5B"/><stop offset="1" stop-color="#1B222C"/>
+  </linearGradient>
+  <clipPath id="uc-clip"><rect x="12" y="52" width="108" height="246" rx="22"/></clipPath>
+</defs>
+
+<defs>
+  <linearGradient id="cd-face" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0" stop-color="#2E3B54"/><stop offset="0.5" stop-color="#171E2C"/><stop offset="1" stop-color="#0D1119"/>
+  </linearGradient>
+  <linearGradient id="cd-nfc" x1="0" y1="0" x2="1" y2="0">
+    <stop offset="0" stop-color="#5EEAD4"/><stop offset="1" stop-color="#0D9488"/>
+  </linearGradient>
+  <pattern id="cd-brush" width="9" height="9" patternUnits="userSpaceOnUse" patternTransform="rotate(35)">
+    <line x1="0" y1="0" x2="0" y2="9" stroke="#FFFFFF" stroke-opacity="0.04" stroke-width="3"/>
+  </pattern>
+  <clipPath id="cd-clip"><rect x="0" y="0" width="250" height="154" rx="16"/></clipPath>
+</defs>
+
+<defs>
+  <linearGradient id="tm-body" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0" stop-color="#3D4756"/><stop offset="0.5" stop-color="#1E242E"/><stop offset="1" stop-color="#141920"/>
+  </linearGradient>
+  <radialGradient id="tm-screen" cx="0.5" cy="0.45" r="0.75">
+    <stop offset="0" stop-color="#0D2628"/><stop offset="1" stop-color="#04080B"/>
+  </radialGradient>
+  <linearGradient id="tm-key" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#374252"/><stop offset="1" stop-color="#242C38"/>
+  </linearGradient>
+  <linearGradient id="tm-ok" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#15A897"/><stop offset="1" stop-color="#0B7A6F"/>
+  </linearGradient>
+  <clipPath id="tm-clip"><rect x="8" y="10" width="160" height="312" rx="24"/></clipPath>
+</defs>
+
+<defs>
+  <linearGradient id="cn-ring" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0" stop-color="#EEF1F4"/><stop offset="0.28" stop-color="#A9B2BC"/>
+    <stop offset="0.55" stop-color="#DCE1E6"/><stop offset="0.8" stop-color="#959EA9"/><stop offset="1" stop-color="#C9D0D7"/>
+  </linearGradient>
+  <linearGradient id="cn-face" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0" stop-color="#313C4D"/><stop offset="0.55" stop-color="#1B212C"/><stop offset="1" stop-color="#12161E"/>
+  </linearGradient>
+  <linearGradient id="cn-btn" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#3D4A5D"/><stop offset="1" stop-color="#1C232F"/>
+  </linearGradient>
+</defs>
+<rect width="1600" height="948" fill="#F4F1EA"/>
+<rect width="1600" height="948" fill="url(#p-grid)"/>
+<rect x="48" y="42" width="5" height="48" rx="2.5" fill="#0D9488"/>
+<text x="66" y="66" font-family="'PingFang SC','Hiragino Sans GB','Noto Sans SC','Microsoft YaHei',sans-serif" font-size="31" font-weight="700" fill="#1B2230">LibreKey Passkey 物理形态概念</text>
+<text x="66" y="92" font-family="'PingFang SC','Hiragino Sans GB','Noto Sans SC','Microsoft YaHei',sans-serif" font-size="13.5" fill="#6B7280">五种硬件形态方案 · 正面矢量示意 · 不按比例，尺寸为参考值</text>
+<rect x="1404" y="50" width="148" height="30" rx="15" fill="#E4F4F2" stroke="#8FD8CF" stroke-width="1.2"/>
+<text x="1478" y="69.5" text-anchor="middle" font-family="'SF Mono',Menlo,Consolas,'Courier New',monospace" font-size="11" letter-spacing="1.2" fill="#0B7268">SVG · VECTOR v1</text>
+<line x1="48" y1="120" x2="1552" y2="120" stroke="#D8D1C2" stroke-width="1.2"/>
+<rect x="48.0" y="146" width="284" height="706" rx="18" fill="#FCFBF8" stroke="#E3DDD1" stroke-width="1.2" filter="url(#cardShadow)"/>
+<rect x="66.0" y="164" width="36" height="24" rx="8" fill="#1B2230"/>
+<text x="84.0" y="180.5" text-anchor="middle" font-family="'SF Mono',Menlo,Consolas,'Courier New',monospace" font-size="11.5" font-weight="700" fill="#F7F5EF">01</text>
+<text x="314.0" y="181" text-anchor="end" font-family="'SF Mono',Menlo,Consolas,'Courier New',monospace" font-size="10" letter-spacing="1.1" fill="#8C919E">USB-A · NFC</text>
+<circle cx="190.0" cy="378" r="118" fill="url(#stageGlow)"/>
+<g transform="translate(124.0,226.0) scale(1.0)">
+<g filter="url(#soft)">
+<rect x="18" y="0" width="96" height="56" rx="4" fill="url(#ua-metal)" stroke="#7D8793" stroke-width="1"/>
+<rect x="19" y="1" width="94" height="13" rx="3" fill="#FFFFFF" opacity="0.5"/>
+<line x1="18" y1="30" x2="114" y2="30" stroke="#7F8A96" stroke-width="0.8" opacity="0.5"/>
+<rect x="18" y="33" width="96" height="23" fill="#1B2230" opacity="0.10"/>
+<rect x="34" y="16" width="18" height="17" rx="1.6" fill="#FCFBF8" stroke="#69737F" stroke-width="1.2"/>
+<rect x="80" y="16" width="18" height="17" rx="1.6" fill="#FCFBF8" stroke="#69737F" stroke-width="1.2"/>
+<rect x="4" y="50" width="124" height="250" rx="20" fill="url(#ua-shell)" stroke="#8FB8BC" stroke-width="1.2"/>
+<rect x="16" y="70" width="100" height="188" rx="6" fill="url(#ua-pcb)"/>
+<rect x="24.0" y="70" width="10.6" height="19" rx="1.4" fill="url(#ua-gold)"/>
+<rect x="39.6" y="70" width="10.6" height="19" rx="1.4" fill="url(#ua-gold)"/>
+<rect x="55.2" y="70" width="10.6" height="19" rx="1.4" fill="url(#ua-gold)"/>
+<rect x="70.8" y="70" width="10.6" height="19" rx="1.4" fill="url(#ua-gold)"/>
+<rect x="86.4" y="70" width="10.6" height="19" rx="1.4" fill="url(#ua-gold)"/>
+<rect x="102.0" y="70" width="10.6" height="19" rx="1.4" fill="url(#ua-gold)"/>
+<g fill="none" stroke="#42D1B8" stroke-width="1.3" opacity="0.55">
+<path d="M33 89 V104 H48"/><path d="M48 89 V98"/><path d="M64 89 V110"/><path d="M80 89 V98"/>
+<path d="M95 89 V104 H84"/><path d="M102 89 V112 H88"/>
+<path d="M36 162 V182 H52 V220"/><path d="M96 162 V180 H80 V220"/><path d="M66 162 V186"/>
+</g>
+<rect x="44" y="118" width="44" height="44" rx="4" fill="#161B23" stroke="#2C3542" stroke-width="1"/>
+<rect x="40.5" y="124.0" width="3.5" height="3.4" rx="1" fill="#D9B65C"/>
+<rect x="88" y="124.0" width="3.5" height="3.4" rx="1" fill="#D9B65C"/>
+<rect x="40.5" y="131.5" width="3.5" height="3.4" rx="1" fill="#D9B65C"/>
+<rect x="88" y="131.5" width="3.5" height="3.4" rx="1" fill="#D9B65C"/>
+<rect x="40.5" y="139.0" width="3.5" height="3.4" rx="1" fill="#D9B65C"/>
+<rect x="88" y="139.0" width="3.5" height="3.4" rx="1" fill="#D9B65C"/>
+<rect x="40.5" y="146.5" width="3.5" height="3.4" rx="1" fill="#D9B65C"/>
+<rect x="88" y="146.5" width="3.5" height="3.4" rx="1" fill="#D9B65C"/>
+<rect x="40.5" y="154.0" width="3.5" height="3.4" rx="1" fill="#D9B65C"/>
+<rect x="88" y="154.0" width="3.5" height="3.4" rx="1" fill="#D9B65C"/>
+<circle cx="53" cy="127" r="2.4" fill="#2DD4BF" opacity="0.9"/>
+<text x="66" y="146" text-anchor="middle" font-family="'SF Mono',Menlo,Consolas,'Courier New',monospace" font-size="9" fill="#8B99AA" letter-spacing="0.6">LK</text>
+<rect x="26" y="178" width="12" height="6" rx="1.2" fill="#C9A85A"/>
+<rect x="94" y="190" width="12" height="6" rx="1.2" fill="#C9A85A"/>
+<rect x="28" y="200" width="6" height="12" rx="1.2" fill="#1B222C"/>
+<rect x="98" y="212" width="6" height="12" rx="1.2" fill="#1B222C"/>
+<circle cx="66" cy="196" r="8" fill="#FFB020" opacity="0.35" filter="url(#ledGlow)"/>
+<circle cx="66" cy="196" r="4" fill="#FFB020" stroke="#7A4E00" stroke-width="0.8"/>
+<rect x="46" y="220" width="40" height="20" rx="6" fill="#1E252F" stroke="#3A4554" stroke-width="1"/>
+<rect x="55" y="225" width="22" height="10" rx="5" fill="#333E4D"/>
+<g clip-path="url(#ua-clip)">
+<path d="M 8 104 L 78 50 L 112 50 L 30 140 Z" fill="#FFFFFF" opacity="0.30"/>
+<path d="M 4 190 L 40 154 L 46 154 L 4 202 Z" fill="#FFFFFF" opacity="0.16"/>
+<rect x="4" y="50" width="124" height="250" rx="20" fill="none" stroke="#FFFFFF" stroke-opacity="0.7" stroke-width="2"/>
+</g>
+<rect x="8.5" y="54.5" width="115" height="241" rx="16" fill="none" stroke="#FFFFFF" stroke-opacity="0.45" stroke-width="1"/>
+<rect x="4" y="50" width="124" height="250" rx="20" fill="none" stroke="#7FAEB3" stroke-width="1.2"/>
+<circle cx="66" cy="272" r="12.5" fill="none" stroke="#7FAEB3" stroke-width="1.2" opacity="0.9"/>
+<circle cx="66" cy="272" r="10" fill="#FCFBF8" stroke="#FFFFFF" stroke-width="1.6"/>
+</g>
+</g>
+<line x1="82.0" y1="586" x2="116.0" y2="586" stroke="#DDD6C8" stroke-width="1"/>
+<line x1="264.0" y1="586" x2="298.0" y2="586" stroke="#DDD6C8" stroke-width="1"/>
+<line x1="82.0" y1="582" x2="82.0" y2="590" stroke="#DDD6C8" stroke-width="1"/>
+<line x1="298.0" y1="582" x2="298.0" y2="590" stroke="#DDD6C8" stroke-width="1"/>
+<text x="190.0" y="590" text-anchor="middle" font-family="'SF Mono',Menlo,Consolas,'Courier New',monospace" font-size="10.5" fill="#7C8290" letter-spacing="0.4">52 × 18 × 8.5 mm</text>
+<text x="70.0" y="658" font-family="'PingFang SC','Hiragino Sans GB','Noto Sans SC','Microsoft YaHei',sans-serif" font-size="20" font-weight="700" fill="#1B2230">透明 USB-A 钥匙</text>
+<text x="70.0" y="683" font-family="'SF Mono',Menlo,Consolas,'Courier New',monospace" font-size="9.5" letter-spacing="1.5" fill="#0D9488">TRANSLUCENT USB-A KEY</text>
+<text x="70.0" y="718" font-family="'PingFang SC','Hiragino Sans GB','Noto Sans SC','Microsoft YaHei',sans-serif" font-size="12.5" fill="#5A6372">透明 PC 壳露出 PCB，直插即用；</text>
+<text x="70.0" y="738" font-family="'PingFang SC','Hiragino Sans GB','Noto Sans SC','Microsoft YaHei',sans-serif" font-size="12.5" fill="#5A6372">带挂孔、确认键与状态 LED。</text>
+<line x1="70.0" y1="762" x2="310.0" y2="762" stroke="#EAE4D8" stroke-width="1"/>
+<circle cx="75.0" cy="790" r="2.6" fill="#2DD4BF"/>
+<text x="86.0" y="794" font-family="'PingFang SC','Hiragino Sans GB','Noto Sans SC','Microsoft YaHei',sans-serif" font-size="11.5" fill="#6E7583">USB-A · NFC · 挂孔 · 确认键</text>
+<rect x="353.0" y="146" width="284" height="706" rx="18" fill="#FCFBF8" stroke="#E3DDD1" stroke-width="1.2" filter="url(#cardShadow)"/>
+<rect x="371.0" y="164" width="36" height="24" rx="8" fill="#1B2230"/>
+<text x="389.0" y="180.5" text-anchor="middle" font-family="'SF Mono',Menlo,Consolas,'Courier New',monospace" font-size="11.5" font-weight="700" fill="#F7F5EF">02</text>
+<text x="619.0" y="181" text-anchor="end" font-family="'SF Mono',Menlo,Consolas,'Courier New',monospace" font-size="10" letter-spacing="1.1" fill="#8C919E">USB-C · NFC</text>
+<circle cx="495.0" cy="378" r="118" fill="url(#stageGlow)"/>
+<g transform="translate(429.0,226.0) scale(1.0)">
+<g filter="url(#soft)">
+<rect x="38" y="0" width="56" height="58" rx="21" fill="url(#uc-metal)" stroke="#69737F" stroke-width="1"/>
+<rect x="38.7" y="0.7" width="54.6" height="19" rx="16" fill="#FFFFFF" opacity="0.38"/>
+<rect x="45" y="7" width="42" height="45" rx="15" fill="#10141B" stroke="#5A6572" stroke-width="0.8"/>
+<rect x="61.5" y="10" width="9" height="39" rx="4" fill="#C6CED7"/>
+<rect x="64" y="14" width="4" height="31" rx="2" fill="#98A2AE" opacity="0.8"/>
+<rect x="12" y="52" width="108" height="246" rx="22" fill="url(#uc-body)" stroke="#0B0E14" stroke-width="1.2"/>
+<g clip-path="url(#uc-clip)">
+<path d="M 12 140 L 96 52 L 122 52 L 38 200 Z" fill="#FFFFFF" opacity="0.10"/>
+<path d="M 12 196 L 56 152 L 60 152 L 12 212 Z" fill="#FFFFFF" opacity="0.07"/>
+</g>
+<rect x="14.4" y="54.4" width="103.2" height="241.2" rx="20" fill="none" stroke="#7C8A9D" stroke-opacity="0.45" stroke-width="1"/>
+<path d="M 20 86 Q 22 62 46 58" fill="none" stroke="#AEB9C8" stroke-opacity="0.6" stroke-width="1.4" stroke-linecap="round"/>
+<circle cx="66" cy="102" r="5.6" fill="none" stroke="#2DD4BF" stroke-width="2"/>
+<path d="M 66 108 V 121 M 66 114 H 71 M 66 118.5 H 70" fill="none" stroke="#2DD4BF" stroke-width="2" stroke-linecap="round"/>
+<text x="66" y="142" text-anchor="middle" font-family="'SF Mono',Menlo,Consolas,'Courier New',monospace" font-size="9.5" letter-spacing="2.2" fill="#9AA7B8">LIBREKEY</text>
+<circle cx="66" cy="168" r="7" fill="#FFB020" opacity="0.3" filter="url(#ledGlow)"/>
+<circle cx="66" cy="168" r="3" fill="#FFB020"/>
+<circle cx="66" cy="168" r="5.4" fill="none" stroke="#566272" stroke-width="0.9"/>
+<circle cx="66" cy="204" r="17.5" fill="url(#uc-btn)" stroke="#55637A" stroke-width="1.4"/>
+<circle cx="66" cy="204" r="12" fill="none" stroke="#2DD4BF" stroke-opacity="0.55" stroke-width="1.2"/>
+<circle cx="66" cy="204" r="4.6" fill="#2DD4BF" opacity="0.85"/>
+<circle cx="66" cy="266" r="12" fill="none" stroke="#566272" stroke-width="1.1" opacity="0.7"/>
+<circle cx="66" cy="266" r="9" fill="#FCFBF8" stroke="#0B0E14" stroke-width="1.8"/>
+</g>
+</g>
+<line x1="387.0" y1="586" x2="421.0" y2="586" stroke="#DDD6C8" stroke-width="1"/>
+<line x1="569.0" y1="586" x2="603.0" y2="586" stroke="#DDD6C8" stroke-width="1"/>
+<line x1="387.0" y1="582" x2="387.0" y2="590" stroke="#DDD6C8" stroke-width="1"/>
+<line x1="603.0" y1="582" x2="603.0" y2="590" stroke="#DDD6C8" stroke-width="1"/>
+<text x="495.0" y="590" text-anchor="middle" font-family="'SF Mono',Menlo,Consolas,'Courier New',monospace" font-size="10.5" fill="#7C8290" letter-spacing="0.4">42 × 17 × 7.5 mm</text>
+<text x="375.0" y="658" font-family="'PingFang SC','Hiragino Sans GB','Noto Sans SC','Microsoft YaHei',sans-serif" font-size="20" font-weight="700" fill="#1B2230">金属 USB-C 钥匙</text>
+<text x="375.0" y="683" font-family="'SF Mono',Menlo,Consolas,'Courier New',monospace" font-size="9.5" letter-spacing="1.5" fill="#0D9488">ANODIZED USB-C KEY</text>
+<text x="375.0" y="718" font-family="'PingFang SC','Hiragino Sans GB','Noto Sans SC','Microsoft YaHei',sans-serif" font-size="12.5" fill="#5A6372">阳极氧化铝一体机身，超薄无盖；</text>
+<text x="375.0" y="738" font-family="'PingFang SC','Hiragino Sans GB','Noto Sans SC','Microsoft YaHei',sans-serif" font-size="12.5" fill="#5A6372">触控确认环，挂孔收尾。</text>
+<line x1="375.0" y1="762" x2="615.0" y2="762" stroke="#EAE4D8" stroke-width="1"/>
+<circle cx="380.0" cy="790" r="2.6" fill="#2DD4BF"/>
+<text x="391.0" y="794" font-family="'PingFang SC','Hiragino Sans GB','Noto Sans SC','Microsoft YaHei',sans-serif" font-size="11.5" fill="#6E7583">USB-C · NFC · 触控确认</text>
+<rect x="658.0" y="146" width="284" height="706" rx="18" fill="#FCFBF8" stroke="#E3DDD1" stroke-width="1.2" filter="url(#cardShadow)"/>
+<rect x="676.0" y="164" width="36" height="24" rx="8" fill="#1B2230"/>
+<text x="694.0" y="180.5" text-anchor="middle" font-family="'SF Mono',Menlo,Consolas,'Courier New',monospace" font-size="11.5" font-weight="700" fill="#F7F5EF">03</text>
+<text x="924.0" y="181" text-anchor="end" font-family="'SF Mono',Menlo,Consolas,'Courier New',monospace" font-size="10" letter-spacing="1.1" fill="#8C919E">NFC · 卡片</text>
+<circle cx="800.0" cy="378" r="118" fill="url(#stageGlow)"/>
+<g transform="translate(685.0,307.2) scale(0.92)">
+<g filter="url(#soft)">
+<rect x="0" y="0" width="250" height="154" rx="16" fill="url(#cd-face)" stroke="#070A0F" stroke-width="1.2"/>
+<g clip-path="url(#cd-clip)">
+<rect x="0" y="0" width="250" height="154" fill="url(#cd-brush)"/>
+<path d="M -30 154 L 96 -10 L 150 -10 L 24 154 Z" fill="#FFFFFF" opacity="0.055"/>
+<path d="M 96 154 L 222 -10 L 244 -10 L 118 154 Z" fill="#FFFFFF" opacity="0.035"/>
+</g>
+<rect x="1.4" y="1.4" width="247.2" height="151.2" rx="14.8" fill="none" stroke="#FFFFFF" stroke-opacity="0.14" stroke-width="1"/>
+<text x="22" y="48" font-family="'PingFang SC','Hiragino Sans GB','Noto Sans SC','Microsoft YaHei',sans-serif" font-size="23" font-weight="700" fill="#F6F8FB">LibreKey</text>
+<rect x="22" y="57" width="26" height="3" rx="1.5" fill="#2DD4BF"/>
+<text x="22" y="79" font-family="'SF Mono',Menlo,Consolas,'Courier New',monospace" font-size="7.6" letter-spacing="1.3" fill="#90A0B6">FIDO2 · NFC · PASSKEY</text>
+<circle cx="190" cy="84" r="3" fill="#5EEAD4"/>
+<path d="M 195.1 77.9 A 8 8 0 0 1 195.1 90.1" fill="none" stroke="url(#cd-nfc)" stroke-width="2.8" stroke-linecap="round"/>
+<path d="M 199.0 73.3 A 14 14 0 0 1 199.0 94.7" fill="none" stroke="url(#cd-nfc)" stroke-width="2.8" stroke-linecap="round"/>
+<path d="M 202.9 68.7 A 20 20 0 0 1 202.9 99.3" fill="none" stroke="url(#cd-nfc)" stroke-width="2.8" stroke-linecap="round"/>
+<path d="M 206.7 64.1 A 26 26 0 0 1 206.7 103.9" fill="none" stroke="url(#cd-nfc)" stroke-width="2.8" stroke-linecap="round"/>
+<rect x="22" y="105" width="52" height="22" rx="11" fill="#14B8A6" fill-opacity="0.16" stroke="#2DD4BF" stroke-opacity="0.55" stroke-width="1"/>
+<text x="48" y="119.8" text-anchor="middle" font-family="'SF Mono',Menlo,Consolas,'Courier New',monospace" font-size="9.5" font-weight="700" letter-spacing="1.2" fill="#7DF3E3">NFC</text>
+<text x="84" y="120.5" font-family="'PingFang SC','Hiragino Sans GB','Noto Sans SC','Microsoft YaHei',sans-serif" font-size="10.5" fill="#95A3B7">贴靠手机或读卡器</text>
+<circle cx="224" cy="108" r="9.5" fill="#1C2432" stroke="#4F5E74" stroke-width="1.3"/>
+<circle cx="224" cy="108" r="3.8" fill="none" stroke="#2DD4BF" stroke-opacity="0.55" stroke-width="1.1"/>
+<circle cx="224" cy="132" r="6.5" fill="#FFB020" opacity="0.3" filter="url(#ledGlow)"/>
+<circle cx="224" cy="132" r="2.8" fill="#FFB020"/>
+</g>
+</g>
+<line x1="692.0" y1="586" x2="726.0" y2="586" stroke="#DDD6C8" stroke-width="1"/>
+<line x1="874.0" y1="586" x2="908.0" y2="586" stroke="#DDD6C8" stroke-width="1"/>
+<line x1="692.0" y1="582" x2="692.0" y2="590" stroke="#DDD6C8" stroke-width="1"/>
+<line x1="908.0" y1="582" x2="908.0" y2="590" stroke="#DDD6C8" stroke-width="1"/>
+<text x="800.0" y="590" text-anchor="middle" font-family="'SF Mono',Menlo,Consolas,'Courier New',monospace" font-size="10.5" fill="#7C8290" letter-spacing="0.4">85.6 × 54 × 0.84 mm</text>
+<text x="680.0" y="658" font-family="'PingFang SC','Hiragino Sans GB','Noto Sans SC','Microsoft YaHei',sans-serif" font-size="20" font-weight="700" fill="#1B2230">NFC 感应卡</text>
+<text x="680.0" y="683" font-family="'SF Mono',Menlo,Consolas,'Courier New',monospace" font-size="9.5" letter-spacing="1.5" fill="#0D9488">NFC PASSKEY CARD</text>
+<text x="680.0" y="718" font-family="'PingFang SC','Hiragino Sans GB','Noto Sans SC','Microsoft YaHei',sans-serif" font-size="12.5" fill="#5A6372">卡片形态，贴靠手机或读卡器即可；</text>
+<text x="680.0" y="738" font-family="'PingFang SC','Hiragino Sans GB','Noto Sans SC','Microsoft YaHei',sans-serif" font-size="12.5" fill="#5A6372">无需插拔，适合放钱包随身带。</text>
+<line x1="680.0" y1="762" x2="920.0" y2="762" stroke="#EAE4D8" stroke-width="1"/>
+<circle cx="685.0" cy="790" r="2.6" fill="#2DD4BF"/>
+<text x="696.0" y="794" font-family="'PingFang SC','Hiragino Sans GB','Noto Sans SC','Microsoft YaHei',sans-serif" font-size="11.5" fill="#6E7583">NFC · 免插拔 · 薄卡</text>
+<rect x="963.0" y="146" width="284" height="706" rx="18" fill="#FCFBF8" stroke="#E3DDD1" stroke-width="1.2" filter="url(#cardShadow)"/>
+<rect x="981.0" y="164" width="36" height="24" rx="8" fill="#1B2230"/>
+<text x="999.0" y="180.5" text-anchor="middle" font-family="'SF Mono',Menlo,Consolas,'Courier New',monospace" font-size="11.5" font-weight="700" fill="#F7F5EF">04</text>
+<text x="1229.0" y="181" text-anchor="end" font-family="'SF Mono',Menlo,Consolas,'Courier New',monospace" font-size="10" letter-spacing="1.1" fill="#8C919E">OLED · 键盘</text>
+<circle cx="1105.0" cy="378" r="118" fill="url(#stageGlow)"/>
+<g transform="translate(1017.0,213.0) scale(1.0)">
+<g filter="url(#soft)">
+<rect x="8" y="10" width="160" height="312" rx="24" fill="url(#tm-body)" stroke="#090C11" stroke-width="1.2"/>
+<g clip-path="url(#tm-clip)">
+<path d="M 8 122 L 104 10 L 138 10 L 42 160 Z" fill="#FFFFFF" opacity="0.07"/>
+</g>
+<rect x="10.4" y="12.4" width="155.2" height="307.2" rx="22" fill="none" stroke="#8493A8" stroke-opacity="0.35" stroke-width="1"/>
+<rect x="68" y="3" width="40" height="15" rx="6" fill="#05070A" stroke="#4A5768" stroke-width="1.1"/>
+<rect x="76" y="8.5" width="24" height="4" rx="2" fill="#2B3441"/>
+<text x="88" y="39" text-anchor="middle" font-family="'SF Mono',Menlo,Consolas,'Courier New',monospace" font-size="8" letter-spacing="2.4" fill="#93A2B5">LIBREKEY</text>
+<rect x="20" y="46" width="136" height="66" rx="8" fill="#04070A" stroke="#33404F" stroke-width="1.5"/>
+<rect x="23" y="49" width="130" height="60" rx="6" fill="url(#tm-screen)"/>
+<text x="29" y="61" font-family="'SF Mono',Menlo,Consolas,'Courier New',monospace" font-size="7.5" letter-spacing="1" fill="#5EEAD4">LibreKey</text>
+<text x="147" y="61" text-anchor="end" font-family="'SF Mono',Menlo,Consolas,'Courier New',monospace" font-size="6.5" letter-spacing="1" fill="#3E9A90">FIDO2</text>
+<line x1="28" y1="66" x2="148" y2="66" stroke="#155E56" stroke-width="0.8"/>
+<text x="29" y="81" font-family="'SF Mono',Menlo,Consolas,'Courier New',monospace" font-size="9.5" fill="#D7FAF4">Enter PIN</text>
+<circle cx="32" cy="95" r="2.8" fill="#5EEAD4"/>
+<circle cx="43" cy="95" r="2.8" fill="#5EEAD4"/>
+<circle cx="54" cy="95" r="2.8" fill="#5EEAD4"/>
+<circle cx="65" cy="95" r="2.8" fill="none" stroke="#2F6F68" stroke-width="1.2"/>
+<circle cx="76" cy="95" r="2.8" fill="none" stroke="#2F6F68" stroke-width="1.2"/>
+<circle cx="87" cy="95" r="2.8" fill="none" stroke="#2F6F68" stroke-width="1.2"/>
+<text x="147" y="98" text-anchor="end" font-family="'SF Mono',Menlo,Consolas,'Courier New',monospace" font-size="6.5" fill="#3E9A90">3/8</text>
+<rect x="26" y="126" width="36" height="26" rx="7" fill="url(#tm-key)" stroke="#4E5C6F" stroke-width="1"/>
+<text x="44" y="143.6" text-anchor="middle" font-family="'PingFang SC','Hiragino Sans GB','Noto Sans SC','Microsoft YaHei',sans-serif" font-size="13" font-weight="600" fill="#E8EDF4">1</text>
+<rect x="70" y="126" width="36" height="26" rx="7" fill="url(#tm-key)" stroke="#4E5C6F" stroke-width="1"/>
+<text x="88" y="143.6" text-anchor="middle" font-family="'PingFang SC','Hiragino Sans GB','Noto Sans SC','Microsoft YaHei',sans-serif" font-size="13" font-weight="600" fill="#E8EDF4">2</text>
+<rect x="114" y="126" width="36" height="26" rx="7" fill="url(#tm-key)" stroke="#4E5C6F" stroke-width="1"/>
+<text x="132" y="143.6" text-anchor="middle" font-family="'PingFang SC','Hiragino Sans GB','Noto Sans SC','Microsoft YaHei',sans-serif" font-size="13" font-weight="600" fill="#E8EDF4">3</text>
+<rect x="26" y="159" width="36" height="26" rx="7" fill="url(#tm-key)" stroke="#4E5C6F" stroke-width="1"/>
+<text x="44" y="176.6" text-anchor="middle" font-family="'PingFang SC','Hiragino Sans GB','Noto Sans SC','Microsoft YaHei',sans-serif" font-size="13" font-weight="600" fill="#E8EDF4">4</text>
+<rect x="70" y="159" width="36" height="26" rx="7" fill="url(#tm-key)" stroke="#4E5C6F" stroke-width="1"/>
+<text x="88" y="176.6" text-anchor="middle" font-family="'PingFang SC','Hiragino Sans GB','Noto Sans SC','Microsoft YaHei',sans-serif" font-size="13" font-weight="600" fill="#E8EDF4">5</text>
+<rect x="114" y="159" width="36" height="26" rx="7" fill="url(#tm-key)" stroke="#4E5C6F" stroke-width="1"/>
+<text x="132" y="176.6" text-anchor="middle" font-family="'PingFang SC','Hiragino Sans GB','Noto Sans SC','Microsoft YaHei',sans-serif" font-size="13" font-weight="600" fill="#E8EDF4">6</text>
+<rect x="26" y="192" width="36" height="26" rx="7" fill="url(#tm-key)" stroke="#4E5C6F" stroke-width="1"/>
+<text x="44" y="209.6" text-anchor="middle" font-family="'PingFang SC','Hiragino Sans GB','Noto Sans SC','Microsoft YaHei',sans-serif" font-size="13" font-weight="600" fill="#E8EDF4">7</text>
+<rect x="70" y="192" width="36" height="26" rx="7" fill="url(#tm-key)" stroke="#4E5C6F" stroke-width="1"/>
+<text x="88" y="209.6" text-anchor="middle" font-family="'PingFang SC','Hiragino Sans GB','Noto Sans SC','Microsoft YaHei',sans-serif" font-size="13" font-weight="600" fill="#E8EDF4">8</text>
+<rect x="114" y="192" width="36" height="26" rx="7" fill="url(#tm-key)" stroke="#4E5C6F" stroke-width="1"/>
+<text x="132" y="209.6" text-anchor="middle" font-family="'PingFang SC','Hiragino Sans GB','Noto Sans SC','Microsoft YaHei',sans-serif" font-size="13" font-weight="600" fill="#E8EDF4">9</text>
+<rect x="26" y="225" width="36" height="26" rx="7" fill="#3B2A31" stroke="#6E464D" stroke-width="1"/>
+<text x="44" y="242.6" text-anchor="middle" font-family="'PingFang SC','Hiragino Sans GB','Noto Sans SC','Microsoft YaHei',sans-serif" font-size="13" font-weight="600" fill="#F39A8F">✕</text>
+<rect x="70" y="225" width="36" height="26" rx="7" fill="url(#tm-key)" stroke="#4E5C6F" stroke-width="1"/>
+<text x="88" y="242.6" text-anchor="middle" font-family="'PingFang SC','Hiragino Sans GB','Noto Sans SC','Microsoft YaHei',sans-serif" font-size="13" font-weight="600" fill="#E8EDF4">0</text>
+<rect x="114" y="225" width="36" height="26" rx="7" fill="url(#tm-ok)" stroke="#5EEAD4" stroke-width="0.9"/>
+<text x="132" y="242.6" text-anchor="middle" font-family="'PingFang SC','Hiragino Sans GB','Noto Sans SC','Microsoft YaHei',sans-serif" font-size="13" font-weight="700" fill="#F0FDFA">✓</text>
+<circle cx="88" cy="270" r="7.5" fill="#FFB020" opacity="0.32" filter="url(#ledGlow)"/>
+<circle cx="88" cy="270" r="3.4" fill="#FFB020"/>
+<circle cx="88" cy="270" r="5.8" fill="none" stroke="#56647A" stroke-width="0.9"/>
+<circle cx="88" cy="298" r="11.5" fill="none" stroke="#55647A" stroke-width="1.1" opacity="0.55"/>
+<circle cx="88" cy="298" r="8.5" fill="#FCFBF8" stroke="#0A0D12" stroke-width="1.6"/>
+</g>
+</g>
+<line x1="997.0" y1="586" x2="1031.0" y2="586" stroke="#DDD6C8" stroke-width="1"/>
+<line x1="1179.0" y1="586" x2="1213.0" y2="586" stroke="#DDD6C8" stroke-width="1"/>
+<line x1="997.0" y1="582" x2="997.0" y2="590" stroke="#DDD6C8" stroke-width="1"/>
+<line x1="1213.0" y1="582" x2="1213.0" y2="590" stroke="#DDD6C8" stroke-width="1"/>
+<text x="1105.0" y="590" text-anchor="middle" font-family="'SF Mono',Menlo,Consolas,'Courier New',monospace" font-size="10.5" fill="#7C8290" letter-spacing="0.4">80 × 44 × 12 mm</text>
+<text x="985.0" y="658" font-family="'PingFang SC','Hiragino Sans GB','Noto Sans SC','Microsoft YaHei',sans-serif" font-size="20" font-weight="700" fill="#1B2230">键盘屏终端</text>
+<text x="985.0" y="683" font-family="'SF Mono',Menlo,Consolas,'Courier New',monospace" font-size="9.5" letter-spacing="1.5" fill="#0D9488">KEYPAD + OLED TERMINAL</text>
+<text x="985.0" y="718" font-family="'PingFang SC','Hiragino Sans GB','Noto Sans SC','Microsoft YaHei',sans-serif" font-size="12.5" fill="#5A6372">4×3 物理键盘 + 128×64 OLED，</text>
+<text x="985.0" y="738" font-family="'PingFang SC','Hiragino Sans GB','Noto Sans SC','Microsoft YaHei',sans-serif" font-size="12.5" fill="#5A6372">板载输入 PIN，不依赖主机键盘。</text>
+<line x1="985.0" y1="762" x2="1225.0" y2="762" stroke="#EAE4D8" stroke-width="1"/>
+<circle cx="990.0" cy="790" r="2.6" fill="#2DD4BF"/>
+<text x="1001.0" y="794" font-family="'PingFang SC','Hiragino Sans GB','Noto Sans SC','Microsoft YaHei',sans-serif" font-size="11.5" fill="#6E7583">USB-C · 4×3 键盘 · OLED</text>
+<rect x="1268.0" y="146" width="284" height="706" rx="18" fill="#FCFBF8" stroke="#E3DDD1" stroke-width="1.2" filter="url(#cardShadow)"/>
+<rect x="1286.0" y="164" width="36" height="24" rx="8" fill="#1B2230"/>
+<text x="1304.0" y="180.5" text-anchor="middle" font-family="'SF Mono',Menlo,Consolas,'Courier New',monospace" font-size="11.5" font-weight="700" fill="#F7F5EF">05</text>
+<text x="1534.0" y="181" text-anchor="end" font-family="'SF Mono',Menlo,Consolas,'Courier New',monospace" font-size="10" letter-spacing="1.1" fill="#8C919E">BLE · NFC</text>
+<circle cx="1410.0" cy="378" r="118" fill="url(#stageGlow)"/>
+<g transform="translate(1306.0,274.0) scale(1.0)">
+<g filter="url(#soft)">
+<circle cx="104" cy="104" r="96" fill="url(#cn-ring)" stroke="#77828F" stroke-width="1"/>
+<circle cx="104" cy="104" r="91" fill="none" stroke="#FFFFFF" stroke-opacity="0.35" stroke-width="1.2"/>
+<circle cx="104" cy="104" r="79.5" fill="none" stroke="#5E6977" stroke-opacity="0.5" stroke-width="1"/>
+<circle cx="104" cy="104" r="76" fill="url(#cn-face)" stroke="#0A0E14" stroke-width="2"/>
+<path d="M 42 60 A 74 74 0 0 1 144 38" fill="none" stroke="#FFFFFF" stroke-opacity="0.18" stroke-width="2" stroke-linecap="round"/>
+<circle cx="104" cy="20" r="7" fill="#FCFBF8" stroke="#6F7A88" stroke-width="1.3"/>
+<circle cx="104" cy="52" r="6.5" fill="#FFB020" opacity="0.32" filter="url(#ledGlow)"/>
+<circle cx="104" cy="52" r="2.8" fill="#FFB020"/>
+<circle cx="104" cy="104" r="37" fill="none" stroke="#2DD4BF" stroke-width="5" opacity="0.28" filter="url(#ledGlow)"/>
+<circle cx="104" cy="104" r="37" fill="none" stroke="#2DD4BF" stroke-width="2" opacity="0.9"/>
+<circle cx="104" cy="104" r="31" fill="url(#cn-btn)" stroke="#5C6B80" stroke-width="1.4"/>
+<circle cx="104" cy="99" r="6.5" fill="#E8EDF4"/>
+<path d="M 100 103 L 108 103 L 111.5 118 L 96.5 118 Z" fill="#E8EDF4"/>
+<path id="cn-arc" d="M 42 104 A 62 62 0 0 0 166 104" fill="none"/>
+<text font-family="'SF Mono',Menlo,Consolas,'Courier New',monospace" font-size="7.6" letter-spacing="1.6" fill="#A6B5C8"><textPath href="#cn-arc" xlink:href="#cn-arc" startOffset="50%" text-anchor="middle">LIBREKEY · BLE + NFC · PASSKEY</textPath></text>
+</g>
+</g>
+<line x1="1302.0" y1="586" x2="1336.0" y2="586" stroke="#DDD6C8" stroke-width="1"/>
+<line x1="1484.0" y1="586" x2="1518.0" y2="586" stroke="#DDD6C8" stroke-width="1"/>
+<line x1="1302.0" y1="582" x2="1302.0" y2="590" stroke="#DDD6C8" stroke-width="1"/>
+<line x1="1518.0" y1="582" x2="1518.0" y2="590" stroke="#DDD6C8" stroke-width="1"/>
+<text x="1410.0" y="590" text-anchor="middle" font-family="'SF Mono',Menlo,Consolas,'Courier New',monospace" font-size="10.5" fill="#7C8290" letter-spacing="0.4">Ø 38 × 8.5 mm</text>
+<text x="1290.0" y="658" font-family="'PingFang SC','Hiragino Sans GB','Noto Sans SC','Microsoft YaHei',sans-serif" font-size="20" font-weight="700" fill="#1B2230">钥匙扣圆币</text>
+<text x="1290.0" y="683" font-family="'SF Mono',Menlo,Consolas,'Courier New',monospace" font-size="9.5" letter-spacing="1.5" fill="#0D9488">ROUND KEYFOB TAG</text>
+<text x="1290.0" y="718" font-family="'PingFang SC','Hiragino Sans GB','Noto Sans SC','Microsoft YaHei',sans-serif" font-size="12.5" fill="#5A6372">无接口圆币挂件，BLE + NFC 双通道；</text>
+<text x="1290.0" y="738" font-family="'PingFang SC','Hiragino Sans GB','Noto Sans SC','Microsoft YaHei',sans-serif" font-size="12.5" fill="#5A6372">单键确认，环灯提示状态。</text>
+<line x1="1290.0" y1="762" x2="1530.0" y2="762" stroke="#EAE4D8" stroke-width="1"/>
+<circle cx="1295.0" cy="790" r="2.6" fill="#2DD4BF"/>
+<text x="1306.0" y="794" font-family="'PingFang SC','Hiragino Sans GB','Noto Sans SC','Microsoft YaHei',sans-serif" font-size="11.5" fill="#6E7583">BLE · NFC · 单键 · 环灯</text>
+<text x="800" y="904" text-anchor="middle" font-family="'SF Mono',Menlo,Consolas,'Courier New',monospace" font-size="10.5" letter-spacing="1.2" fill="#9A9FA9">LIBREKEY · PASSKEY PHYSICAL FORM-FACTOR CONCEPTS · GENERATED VECTOR (SVG)</text>
+</svg>
