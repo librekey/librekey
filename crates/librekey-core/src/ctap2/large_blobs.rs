@@ -24,6 +24,7 @@ fn auth_prefix(cmd: u8, out: &mut [u8; 34]) {
     out[33] = 0x00;
 }
 
+    #[inline(never)]
 pub(crate) fn handle<S: Storage, P: Platform>(
     auth: &mut Authenticator<S, P>,
     data: &[u8],
@@ -161,15 +162,9 @@ pub(crate) fn handle<S: Storage, P: Platform>(
         auth.state.large_blob[..total]
             .copy_from_slice(&auth.large_blob_pending[..total]);
         auth.state.large_blob_len = total as u16;
-        if let Err(e) = auth.state.commit(&mut auth.storage) {
-            // The new bytes already overwrote the old array, so restoring only
-            // the length would leave new content under the old length. Reload
-            // the last committed snapshot instead.
-            if let Ok(old) = crate::state::State::load(&mut auth.storage) {
-                auth.state = old;
-            }
-            return Err(e.as_ctap());
-        }
+        // On failure commit_state_changes reloads the committed snapshot,
+        // restoring both the array and its length.
+        auth.commit_state_changes(&mut |_| {})?;
     }
     let mut w = cbor::Writer::new(out);
     w.map(0).cbor()?;

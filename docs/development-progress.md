@@ -26,8 +26,9 @@
 | 8-bit 像素风格（pixel） | ✅ 已完成（架构图与 CH32 pixel 预览已渲染检查） | `0a0adfc` | 新主题 `pixel`（别名 `8bit/8-bit/pixelart/pixel-art/nes/retro/arcade`）：NES 风深色调色板、像素棋盘格背景、阶梯缺角矩形、纯黑硬投影、方块端点/箭头、像素字体栈、粗描边街机边框；`just schematics-styles` 额外输出 `styles/ch32v203-ref-schematic-pixel.{svg,png}` |
 | 文档主图切换 8-bit 像素风 | ✅ 已完成（三张文档主图已按 pixel 重渲染检查） | `2a69a21` | 三份 `docs/schematics/*.kdl` 根节点写入 `style="pixel"`；`just schematics` 产出 pixel 版 `ch32v203-ref-schematic` / `esp32c3-devkit-schematic` / `architecture-overview` 主图；渲染器未写 style 时默认主题仍为 `paper`，其余样式对照仍在 `docs/schematics/styles/` |
 | CTAP 2.1 协议能力补全：权限令牌、扩展、largeBlobs、config、attestation | ✅ 已完成（host 测试全过；两固件编译链接通过） | 未提交（工作区） | `PinUvAuthToken` 权限模型（0x09 权限位/绑定/30 s 超时/UP 后降为 lbw）；hmac-secret / credBlob / largeBlobKey / minPinLength 扩展；`authenticatorLargeBlobs`（0x0C）；`authenticatorConfig`（0x0D：toggleAlwaysUv、setMinPINLength）；packed 自证明；常驻凭据全局签名计数；状态快照 LKS3；存储缩到 8 KiB、凭据槽 8 个、代码区 120 KiB 以容纳功能；新增 4 项 flows 集成测试 |
+| 架构优化：冷热存储分离、损坏锁定与接口收敛 | ✅ 已完成（160 项 host 测试通过；四芯片固件 release 构建通过，未提交） | 工作区改动 | LKS5（epoch）+ 12 KiB 默认存储（两 4 KiB bank + 4 KiB 热区日志；CH32V203 紧凑 7.5 KiB 布局）；`MAX_STATE_LEN = 3314`；损坏快照显式锁定（仅 getInfo/reset）；`Origin` 枚举、`Rng`/`UiPlatform` 拆分、Router 未知传输丢弃；事务式提交、CI、随机化往返测试与文档同步 |
 
-最新测试计数：core 14、host 37（flows 16 + ui_pin 10 + router 5 + ble_frames 6）、ch32v203 10、librekey-store 10、librekey-ble 20（packet/policy/frame 11 + fido 9）、librekey-ui 17、librekey-board 17（button_platform 6 + keypad_oled_platform 11）、board-ch32v203-ref 1、board-esp32c3-devkit 1、librekey-schematic 17（KDL 解析 3 + 主题 2 + SVG 渲染/样式 11 + 仓库 KDL 7 样式回归 1），共 **133** 项，全部通过（`cargo test --workspace --offline --exclude librekey-fw-esp32c3`；ESP32-C3 固件为 RISC-V `no_main` 且 `esp-hal` 与 `ch32-hal` 的 `critical-section` restore-state feature 冲突，host 测试需排除）。
+最新测试计数：core 18、host 48（flows 20 + ui_pin 13 + router 5 + ble_frames 6 + storage_resilience 4）、librekey-store 15、librekey-ble 29、librekey-ui 21、librekey-board 18、四个板级 crate 各 1（共 4）、librekey-schematic 16，共 **169** 项，全部通过（`cargo test --workspace --exclude librekey-fw-esp32`；ESP32-C3 固件为 RISC-V `no_main` 且 `esp-hal` 与 `ch32-hal` 的 `critical-section` restore-state feature 冲突，host 测试需排除）。
 
 ## 各阶段完成内容
 
@@ -310,3 +311,20 @@ just package            # 打包 9 个 ELF + 文档
 5. **WebAuthn 真实浏览器联调**：CTAPHID 位约定与 `INIT` 8 字节 nonce 已按规范修正；上真机后用 Chrome/Windows（USB HID）走一遍 WebAuthn 注册/登录（`none`/`packed` 自证明、clientPIN 设 PIN 与 0x09 权限令牌、常驻凭据），确认 `getInfo`/`makeCredential`/`getAssertion` 端到端可用。
 6. **ARM 上板验收**：按 `docs/stm32f411.md`（Black Pill，ST-Link + probe-rs）与 `docs/rp2040.md`（Pico，SWD 3/4/5 脚 + probe-rs）的 bring-up 清单验证 USB HID 枚举（`1209:0002` / `1209:0003`）、`getInfo`、clientPIN、键确认与 LED、重启后凭据/PIN 持久化、`authenticatorReset`；确认 128 KiB 扇区擦除耗时与阻断时间可接受。之后补齐硬件随机源（F411 换带 RNG 型号或外接噪声源，RP2040 亦同）并把 `hardware_rng` 恢复为 `true`，再评估 RP2350（Cortex-M33 + TRNG）支持。
 7. **P5 高级 UI**：触摸确认界面展示更多 WYSIWYS 信息（用户名、create/get 区分），菜单项可扩展（解绑 BLE 后端、重置提示），英文/中文切换或图标。
+
+## 架构优化：冷热存储分离、损坏锁定与接口收敛（2026-12-17）
+
+* **冷热存储分离**：`State` 新增 `epoch`（LKS5，`MAX_STATE_LEN = 3314`）。全局签名计数与 PIN 重试写入 12 字节热记录（小端：sign_count u32 | pin_retries u8 | reserved [3] | epoch u32），不再每次登录重写整份快照；全量提交递增 `epoch`，`apply_hot` 仅接受 epoch 匹配且重试次数合法的热记录。`Storage` 新增可选热区接口（`supports_hot/write_hot/read_hot/clear_hot`），`MemoryStorage` 与 `FlashStore` 均实现；默认存储为 12 KiB（2 × 16 页 bank + 16 页热区）。热区每页 `LH` 头 + 12 字节 payload + CRC32，按页顺序追加，写满返回 `Full` 后核心做一次全量提交并清空热区（断电/撕裂页回退到上一条有效记录）。
+* **芯片几何**：`PageFlash` 增加 `BANK_PAGES` / `HOT_PAGES` / `hot_offset()`，CH32V203 为适配 128 KiB 紧 flash 采用 14 页 bank + 2 页热区（7.5 KiB，代码区 123 392 B）；STM32F411 改用 sectors 5/6 作 bank、sector 7 作热区，RP2040 用顶部 12 KiB，ESP32 仍在 16 KiB storage 分区内（占用 12 KiB）。
+* **损坏快照显式锁定**：`Authenticator::new` 加载失败时置 `state_corrupt`，仅允许 `getInfo` / `reset`（及本地 factory reset），其余 CTAP2 命令返回 `PROCESSING`；复位成功后解除锁定。新增 `is_state_corrupt()`。
+* **事务提交与接口收敛**：`State::emit` 统一序列化路径（`ByteSink` 含 `SizeSink`/`PageSink`，后者记录写错误并在 finish 返回），`Authenticator::commit_full/persist_hot/commit_state_changes/reload_state` 封装提交与失败回滚；`Origin` 枚举替换 `cid == 0` 哨兵区分宿主与本地操作；`Platform` 拆为 `Rng` + `UiPlatform`（blanket `Platform` 约束）；`Router::drain` 对无链路传输（如 `Other`）直接丢弃，不再误路由到 USB。
+* **工程化**：新增 `.github/workflows/ci.yml`（host 测试 + 四芯片固件构建）；core 增加状态/CBOR 确定性随机往返测试，store 增加热区追加/满/撕裂/wipe 测试，host 新增 `storage_resilience.rs`（热区跨重启、损坏锁定、热区满压缩、未知传输输出丢弃）。
+* **验证**：`cargo test --workspace --exclude librekey-fw-esp32` 共 160 项全部通过（0 警告）；四个固件 release 构建通过：CH32V203（123 384 B / 123 392 B 代码区，余量约 8 B）、STM32F411、RP2040、ESP32-C3。CH32V203 代码区已接近上限，后续新增功能需先回收代码体积或进一步缩小存储布局。
+
+## ESP32 板载 BLE 配对完善：持久化绑定、IRK/RPA 与解绑（2026-12-17）
+
+* **持久化绑定日志**：`librekey-ble::bond_log` 定义 `BleBond` / `BondData` / `BondFlash` / `BleBondLog`，在 `storage` 分区尾部 4 KiB 扇区（偏移 `STORE_BYTES = 12 KiB`）保存 352 字节 CRC32 快照记录（11 槽追加、满扇区擦除重写、撕裂/CRC 错误回退上一条有效记录）：本地 IRK + 最多 8 个绑定（地址/类型、LTK、可选 peer IRK、安全级别、bonded 标志、序号）。host 单测覆盖往返、满扇区压缩、撕裂/CRC 跳过、替换与最旧淘汰、非法数据拒绝、擦除重启。
+* **ESP32 接线**：`HwFlash` 改为共享 `&'static RefCell<FlashRegion>` + base offset 的两个视图（凭证存储 0..12 KiB、BLE 绑定 12..16 KiB）；板级要求 `storage` ≥ 16 KiB，`BoardParts` 新增 `bond_flash`。`ble::run` 启动加载日志（空则用硬件 RNG 生成非零 IRK 并落盘），调用 `enable_privacy(local_irk)` 使用 RPA 广播（默认 15 分钟轮换），把持久化绑定装入 `HostResources<..., 1, 8>` 并发送 `BleControl::BondsLoaded { count }`。
+* **配对与解绑流程**：`PairingComplete` 保存新 bond（同 peer 替换、满 8 个淘汰最旧）、与栈内绑定表对齐并上报真实槽位；写盘失败发送 `BleControl::BondStoreFailed`（串口 `LibreKey: BLE bond save failed`）；`BondLost` 不再误报 `Disconnected`；`reset`/`unbind_all` 清空栈、策略位图和持久化扇区，空闲未广播时也会立即处理 `UNBIND`。策略新增 `restore_bonds` / `set_bond_slot` 并在启动时恢复绑定位图。
+* **上位机兼容**：保持 librepass `parse_ble_line` 已解析的全部串口行不变，新增两行（`BLE bonds restored`、`BLE bond save failed`）属于未识别行（忽略不影响现有事件流）。
+* **验证**：`cargo test --workspace --exclude librekey-fw-esp32` 共 169 项通过；ESP32-C3 release 固件构建通过。真机配对/重启重连/复位解绑仍待与 librepass 联调验收。

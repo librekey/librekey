@@ -3,7 +3,7 @@
 //! Mirrors [`librekey-ch32v203`] for the ST STM32F4 family:
 //!
 //! * [`store`] — the shared two-bank [`librekey_store::FlashStore`] placed in
-//!   two dedicated 128 KiB flash sectors (sector 6 and sector 7), one bank per
+//!   three dedicated 128 KiB flash sectors (sectors 5–7): two banks + hot region
 //!   sector, so erasing the inactive bank never touches the active snapshot;
 //! * `hw` (ARM builds only) — binds the store to `embassy-stm32`'s flash
 //!   driver, exposes the hardware TRNG (`Entropy`) and USB identity/HID

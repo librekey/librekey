@@ -20,6 +20,7 @@ const SUB_ENABLE_ENTERPRISE_ATTESTATION: u64 = 0x01;
 const SUB_TOGGLE_ALWAYS_UV: u64 = 0x02;
 const SUB_SET_MIN_PIN_LENGTH: u64 = 0x03;
 
+    #[inline(never)]
 pub(crate) fn handle<S: Storage, P: Platform>(
     auth: &mut Authenticator<S, P>,
     data: &[u8],
@@ -85,12 +86,8 @@ pub(crate) fn handle<S: Storage, P: Platform>(
 
     match sub {
         SUB_TOGGLE_ALWAYS_UV => {
-            let old = auth.state.always_uv;
-            auth.state.always_uv = !old;
-            if let Err(e) = auth.state.commit(&mut auth.storage) {
-                auth.state.always_uv = old;
-                return Err(e.as_ctap());
-            }
+            let new = !auth.state.always_uv;
+            auth.commit_state_changes(&mut |s| s.always_uv = new)?;
             // Turning alwaysUv on invalidates tokens that lack UV? The token
             // stays valid for its remaining permissions/time (spec keeps it).
         }
@@ -173,23 +170,13 @@ fn set_min_pin_length<S: Storage, P: Platform>(
         new_force = true;
     }
 
-    let old_min = auth.state.min_pin_length;
-    let old_force = auth.state.force_pin_change;
-    let old_rp_count = auth.state.min_pin_length_rp_count;
-    let old_rp_hashes = auth.state.min_pin_length_rp_hashes;
-    auth.state.min_pin_length = new_min as u8;
-    auth.state.force_pin_change = new_force;
-    // rpIds is optional: when omitted the existing whitelist must be kept.
-    if rp_ids_present {
-        auth.state.min_pin_length_rp_count = rp_count as u8;
-        auth.state.min_pin_length_rp_hashes = rp_hashes;
-    }
-    if let Err(e) = auth.state.commit(&mut auth.storage) {
-        auth.state.min_pin_length = old_min;
-        auth.state.force_pin_change = old_force;
-        auth.state.min_pin_length_rp_count = old_rp_count;
-        auth.state.min_pin_length_rp_hashes = old_rp_hashes;
-        return Err(e.as_ctap());
-    }
-    Ok(())
+    auth.commit_state_changes(&mut |s| {
+        s.min_pin_length = new_min as u8;
+        s.force_pin_change = new_force;
+        // rpIds is optional: when omitted the existing whitelist must be kept.
+        if rp_ids_present {
+            s.min_pin_length_rp_count = rp_count as u8;
+            s.min_pin_length_rp_hashes = rp_hashes;
+        }
+    })
 }

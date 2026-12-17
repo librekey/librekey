@@ -22,7 +22,8 @@
 //! pages (with retry on bus failure).
 
 use librekey_core::platform::{
-    Operation, PinBuffer, PinInput, PinPurpose, Platform, Prompt, TransportId, UserEvent,
+    Operation, PinBuffer, PinInput, PinPurpose, Prompt, Rng, TransportId, UiPlatform,
+    UserEvent,
 };
 use librekey_core::ui::{self, LedMode, UiProfile, UiView};
 use librekey_ui::{
@@ -684,7 +685,7 @@ where
     }
 }
 
-impl<R, B, K, D, L, F> Platform for KeypadOledPlatform<R, B, K, D, L, F>
+impl<R, B, K, D, L, F> Rng for KeypadOledPlatform<R, B, K, D, L, F>
 where
     R: RandomSource,
     B: Buttons,
@@ -696,7 +697,17 @@ where
     fn fill_random(&mut self, out: &mut [u8]) {
         self.random.fill_random(out);
     }
+}
 
+impl<R, B, K, D, L, F> UiPlatform for KeypadOledPlatform<R, B, K, D, L, F>
+where
+    R: RandomSource,
+    B: Buttons,
+    K: KeyMatrix,
+    D: Display,
+    L: Led,
+    F: Fingerprint,
+{
     fn set_prompt(&mut self, prompt: Prompt<'_>) {
         self.set_prompt_impl(prompt);
     }

@@ -21,14 +21,15 @@
   `authnrCfg`, `largeBlobs`) and fields `maxSerializedLargeBlobArray`,
   `minPINLength`, `firmwareVersion`, `forcePINChange`, `maxCredBlobLength`,
   `maxRPIDsForSetMinPINLength`, `remainingDiscoverableCredentials`.
-  State snapshot is now `LKS3` (`MAX_STATE_LEN` 3328); to keep the image in
-  the CH32V203RBT6’s 128 KiB flash the credential table is 8 resident slots,
-  the flash store is 8 KiB (2 banks × 16 pages), the code region is 120 KiB
-  and `sign_der` encodes ASN.1 DER manually (dropping the `der` codec from the
-  image); CTAPHID framing now follows the spec (initial packet `cmd|0x80`,
-  continuation 7-bit seq, `INIT` 8-byte nonce). Host tests now 133 total,
-  flows 16 (new: extensions, permission tokens,
-  largeBlobs, authenticatorConfig) — see `docs/development-progress.md`.
+  State snapshot is now `LKS5` (`MAX_STATE_LEN` 3314) with a hot metadata log
+  for the signature counter and PIN retries; the credential table is 8
+  resident slots, the default flash store is 12 KiB (two 4 KiB banks + 4 KiB
+  hot log; CH32V203 uses a compact 7.5 KiB geometry with 14-page banks and 2
+  hot pages) and `sign_der` encodes ASN.1 DER manually. CTAPHID framing
+  follows the spec (initial packet `cmd|0x80`, continuation 7-bit seq, `INIT`
+  8-byte nonce). Host tests now cover CBOR/state randomized roundtrips,
+  corrupt-snapshot lockout, hot-log persistence/compaction and multi-transport
+  output filtering — see `docs/development-progress.md`.
   Not done: device-unique attestation certificates (`x5c`), enterprise
   attestation, built-in-UV PIN token subcommands (0x06/0x07 →
   `UNSUPPORTED_OPTION`), individually-attested credential IDs (optional).
@@ -77,12 +78,13 @@
   CBOR value tree), 26 integration tests (flows 11, ui_pin 10, router 5) and
   14 core unit tests, crypto known-answer tests. The user-facing desktop
   simulator lives in the sibling project `librepass` (reuses `librekey-core`).
-* CH32V203 chip layer: power-loss-safe two-bank flash credential store
-  (10 host tests with NOR-semantics fake flash), entropy source (UID + ADC /
-  timer jitter → SHA-256 DRBG), USB identity + FIDO HID report descriptor.
+* CH32V203 chip layer: power-loss-safe two-bank + hot-log flash credential
+  store (15 host tests with NOR-semantics fake flash), entropy source (UID +
+  ADC / timer jitter → SHA-256 DRBG), USB identity + FIDO HID report descriptor.
 * CH32V203RBT6 firmware: embassy-executor + embassy-usb HID over `ch32-hal`,
   5 ms ticker, button/LED/keypad/OLED platform, 96 MHz HSI clock. Release
-  image 119 024 B (fits the 120 KiB code region with ~3.8 KiB spare).
+  image 123 384 B in the 123 392 B compact-store code region (~8 B spare;
+  new features must reduce code size or shrink the store further).
 
 ## Next
 

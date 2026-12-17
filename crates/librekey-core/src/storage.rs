@@ -17,6 +17,26 @@ pub const PAGE_SIZE: usize = 256;
 /// flash-like implementations). The core never assumes more than this.
 pub const PAGE_PAYLOAD: usize = 240;
 
+/// Size of the frequently-updated "hot" metadata record kept apart from the
+/// main snapshot.
+///
+/// Layout (little-endian): `global_sign_count u32 | pin_retries u8 |
+/// reserved [u8; 3] | epoch u32`. Keeping these two fields out of the snapshot
+/// lets a login persist in a tiny append instead of rewriting the whole
+/// credential table (and, on flash, erasing a bank on almost every assertion).
+///
+/// `epoch` mirrors [`crate::state::State`]'s snapshot epoch: a hot record is
+/// only applied when its epoch matches the snapshot, so records left over
+/// from an older snapshot can never shadow newer values folded into a full
+/// commit.
+pub const HOT_DATA_LEN: usize = 12;
+/// Byte offset of `global_sign_count` inside a hot record.
+pub const HOT_OFF_SIGN_COUNT: usize = 0;
+/// Byte offset of `pin_retries` inside a hot record.
+pub const HOT_OFF_PIN_RETRIES: usize = 4;
+/// Byte offset of the snapshot epoch inside a hot record.
+pub const HOT_OFF_EPOCH: usize = 8;
+
 pub trait Storage {
     /// Largest snapshot (in bytes) that can be committed.
     fn capacity(&self) -> usize;
@@ -45,6 +65,41 @@ pub trait Storage {
 
     /// Erase all committed state (factory reset).
     fn wipe(&mut self) -> Result<(), StorageError>;
+
+    /// Whether this storage provides a dedicated hot metadata region.
+    ///
+    /// Returning `false` (the default) makes the core fall back to rewriting
+    /// the full snapshot for every change.
+    fn supports_hot(&self) -> bool {
+        false
+    }
+
+    /// Append a new hot metadata record (only called when
+    /// [`Storage::supports_hot`] is true). Implementations must keep the
+    /// previous record intact until the new one is completely written so a
+    /// power loss never yields a torn or regressed value.
+    ///
+    /// Returns [`StorageError::Full`] when the hot region has no free slot.
+    /// The core reacts by folding the hot values into a full snapshot commit
+    /// and then calling [`Storage::clear_hot`]; implementations must therefore
+    /// never erase the region themselves on write.
+    fn write_hot(&mut self, _data: &[u8; HOT_DATA_LEN]) -> Result<(), StorageError> {
+        Err(StorageError::Io)
+    }
+
+    /// Read the most recent hot metadata record into `out`. Returns `false`
+    /// when the storage has no valid hot record (fresh device, or a record
+    /// was never written).
+    fn read_hot(&mut self, _out: &mut [u8; HOT_DATA_LEN]) -> bool {
+        false
+    }
+
+    /// Drop all hot records. Only called after a full snapshot commit has
+    /// folded the current hot values into the snapshot, so losing the region
+    /// at any point falls back to an up-to-date baseline.
+    fn clear_hot(&mut self) -> Result<(), StorageError> {
+        Ok(())
+    }
 }
 
 /// In-RAM reference implementation, used by host tests and simulation.
@@ -56,6 +111,7 @@ pub struct MemoryStorage {
     pending: alloc::vec::Vec<u8>,
     in_progress: bool,
     capacity: usize,
+    hot: Option<[u8; HOT_DATA_LEN]>,
 }
 
 #[cfg(feature = "memory-storage")]
@@ -66,6 +122,7 @@ impl MemoryStorage {
             pending: alloc::vec::Vec::new(),
             in_progress: false,
             capacity,
+            hot: None,
         }
     }
 }
@@ -130,6 +187,49 @@ impl Storage for MemoryStorage {
         self.committed.clear();
         self.pending.clear();
         self.in_progress = false;
+        self.hot = None;
         Ok(())
+    }
+
+    fn supports_hot(&self) -> bool {
+        true
+    }
+
+    fn write_hot(&mut self, data: &[u8; HOT_DATA_LEN]) -> Result<(), StorageError> {
+        self.hot = Some(*data);
+        Ok(())
+    }
+
+    fn read_hot(&mut self, out: &mut [u8; HOT_DATA_LEN]) -> bool {
+        match self.hot {
+            Some(h) => {
+                *out = h;
+                true
+            }
+            None => false,
+        }
+    }
+
+    fn clear_hot(&mut self) -> Result<(), StorageError> {
+        self.hot = None;
+        Ok(())
+    }
+}
+
+#[cfg(feature = "memory-storage")]
+impl MemoryStorage {
+    /// Test helper: bytes of the committed cold snapshot.
+    #[doc(hidden)]
+    pub fn committed_bytes(&self) -> &[u8] {
+        &self.committed
+    }
+
+    /// Test helper: flip every bit of byte `offset` in the committed snapshot
+    /// to simulate bit rot / a corrupted snapshot.
+    #[doc(hidden)]
+    pub fn corrupt_committed_byte(&mut self, offset: usize) {
+        if let Some(b) = self.committed.get_mut(offset) {
+            *b ^= 0xFF;
+        }
     }
 }

@@ -126,6 +126,28 @@ impl BleSecurityPolicy {
         now_ms < self.pairing_lockout_until_ms
     }
 
+    /// Replace the bond slot bitmap from a persisted bond count (startup).
+    pub fn restore_bonds(&mut self, count: u8) {
+        let count = count.min(MAX_BONDS);
+        self.bonds = if count >= MAX_BONDS {
+            0xFF
+        } else if count == 0 {
+            0
+        } else {
+            (1u8 << count) - 1
+        };
+    }
+
+    /// Mark one specific bond slot as occupied (pairing complete).
+    pub fn set_bond_slot(&mut self, slot: u8) -> bool {
+        if slot < MAX_BONDS {
+            self.bonds |= 1 << slot;
+            true
+        } else {
+            false
+        }
+    }
+
     /// Record a completed bond into the first free slot (if any).
     pub fn add_bond(&mut self) -> Option<u8> {
         if self.bonds.count_ones() as u8 >= MAX_BONDS {
@@ -155,6 +177,9 @@ impl BleSecurityPolicy {
         let mut action = PolicyAction::default();
         match ctrl {
             BleControl::None => {}
+            BleControl::BondsLoaded { count } => {
+                self.restore_bonds(count);
+            }
             BleControl::Advertising(on) => {
                 if !on {
                     self.discoverable_until_ms = None;
@@ -189,17 +214,19 @@ impl BleSecurityPolicy {
                     action.pairing_io = Some(PairingIo::DisplayYesNo);
                 }
             }
+            BleControl::BondStoreFailed => {}
             BleControl::PairingFailed(_) => {
                 self.pairing_active = false;
                 self.on_pairing_failure(now_ms, &mut action);
             }
-            BleControl::PairingComplete { .. } => {
+            BleControl::PairingComplete { slot } => {
                 self.pairing_active = false;
                 self.pairing_failures = 0;
-                // The stack reports bond completion without a usable slot
-                // index (it always sent slot 0), so allocate the next free
-                // slot here instead of pinning every bond to bit 0.
-                let _ = self.add_bond();
+                // The backend reports the slot its persistent bond store
+                // chose; fall back to the first free slot if out of range.
+                if !self.set_bond_slot(slot) {
+                    let _ = self.add_bond();
+                }
                 self.discoverable_until_ms = None;
                 action.set_discoverable = Some(false);
             }

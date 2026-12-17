@@ -42,50 +42,91 @@ impl Default for Entropy {
     }
 }
 
-/// Flash region adapter implementing [`PageFlash`] on top of an ESP-IDF
-/// partition (`esp_bootloader_esp_idf::partitions::FlashRegion`).
+/// Shared flash region backing both the credential store and the BLE bond
+/// log inside the `storage` partition.
 ///
-/// `erase(offset)` erases the whole 4 KiB sector containing `offset`; the
-/// shared store only calls it on pages of the inactive bank, and because a
-/// bank spans exactly two sectors this never affects the active snapshot.
-/// This geometry is identical across the ESP32 RISC-V family.
-pub struct HwFlash<'a, 'd> {
-    region: esp_bootloader_esp_idf::partitions::FlashRegion<'a, 'd>,
+/// `FlashRegion` needs `&mut self` for every operation, so the board places
+/// it in a `RefCell` and hands out two [`HwFlash`] views with disjoint base
+/// offsets: base 0 is the 12 KiB credential store, and
+/// [`crate::store::STORE_BYTES`] is the 4 KiB BLE bond sector.
+pub struct HwFlash {
+    region: &'static core::cell::RefCell<
+        esp_bootloader_esp_idf::partitions::FlashRegion<'static, 'static>,
+    >,
+    base: usize,
 }
 
-impl<'a, 'd> HwFlash<'a, 'd> {
-    pub fn new(region: esp_bootloader_esp_idf::partitions::FlashRegion<'a, 'd>) -> Self {
-        Self { region }
+impl HwFlash {
+    pub fn new(
+        region: &'static core::cell::RefCell<
+            esp_bootloader_esp_idf::partitions::FlashRegion<'static, 'static>,
+        >,
+        base: usize,
+    ) -> Self {
+        debug_assert!(base % SECTOR_SIZE == 0);
+        Self { region, base }
     }
 
     pub fn capacity(&self) -> usize {
-        self.region.capacity()
+        self.region.borrow().capacity().saturating_sub(self.base)
     }
 }
 
-impl PageFlash for HwFlash<'_, '_> {
+impl PageFlash for HwFlash {
     fn read(&mut self, offset: usize, out: &mut [u8]) {
         // Reads inside the partition after boot are expected to succeed; a
         // failed read leaves the buffer untouched and the store's CRC check
         // rejects the snapshot.
-        let _ = self.region.read(offset as u32, out);
+        if let Ok(mut region) = self.region.try_borrow_mut() {
+            let _ = region.read((self.base + offset) as u32, out);
+        }
     }
 
     fn program(&mut self, offset: usize, data: &[u8; FLASH_PAGE_SIZE]) -> Result<(), StorageError> {
-        self.region
-            .write(offset as u32, data)
+        let Ok(mut region) = self.region.try_borrow_mut() else {
+            return Err(StorageError::Io);
+        };
+        region
+            .write((self.base + offset) as u32, data)
             .map_err(|_| StorageError::Io)
     }
 
     fn erase(&mut self, offset: usize) -> Result<(), StorageError> {
-        let sector = (offset & !(SECTOR_SIZE - 1)) as u32;
-        self.region
+        let sector = ((self.base + offset) & !(SECTOR_SIZE - 1)) as u32;
+        let Ok(mut region) = self.region.try_borrow_mut() else {
+            return Err(StorageError::Io);
+        };
+        region
             .erase(sector, sector + SECTOR_SIZE as u32)
             .map_err(|_| StorageError::Io)
     }
 
     fn erase_size(&self) -> usize {
         SECTOR_SIZE
+    }
+}
+
+impl librekey_ble::bond_log::BondFlash for HwFlash {
+    fn bond_read(&mut self, offset: usize, out: &mut [u8]) -> bool {
+        let Ok(mut region) = self.region.try_borrow_mut() else {
+            return false;
+        };
+        region.read((self.base + offset) as u32, out).is_ok()
+    }
+
+    fn bond_program(&mut self, offset: usize, data: &[u8]) -> bool {
+        let Ok(mut region) = self.region.try_borrow_mut() else {
+            return false;
+        };
+        region.write((self.base + offset) as u32, data).is_ok()
+    }
+
+    fn bond_erase(&mut self) -> bool {
+        let sector = (self.base & !(SECTOR_SIZE - 1)) as u32;
+        let Ok(mut region) = self.region.try_borrow_mut() else {
+            return false;
+        };
+        region.erase(sector, sector + SECTOR_SIZE as u32).is_ok()
     }
 }
 

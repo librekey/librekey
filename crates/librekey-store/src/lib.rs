@@ -12,10 +12,15 @@
 //!
 //! # Layout
 //!
-//! The store occupies a [`STORE_BYTES`] (8 KiB) region of flash, split into
-//! two banks of [`BANK_PAGES`] pages each. Each bank is 4 KiB = one 4 KiB
-//! sector on sector-erase parts (ESP32-C3), which erase a whole bank at once; a
-//! chip maps `offset` to its physical address (e.g. partition base + offset).
+//! The store occupies a [`STORE_BYTES`] (12 KiB) region of flash:
+//!
+//! * two snapshot banks of [`BANK_PAGES`] pages each (8 KiB). Each bank is
+//!   4 KiB = one 4 KiB sector on sector-erase parts (ESP32-C3), which erase a
+//!   whole bank at once; a chip maps `offset` to its physical address (e.g.
+//!   partition base + offset);
+//! * a [`HOT_BYTES`] (4 KiB) hot-metadata region of [`HOT_PAGES`] pages,
+//!   located at [`PageFlash::hot_offset`] (directly after the banks by
+//!   default, or in its own erase sector on large-sector parts).
 //!
 //! A commit always appends to the *active* bank (the one that holds the
 //! newest complete snapshot). When the active bank cannot
@@ -23,7 +28,7 @@
 //! written there; the old snapshot stays intact until the new one is complete,
 //! so a power loss at any point leaves the previous snapshot readable.
 //!
-//! Each flash page starts with:
+//! Each snapshot flash page starts with:
 //!
 //! ```text
 //! magic "LK" | version u8 | page_index u8 | seq u32 | total_pages u16
@@ -34,12 +39,28 @@
 //! `seq` is present and passes its CRC. A torn write leaves a gap or a bad
 //! CRC on the last page, so the previous snapshot (lower `seq`) wins.
 //!
+//! # Hot metadata region
+//!
+//! Frequently-updated fields (global signature counter, PIN retries) are
+//! appended one 256-byte page at a time as they change, without touching the
+//! snapshot banks. Each hot page is:
+//!
+//! ```text
+//! magic "LH" | version u8 | seq u32 | payload[12] | crc32 u32   (cover bytes 0..19)
+//! ```
+//!
+//! The valid hot page with the highest `seq` is the live record. When the
+//! region is full [`Storage::write_hot`] returns [`StorageError::Full`]; the
+//! core folds the values into a full snapshot commit and then calls
+//! [`Storage::clear_hot`]. The region is never erased on the write path, so a
+//! power loss can only fall back to the previous (complete) hot record.
+//!
 //! All integers are little-endian.
 
 #![no_std]
 
 use librekey_core::error::StorageError;
-use librekey_core::storage::{PAGE_PAYLOAD, PAGE_SIZE, Storage};
+use librekey_core::storage::{Storage, HOT_DATA_LEN, PAGE_PAYLOAD, PAGE_SIZE};
 
 /// Physical flash page size (program/erase granularity of the CH32V203).
 pub const FLASH_PAGE_SIZE: usize = 256;
@@ -48,17 +69,23 @@ pub const FLASH_HEADER_SIZE: usize = FLASH_PAGE_SIZE - PAGE_PAYLOAD;
 const _: () = assert!(PAGE_SIZE == FLASH_PAGE_SIZE);
 const _: () = assert!(FLASH_HEADER_SIZE == 16);
 
-/// Pages per bank. 16 * 240 = 3840 bytes of snapshot capacity, enough for the
-/// core's `MAX_STATE_LEN` (3328) with headroom; the bank is exactly one 4 KiB
-/// sector on ESP32-C3.
+/// Pages per snapshot bank. 16 * 240 = 3840 bytes of snapshot capacity,
+/// enough for the core's `MAX_STATE_LEN` (3314) with headroom; the bank is
+/// exactly one 4 KiB sector on ESP32-C3.
 pub const BANK_PAGES: usize = 16;
 pub const BANKS: usize = 2;
-/// Pages in the whole store region.
-pub const STORE_PAGES: usize = BANK_PAGES * BANKS;
-/// Total flash bytes reserved for the store (8 KiB).
+/// Pages in the hot-metadata region (4 KiB on uniform-page chips).
+pub const HOT_PAGES: usize = 16;
+/// Bytes in the hot-metadata region.
+pub const HOT_BYTES: usize = HOT_PAGES * FLASH_PAGE_SIZE;
+/// Pages in the whole store region (two snapshot banks + hot region).
+pub const STORE_PAGES: usize = BANK_PAGES * BANKS + HOT_PAGES;
+/// Total flash bytes reserved for the store (12 KiB).
 pub const STORE_BYTES: usize = STORE_PAGES * FLASH_PAGE_SIZE;
 /// Largest snapshot the store accepts.
 pub const STORE_CAPACITY: usize = BANK_PAGES * PAGE_PAYLOAD;
+const _: () = assert!(STORE_CAPACITY >= librekey_core::state::MAX_STATE_LEN);
+const _: () = assert!(STORE_BYTES == 12 * 1024);
 
 const MAGIC: [u8; 2] = *b"LK";
 const FORMAT_VERSION: u8 = 1;
@@ -92,6 +119,13 @@ fn crc32(a: &[u8], b: &[u8]) -> u32 {
 ///   `bank * SECTOR_SIZE`), so erasing the inactive bank never touches the
 ///   active snapshot.
 pub trait PageFlash {
+    /// Number of 256-byte pages per snapshot bank. Chips with a tighter code
+    /// region (CH32V203) may shrink this as long as one bank still holds a
+    /// maximum-size snapshot. Defaults to [`BANK_PAGES`].
+    const BANK_PAGES: usize = crate::BANK_PAGES;
+    /// Number of 256-byte hot-record pages. Defaults to [`HOT_PAGES`].
+    const HOT_PAGES: usize = crate::HOT_PAGES;
+
     /// Copy flash contents at `offset` into `out`.
     fn read(&mut self, offset: usize, out: &mut [u8]);
     /// Program one 256-byte page. The page must be in the erased state.
@@ -103,13 +137,19 @@ pub trait PageFlash {
     /// erase unit with each other or with firmware code. Default: contiguous
     /// [`BANK_PAGES`] × 256-byte banks.
     fn bank_offset(&self, bank: usize) -> usize {
-        bank * BANK_PAGES * FLASH_PAGE_SIZE
+        bank * Self::BANK_PAGES * FLASH_PAGE_SIZE
     }
     /// Erase granularity in bytes. [`PageFlash::erase`] erases the whole unit
     /// containing the offset; the store steps by this size when clearing a
     /// bank so every unit is erased exactly once. Default: 256 bytes.
     fn erase_size(&self) -> usize {
         FLASH_PAGE_SIZE
+    }
+    /// Offset of the hot-metadata region in the store address space. It must
+    /// never share an erase unit with either snapshot bank. Default: directly
+    /// after the two banks (`8192`).
+    fn hot_offset(&self) -> usize {
+        BANKS * Self::BANK_PAGES * FLASH_PAGE_SIZE
     }
 }
 
@@ -166,14 +206,47 @@ fn decode_page(page: &[u8; FLASH_PAGE_SIZE]) -> Option<PageHeader> {
     })
 }
 
+const HOT_MAGIC: [u8; 2] = *b"LH";
+const HOT_VERSION: u8 = 1;
+/// Header bytes before the hot payload: magic(2) + version(1). Records are
+/// appended in page order, so the newest valid page is simply the last one.
+const HOT_HEADER_LEN: usize = 3;
+/// Payload offset inside a hot page.
+const HOT_PAYLOAD_OFF: usize = HOT_HEADER_LEN;
+/// CRC is stored right after the payload.
+const HOT_CRC_OFF: usize = HOT_PAYLOAD_OFF + HOT_DATA_LEN;
+const _: () = assert!(HOT_CRC_OFF + 4 <= FLASH_PAGE_SIZE);
+
+fn encode_hot_page(data: &[u8; HOT_DATA_LEN], out: &mut [u8; FLASH_PAGE_SIZE]) {
+    out[0] = HOT_MAGIC[0];
+    out[1] = HOT_MAGIC[1];
+    out[2] = HOT_VERSION;
+    out[HOT_PAYLOAD_OFF..HOT_PAYLOAD_OFF + HOT_DATA_LEN].copy_from_slice(data);
+    let crc = crc32(&out[..HOT_CRC_OFF], &[]);
+    out[HOT_CRC_OFF..HOT_CRC_OFF + 4].copy_from_slice(&crc.to_le_bytes());
+}
+
+fn decode_hot_page(page: &[u8; FLASH_PAGE_SIZE]) -> Option<[u8; HOT_DATA_LEN]> {
+    if page[0] != HOT_MAGIC[0] || page[1] != HOT_MAGIC[1] || page[2] != HOT_VERSION {
+        return None;
+    }
+    let stored_crc =
+        u32::from_le_bytes([page[HOT_CRC_OFF], page[HOT_CRC_OFF + 1], page[HOT_CRC_OFF + 2], page[HOT_CRC_OFF + 3]]);
+    if crc32(&page[..HOT_CRC_OFF], &[]) != stored_crc {
+        return None;
+    }
+    let mut data = [0u8; HOT_DATA_LEN];
+    data.copy_from_slice(&page[HOT_PAYLOAD_OFF..HOT_PAYLOAD_OFF + HOT_DATA_LEN]);
+    Some(data)
+}
+
 /// CH32V203 flash erased state reads back as 0xE339_E339 per word (and some
 /// parts/versions read 0xFF); accept both when deciding if a page is free.
 fn is_erased(page: &[u8; FLASH_PAGE_SIZE]) -> bool {
-    fn all_words(page: &[u8; FLASH_PAGE_SIZE], pattern: u32) -> bool {
-        page.chunks_exact(4)
-            .all(|w| [w[0], w[1], w[2], w[3]] == pattern.to_le_bytes())
-    }
-    all_words(page, 0xFFFF_FFFF) || all_words(page, 0xE339_E339)
+    page.chunks_exact(4).all(|w| {
+        let v = u32::from_le_bytes([w[0], w[1], w[2], w[3]]);
+        v == 0xFFFF_FFFF || v == 0xE339_E339
+    })
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -187,6 +260,7 @@ struct Active {
 struct Pending {
     bank: usize,
     start_page: usize,
+    max_pages: usize,
     seq: u32,
     total_len: usize,
     total_pages: usize,
@@ -207,7 +281,7 @@ impl Pending {
         flash: &mut impl PageFlash,
         cursor_page: &mut usize,
     ) -> Result<(), StorageError> {
-        if self.next_flash_page >= self.total_pages || self.next_flash_page >= BANK_PAGES {
+        if self.next_flash_page >= self.total_pages || self.next_flash_page >= self.max_pages {
             return Err(StorageError::Full);
         }
         let payload = core::mem::replace(&mut self.buf, [0u8; PAGE_PAYLOAD]);
@@ -258,6 +332,10 @@ pub struct FlashStore<F: PageFlash> {
     cursor_page: usize,
     state_len: usize,
     pending: Option<Pending>,
+    /// Latest hot metadata record cached from the hot region.
+    hot: Option<[u8; HOT_DATA_LEN]>,
+    /// First hot page that may still be erased.
+    hot_cursor: usize,
 }
 
 impl<F: PageFlash> FlashStore<F> {
@@ -271,8 +349,11 @@ impl<F: PageFlash> FlashStore<F> {
             cursor_page: 0,
             state_len: 0,
             pending: None,
+            hot: None,
+            hot_cursor: 0,
         };
         store.rescan();
+        store.rescan_hot();
         store
     }
 
@@ -287,7 +368,7 @@ impl<F: PageFlash> FlashStore<F> {
         let mut raw = [0u8; FLASH_PAGE_SIZE];
         for bank in 0..BANKS {
             let bank_base = self.flash.bank_offset(bank);
-            for start in 0..BANK_PAGES {
+            for start in 0..F::BANK_PAGES {
                 self.flash
                     .read(bank_base + start * FLASH_PAGE_SIZE, &mut raw);
                 let Some(first) = decode_page(&raw) else {
@@ -297,7 +378,7 @@ impl<F: PageFlash> FlashStore<F> {
                     continue;
                 }
                 let pages = first.total_pages as usize;
-                if start + pages > BANK_PAGES {
+                if start + pages > F::BANK_PAGES {
                     continue;
                 }
                 let mut complete = true;
@@ -342,7 +423,7 @@ impl<F: PageFlash> FlashStore<F> {
         let bank = best.map(|b| b.bank).unwrap_or(0);
         let bank_base = self.flash.bank_offset(bank);
         let mut last_used: Option<usize> = None;
-        for page in 0..BANK_PAGES {
+        for page in 0..F::BANK_PAGES {
             self.flash
                 .read(bank_base + page * FLASH_PAGE_SIZE, &mut raw);
             if !is_erased(&raw) {
@@ -353,12 +434,48 @@ impl<F: PageFlash> FlashStore<F> {
         self.cursor_page = last_used.map(|p| p + 1).unwrap_or(0);
     }
 
+    /// Locate the newest valid hot record (highest `seq`) and set the write
+    /// cursor past it. Torn/invalid pages before the cursor are skipped by
+    /// [`Storage::write_hot`]; anything after the cursor is treated as free.
+    fn rescan_hot(&mut self) {
+        let base = self.flash.hot_offset();
+        let mut raw = [0u8; FLASH_PAGE_SIZE];
+        let mut latest: Option<[u8; HOT_DATA_LEN]> = None;
+        let mut cursor = 0;
+        for page in 0..F::HOT_PAGES {
+            self.flash
+                .read(base + page * FLASH_PAGE_SIZE, &mut raw);
+            if is_erased(&raw) {
+                break;
+            }
+            if let Some(data) = decode_hot_page(&raw) {
+                latest = Some(data);
+            }
+            cursor = page + 1;
+        }
+        self.hot = latest;
+        self.hot_cursor = cursor;
+    }
+
+    /// Erase every erase unit that overlaps the hot region.
+    fn erase_hot_region(&mut self) -> Result<(), StorageError> {
+        let base = self.flash.hot_offset();
+        let unit = core::cmp::max(self.flash.erase_size(), FLASH_PAGE_SIZE);
+        let mut off = base;
+        let span = F::HOT_PAGES * FLASH_PAGE_SIZE;
+        while off < base + span {
+            self.flash.erase(off)?;
+            off += unit;
+        }
+        Ok(())
+    }
+
     /// Erase every erase unit that overlaps `bank`. Banks are the unit of
     /// atomic switching, so hardware must never map two banks to one erase
     /// unit (see [`PageFlash::bank_offset`]).
     fn erase_bank(&mut self, bank: usize) -> Result<(), StorageError> {
         let base = self.flash.bank_offset(bank);
-        let span = BANK_PAGES * FLASH_PAGE_SIZE;
+        let span = F::BANK_PAGES * FLASH_PAGE_SIZE;
         let unit = core::cmp::max(self.flash.erase_size(), FLASH_PAGE_SIZE);
         let mut off = base;
         while off < base + span {
@@ -371,7 +488,7 @@ impl<F: PageFlash> FlashStore<F> {
 
 impl<F: PageFlash> Storage for FlashStore<F> {
     fn capacity(&self) -> usize {
-        STORE_CAPACITY
+        F::BANK_PAGES * PAGE_PAYLOAD
     }
 
     fn state_len(&mut self) -> usize {
@@ -381,13 +498,14 @@ impl<F: PageFlash> Storage for FlashStore<F> {
     fn begin_commit(&mut self, total_len: usize) -> Result<(), StorageError> {
         // A new commit implicitly aborts any unfinished one.
         self.pending = None;
-        if total_len == 0 || total_len > STORE_CAPACITY {
+        let capacity = F::BANK_PAGES * PAGE_PAYLOAD;
+        if total_len == 0 || total_len > capacity {
             return Err(StorageError::Full);
         }
         let total_pages = total_len.div_ceil(PAGE_PAYLOAD);
-        debug_assert!(total_pages <= BANK_PAGES);
+        debug_assert!(total_pages <= F::BANK_PAGES);
 
-        let (bank, start_page) = if self.cursor_page + total_pages <= BANK_PAGES {
+        let (bank, start_page) = if self.cursor_page + total_pages <= F::BANK_PAGES {
             (self.cursor_bank, self.cursor_page)
         } else {
             let other = 1 - self.cursor_bank;
@@ -400,6 +518,7 @@ impl<F: PageFlash> Storage for FlashStore<F> {
         self.pending = Some(Pending {
             bank,
             start_page,
+            max_pages: F::BANK_PAGES,
             seq: self.seq.wrapping_add(1).max(1),
             total_len,
             total_pages,
@@ -503,14 +622,61 @@ impl<F: PageFlash> Storage for FlashStore<F> {
                 first_err.get_or_insert(e);
             }
         }
+        if let Err(e) = self.erase_hot_region() {
+            first_err.get_or_insert(e);
+        }
         self.seq = 0;
         self.state_len = 0;
         self.cursor_bank = 0;
         self.cursor_page = 0;
+        self.hot = None;
+        self.hot_cursor = 0;
         match first_err {
             Some(e) => Err(e),
             None => Ok(()),
         }
+    }
+
+    fn supports_hot(&self) -> bool {
+        true
+    }
+
+    fn write_hot(&mut self, data: &[u8; HOT_DATA_LEN]) -> Result<(), StorageError> {
+        let base = self.flash.hot_offset();
+        let mut raw = [0u8; FLASH_PAGE_SIZE];
+        let mut page = self.hot_cursor;
+        while page < F::HOT_PAGES {
+            self.flash
+                .read(base + page * FLASH_PAGE_SIZE, &mut raw);
+            if is_erased(&raw) {
+                let mut encoded = [0u8; FLASH_PAGE_SIZE];
+                encode_hot_page(data, &mut encoded);
+                self.flash
+                    .program(base + page * FLASH_PAGE_SIZE, &encoded)?;
+                self.hot = Some(*data);
+                self.hot_cursor = page + 1;
+                return Ok(());
+            }
+            page += 1;
+        }
+        Err(StorageError::Full)
+    }
+
+    fn read_hot(&mut self, out: &mut [u8; HOT_DATA_LEN]) -> bool {
+        match self.hot {
+            Some(h) => {
+                *out = h;
+                true
+            }
+            None => false,
+        }
+    }
+
+    fn clear_hot(&mut self) -> Result<(), StorageError> {
+        let r = self.erase_hot_region();
+        self.hot = None;
+        self.hot_cursor = 0;
+        r
     }
 }
 
@@ -762,7 +928,7 @@ mod tests {
         let mut page = [0u8; PAGE_SIZE];
         page[..PAGE_SIZE].copy_from_slice(&new_data[..PAGE_SIZE]);
         s.write_page(0, &page).unwrap();
-        let s = reboot(s.into_inner());
+        let mut s = reboot(s.into_inner());
         assert_eq!(read_all(&mut { s }), big);
     }
 
@@ -807,12 +973,12 @@ mod tests {
     }
 
     const SECTOR: usize = 4096;
-    const SECTOR_PAGES: usize = SECTOR / FLASH_PAGE_SIZE;
     const BANK_STRIDE: usize = SECTOR * 2;
 
     impl SectorFlash {
         fn new() -> Self {
-            Self { units: vec![[0xFFu8; SECTOR]; 4], erases: 0 }
+            // 4 sector units for the two separated banks + 2 for the hot region.
+            Self { units: vec![[0xFFu8; SECTOR]; 6], erases: 0 }
         }
         fn unit_of(&self, offset: usize) -> usize {
             offset / SECTOR
@@ -823,6 +989,11 @@ mod tests {
     }
 
     impl PageFlash for SectorFlash {
+        fn hot_offset(&self) -> usize {
+            // Two bank strides in, in its own sector(s).
+            BANK_STRIDE * 2
+        }
+
         fn read(&mut self, offset: usize, out: &mut [u8]) {
             assert!(offset + out.len() <= self.span());
             let mut done = 0;
@@ -887,5 +1058,93 @@ mod tests {
         commit(&mut s, &data);
         assert_eq!(read_all(&mut s), data);
         assert_eq!(read_all(&mut reboot(s.into_inner())), data);
+    }
+
+    fn hot_data(v: u32, retries: u8, epoch: u32) -> [u8; HOT_DATA_LEN] {
+        let mut d = [0u8; HOT_DATA_LEN];
+        d[0..4].copy_from_slice(&v.to_le_bytes());
+        d[4] = retries;
+        d[8..12].copy_from_slice(&epoch.to_le_bytes());
+        d
+    }
+
+    #[test]
+    fn hot_appends_survive_reboot_and_pick_newest() {
+        let mut s = FlashStore::new(FakeFlash::new());
+        let mut out = [0u8; HOT_DATA_LEN];
+        assert!(!s.read_hot(&mut out));
+
+        let a = hot_data(1, 8, 2);
+        let b = hot_data(9, 3, 2);
+        s.write_hot(&a).unwrap();
+        s.write_hot(&b).unwrap();
+        assert!(s.read_hot(&mut out));
+        assert_eq!(out, b);
+
+        // Rebooting rescans the hot region and keeps the newest record; the
+        // snapshot banks are untouched by hot writes.
+        let mut s = reboot(s.into_inner());
+        assert_eq!(s.state_len(), 0);
+        assert!(s.read_hot(&mut out));
+        assert_eq!(out, b);
+        let c = hot_data(10, 2, 2);
+        s.write_hot(&c).unwrap();
+        let mut s = reboot(s.into_inner());
+        assert!(s.read_hot(&mut out));
+        assert_eq!(out, c);
+    }
+
+    #[test]
+    fn hot_region_full_returns_full_without_losing_latest() {
+        let mut s = FlashStore::new(FakeFlash::new());
+        for i in 1..=HOT_PAGES as u32 {
+            s.write_hot(&hot_data(i, 5, 1)).unwrap();
+        }
+        // Full: write_hot refuses instead of erasing; the latest record stays.
+        assert_eq!(s.write_hot(&hot_data(99, 1, 1)), Err(StorageError::Full));
+        let mut s = reboot(s.into_inner());
+        let mut out = [0u8; HOT_DATA_LEN];
+        assert!(s.read_hot(&mut out));
+        assert_eq!(out, hot_data(HOT_PAGES as u32, 5, 1));
+
+        // Only an explicit clear (after a full snapshot commit) frees the region.
+        s.clear_hot().unwrap();
+        assert!(!s.read_hot(&mut out));
+        s.write_hot(&hot_data(100, 7, 2)).unwrap();
+        assert!(s.read_hot(&mut out));
+        assert_eq!(out, hot_data(100, 7, 2));
+    }
+
+    #[test]
+    fn hot_skips_torn_page_and_keeps_previous_record() {
+        let mut s = FlashStore::new(FakeFlash::new());
+        let a = hot_data(3, 8, 1);
+        let b = hot_data(4, 2, 1);
+        s.write_hot(&a).unwrap();
+        // Tear the next write: program garbage into the next hot page.
+        let mut flash = s.into_inner();
+        let hot_base = flash.hot_offset();
+        let bad = [0xAAu8; FLASH_PAGE_SIZE];
+        flash.program(hot_base + FLASH_PAGE_SIZE, &bad).unwrap();
+        let mut s = reboot(flash);
+        let mut out = [0u8; HOT_DATA_LEN];
+        assert!(s.read_hot(&mut out));
+        assert_eq!(out, a);
+        // The next write skips the torn page instead of failing.
+        s.write_hot(&b).unwrap();
+        let mut s = reboot(s.into_inner());
+        assert!(s.read_hot(&mut out));
+        assert_eq!(out, b);
+    }
+
+    #[test]
+    fn wipe_clears_hot_record_too() {
+        let mut s = FlashStore::new(FakeFlash::new());
+        s.write_hot(&hot_data(7, 4, 1)).unwrap();
+        s.wipe().unwrap();
+        let mut out = [0u8; HOT_DATA_LEN];
+        assert!(!s.read_hot(&mut out));
+        let mut s = reboot(s.into_inner());
+        assert!(!s.read_hot(&mut out));
     }
 }

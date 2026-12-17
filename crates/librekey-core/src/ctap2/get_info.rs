@@ -7,6 +7,7 @@ use crate::error::CtapResult;
 use crate::platform::{Platform, TRANSPORT_BLE, TRANSPORT_USB};
 use crate::storage::Storage;
 
+    #[inline(never)]
 pub(crate) fn handle<S: Storage, P: Platform>(
     auth: &mut Authenticator<S, P>,
     data: &[u8],

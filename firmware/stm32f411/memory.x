@@ -1,11 +1,12 @@
 /* STM32F411CE memory layout for LibreKey.
  *
  * 512 KiB flash:
- *   sectors 0..5 : 256 KiB  firmware code (FLASH below)
- *   sector 6     : 128 KiB  credential store bank 0 (0x0804_0000)
- *   sector 7     : 128 KiB  credential store bank 1 (0x0806_0000)
+ *   sectors 0..4 : 128 KiB  firmware code (FLASH below)
+ *   sector 5     : 128 KiB  credential store bank 0 (0x0802_0000)
+ *   sector 6     : 128 KiB  credential store bank 1 (0x0804_0000)
+ *   sector 7     : 128 KiB  hot metadata region     (0x0806_0000)
  *
- * The last 256 KiB is intentionally NOT part of the code FLASH region.
+ * The last 384 KiB is intentionally NOT part of the code FLASH region.
  */
 MEMORY
 {

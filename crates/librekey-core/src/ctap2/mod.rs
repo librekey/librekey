@@ -225,6 +225,11 @@ impl<S: Storage, P: Platform> Authenticator<S, P> {
         if self.pending.is_some() {
             return Err(CtapError::OperationPending);
         }
+        // A corrupt snapshot locks everything except getInfo and a reset,
+        // which is the only operation allowed to overwrite the stored bytes.
+        if self.state_corrupt && !matches!(cmd, CMD_GET_INFO | CMD_RESET) {
+            return Err(CtapError::Processing);
+        }
         // Only getNextAssertion continues an assertion sequence.
         if cmd != CMD_GET_NEXT_ASSERTION {
             self.last_assertion = None;
@@ -279,7 +284,7 @@ impl<S: Storage, P: Platform> Authenticator<S, P> {
             deadline_ms: now_ms + crate::authenticator::UP_TIMEOUT_MS,
             last_keepalive_ms: now_ms,
         };
-        self.enter_touch(pending, Operation::Reset, None, None, origin.transport);
+        self.enter_touch(pending, Operation::Reset, None, None, origin.transport());
     }
 }
 
@@ -287,10 +292,3 @@ impl<S: Storage, P: Platform> Authenticator<S, P> {
 // getInfo helpers shared with tests
 // ---------------------------------------------------------------------------
 
-/// Count credentials that are discoverable (resident).
-pub(crate) fn resident_count(state: &crate::state::State) -> usize {
-    state.creds[..state.cred_count]
-        .iter()
-        .filter(|c| c.is_resident())
-        .count()
-}

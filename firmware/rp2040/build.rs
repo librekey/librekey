@@ -1,7 +1,7 @@
 //! Linker-script helper for the RP2040 firmware.
 //!
-//! The top 8 KiB of the 2 MiB QSPI flash is reserved for the two credential
-//! store banks (see `librekey-rp::store`), so the firmware `FLASH` region
+//! The top 12 KiB of the 2 MiB QSPI flash is reserved for the two credential
+//! store banks and the hot region (see `librekey-rp::store`), so the firmware `FLASH` region
 //! ends before it and starts after the 256-byte boot2 stage.
 
 use std::path::PathBuf;

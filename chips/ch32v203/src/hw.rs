@@ -1,7 +1,7 @@
 //! CH32V203 hardware bindings (riscv32 builds only).
 //!
 //! * [`HwFlash`] connects the generic [`crate::store::FlashStore`] to
-//!   `ch32-hal`'s flash driver; the store lives in the last 16 KiB of flash.
+//!   `ch32-hal`'s flash driver; the store lives in the last 8 KiB of flash.
 //! * [`Entropy`] seeds a SHA-256 DRBG from the chip's 96-bit unique ID plus
 //!   caller-supplied jitter (the CH32V203 has no hardware TRNG).
 //! * [`usb`] holds the USB identifiers and the FIDO HID report descriptor.
@@ -28,6 +28,9 @@ fn store_offset(offset: usize) -> u32 {
 }
 
 impl PageFlash for HwFlash<'_> {
+    const BANK_PAGES: usize = crate::store::BANK_PAGES;
+    const HOT_PAGES: usize = crate::store::HOT_PAGES;
+
     fn read(&mut self, offset: usize, out: &mut [u8]) {
         // Memory-mapped read; only fails on an out-of-bounds request, which
         // would be a bug in the store layout.

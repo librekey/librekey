@@ -45,19 +45,34 @@ Snapshot semantics:
   zero padded), `finish_commit()` — atomic replacement of the previous
   snapshot.
 * `read_state(offset, out)`, `state_len()`, `capacity()`.
-* `wipe()` — factory reset.
+* `supports_hot()`, `write_hot(&[u8; 12])`, `read_hot(&mut [u8; 12])`,
+  `clear_hot()` — optional hot-metadata log (12-byte record: global sign
+  counter, PIN retries, snapshot epoch; default no-op/`false` for stores that
+  only support full snapshots).
+* `wipe()` — factory reset (including the hot log).
 
-The core serializes the whole state (device key, PIN hash/retries, up to
+The core serializes the whole state (epoch, device key, PIN hash/retries, up to
 `MAX_CREDENTIALS` = 8 stored discoverable credentials, sequence counter,
-large-blob array) into a single snapshot of at most `MAX_STATE_LEN = 3360`
-bytes and commits it on every change. The snapshot is covered only by the store's per-page CRC32 — there is
-no MAC, encryption or monotonic rollback counter yet (see
-`docs/security-limitations.md`). `FlashStore` in
+large-blob array) into a single snapshot of at most `MAX_STATE_LEN = 3314`
+bytes. Cold state changes go through `State::commit` via
+`Authenticator::commit_state_changes` (transactional: on commit failure the
+in-memory state reloads from flash). Frequent small changes (global sign
+counter, PIN retries) append a 12-byte hot record through `persist_hot()`
+instead of rewriting the snapshot; the record is tagged with the snapshot
+`epoch`, folded into a full commit when the hot log fills, and stale epochs
+are ignored on boot. A failed `State::load` sets `state_corrupt`, locking all
+CTAP2 commands except `getInfo` and `reset` with `PROCESSING` instead of
+silently falling back to a fresh state. The snapshot is covered only by the
+store's per-page CRC32 — there is no MAC, encryption or monotonic rollback
+counter yet (see `docs/security-limitations.md`). `FlashStore` in
 `crates/librekey-store` implements these semantics on a two-bank append log
-(shared by all flash-backed chips; `chips/ch32v203/src/store.rs`,
+plus hot log (shared by all flash-backed chips; `chips/ch32v203/src/store.rs`,
 `chips/esp32/src/store.rs`, `chips/stm32f4/src/store.rs` and
-`chips/rp/src/store.rs` are thin geometry shims); see `docs/ch32v203.md` for
-the on-flash format.
+`chips/rp/src/store.rs` are thin geometry shims). Default geometry is 12 KiB:
+two 16-page snapshot banks (4 KiB each) plus a 16-page hot log (4 KiB);
+`PageFlash::BANK_PAGES` / `HOT_PAGES` let a chip override the geometry
+(CH32V203 uses 14-page banks + 2 hot pages = 7.5 KiB to fit its tight code
+region). See `docs/ch32v203.md` for the on-flash format.
 
 `PageFlash` (the hardware seam under `FlashStore`) is ISA-agnostic and models
 two flash-family differences explicitly:
@@ -66,10 +81,11 @@ two flash-family differences explicitly:
   ESP32/RP2040, 128 KiB on STM32F4). `FlashStore` steps by this size when
   clearing a bank, so every erase unit is erased exactly once.
 * `bank_offset(bank) -> usize` — where each bank lives in the store address
-  space. Default is contiguous (`bank * 4 KiB`); STM32F4 overrides it to put
-  bank 0 and bank 1 at the start of two separate 128 KiB sectors, because two
-  banks may never share an erase unit (erasing the inactive bank must not
-  touch the active snapshot).
+  space (default contiguous by `BANK_PAGES * 256`); STM32F4 overrides it to
+  put bank 0 and bank 1 at the start of two separate 128 KiB sectors, because
+  two banks may never share an erase unit (erasing the inactive bank must not
+  touch the active snapshot). `hot_offset()` places the hot log in its own
+  erase unit(s); `BANK_PAGES` / `HOT_PAGES` may be overridden per chip.
 
 ### Board layer (`librekey-board` + `boards/*`)
 
@@ -97,8 +113,9 @@ wiring, not new logic:
   PeripheralsInfo, storage: StorageInfo }` — static metadata (display kind,
   keypad/buttons/led/fingerprint/console flags, `usb_hid`/`ble` transports,
   hardware-RNG flag, flash size, storage kind/capacity);
-* reusable **board platforms** implementing `core::platform::Platform` on top
-  of those traits:
+* reusable **board platforms** implementing `core::platform::Rng` and
+  `core::platform::UiPlatform` (together forming the blanket `Platform`
+  bound) on top of those traits:
   * `ButtonPlatform<R, B, F = NoFingerprint>` — headless boards: single
     confirm button (short press = Confirm, optional fingerprint), idle press
     sets a discovery request, PIN prompts are not answered;
@@ -118,19 +135,19 @@ Concrete boards (`boards/*`) only wire pins and drivers:
 
 | Board crate | Chip crate | Wires | Board platform | Firmware |
 | --- | --- | --- | --- | --- |
-| `librekey-board-ch32v203-ref` | `librekey-ch32v203` (`ch32-hal`) | 128 KiB internal flash (8 KiB credential store at the top), ADC-noise-seeded `Entropy`, 4×3 keypad PC0..PC3 × PC4..PC6, buttons PA0/PA2, SSD1306 OLED I2C1 PB8/PB9, LED PC13 | `KeypadOledPlatform` | `firmware/ch32v203` adds USB HID |
-| `librekey-board-esp32-devkit` | `librekey-esp32` (`esp-hal` 1.3, feature `esp32c2/c3/c5/c6/c61/h2`) | 8 KiB store in the 16 KiB `storage` flash partition (`FlashRegion`), hardware RNG, per-chip BOOT pin (GPIO9; GPIO28 on C5), console (USB Serial/JTAG on C3/C5/C6/C61/H2, UART0 GPIO20/19 on C2), per-chip `READY_BANNER`/`BOARD_INFO` | `ButtonPlatform` | `firmware/esp32` adds native BLE; `Esp32DevkitBoard::new(peripherals)` returns `BT`/`TIMG0` so main is chip-independent |
-| `librekey-board-stm32f411-blackpill` | `librekey-stm32f4` (`embassy-stm32` 0.6) | 8 KiB logical store at the start of flash sectors 6/7 (one 128 KiB sector per bank), UID+jitter DRBG (`Entropy`), KEY button PA0, LED PC13 | `ButtonPlatform` | `firmware/stm32f411` adds USB OTG FS HID (PA11/PA12) |
-| `librekey-board-rp2040-pico` | `librekey-rp` (`embassy-rp` 0.10) | 8 KiB store in the top of the 2 MiB QSPI flash (one 4 KiB sector per bank), flash-UID+JEDEC+jitter DRBG (`Entropy`), confirm button GPIO15, LED GPIO25 | `ButtonPlatform` | `firmware/rp2040` adds USB device HID |
+| `librekey-board-ch32v203-ref` | `librekey-ch32v203` (`ch32-hal`) | 128 KiB internal flash (7.5 KiB compact credential store at the top: 14-page banks + 2 hot pages), ADC-noise-seeded `Entropy`, 4×3 keypad PC0..PC3 × PC4..PC6, buttons PA0/PA2, SSD1306 OLED I2C1 PB8/PB9, LED PC13 | `KeypadOledPlatform` | `firmware/ch32v203` adds USB HID |
+| `librekey-board-esp32-devkit` | `librekey-esp32` (`esp-hal` 1.3, feature `esp32c2/c3/c5/c6/c61/h2`) | 12 KiB store in the 16 KiB `storage` flash partition (`FlashRegion`), hardware RNG, per-chip BOOT pin (GPIO9; GPIO28 on C5), console (USB Serial/JTAG on C3/C5/C6/C61/H2, UART0 GPIO20/19 on C2), per-chip `READY_BANNER`/`BOARD_INFO` | `ButtonPlatform` | `firmware/esp32` adds native BLE; `Esp32DevkitBoard::new(peripherals)` returns `BT`/`TIMG0` so main is chip-independent |
+| `librekey-board-stm32f411-blackpill` | `librekey-stm32f4` (`embassy-stm32` 0.6) | 12 KiB logical store at the start of flash sectors 5/6/7 (two 128 KiB bank sectors + one 128 KiB hot-log sector), UID+jitter DRBG (`Entropy`), KEY button PA0, LED PC13 | `ButtonPlatform` | `firmware/stm32f411` adds USB OTG FS HID (PA11/PA12) |
+| `librekey-board-rp2040-pico` | `librekey-rp` (`embassy-rp` 0.10) | 12 KiB store in the top of the 2 MiB QSPI flash (three 4 KiB sectors: two banks + hot log), flash-UID+JEDEC+jitter DRBG (`Entropy`), confirm button GPIO15, LED GPIO25 | `ButtonPlatform` | `firmware/rp2040` adds USB device HID |
 
 ### Chip ports
 
 | Crate | Chip | Transport | Notes |
 | --- | --- | --- | --- |
-| `chips/ch32v203` + `boards/ch32v203-ref` + `firmware/ch32v203` | WCH CH32V203RBT6 (RV32IMAC, 128 KiB flash) | USB HID (`embassy-usb` + `ch32-hal`) | board crate owns store + keypad/OLED/LED platform; firmware only adds USB HID; onboard PIN (`librekey-ui`), 8 KiB credential store (2 banks × 16 pages, LKS4 state) |
+| `chips/ch32v203` + `boards/ch32v203-ref` + `firmware/ch32v203` | WCH CH32V203RBT6 (RV32IMAC, 128 KiB flash) | USB HID (`embassy-usb` + `ch32-hal`) | board crate owns store + keypad/OLED/LED platform; firmware only adds USB HID; onboard PIN (`librekey-ui`), 7.5 KiB compact credential store (2 banks × 14 pages + 2 hot pages, LKS5 state) |
 | `chips/esp32` + `boards/esp32-devkit` + `firmware/esp32` | Espressif ESP32 RISC-V family: C2 (RV32IMC, UART0 console), C3 (RV32IMC), C5/C6/C61/H2 (RV32IMAC), BLE 5.x, no USB-OTG | BLE FIDO CTAP2 GATT service (`0xFFFD`) via `esp-radio` BLE controller + `trouble-host` 0.8; USB Serial/JTAG console (UART0 on C2) | one chip feature selects the HAL/bootloader/DMA/radio features and pin map; board crate owns partition lookup + store + per-chip BOOT platform + console and hands `BT`/`TIMG0` back to the chip-independent firmware; `NativeBle: BleBackend` + `BleSecurityPolicy`; shared `librekey-store`, hardware RNG; see `docs/esp32.md` |
-| `chips/stm32f4` + `boards/stm32f411-blackpill` + `firmware/stm32f411` | ST STM32F411CE (ARM Cortex-M4F, 512 KiB flash, 128 KiB SRAM, USB OTG FS) | USB HID (`embassy-usb` + `embassy-stm32` OTG FS driver, PA11/PA12) | first ARM port; store banks in separate 128 KiB sectors 6/7 (`bank_offset` + `erase_size`), UID+jitter DRBG (no hardware TRNG on F411), `ButtonPlatform`; see `docs/stm32f411.md` |
-| `chips/rp` + `boards/rp2040-pico` + `firmware/rp2040` | Raspberry Pi RP2040 (ARM Cortex-M0+, 264 KiB SRAM, 2 MiB QSPI flash, USB device) | USB HID (`embassy-usb` + `embassy-rp` USB driver) | store in top 8 KiB of QSPI flash (4 KiB sector per bank), flash-UID+JEDEC+jitter DRBG (no hardware TRNG on RP2040), `ButtonPlatform`; see `docs/rp2040.md` |
+| `chips/stm32f4` + `boards/stm32f411-blackpill` + `firmware/stm32f411` | ST STM32F411CE (ARM Cortex-M4F, 512 KiB flash, 128 KiB SRAM, USB OTG FS) | USB HID (`embassy-usb` + `embassy-stm32` OTG FS driver, PA11/PA12) | first ARM port; store banks in separate 128 KiB sectors 5/6 plus hot log in sector 7 (`bank_offset` + `erase_size`), UID+jitter DRBG (no hardware TRNG on F411), `ButtonPlatform`; see `docs/stm32f411.md` |
+| `chips/rp` + `boards/rp2040-pico` + `firmware/rp2040` | Raspberry Pi RP2040 (ARM Cortex-M0+, 264 KiB SRAM, 2 MiB QSPI flash, USB device) | USB HID (`embassy-usb` + `embassy-rp` USB driver) | store in top 12 KiB of QSPI flash (4 KiB sectors: two banks + hot log), flash-UID+JEDEC+jitter DRBG (no hardware TRNG on RP2040), `ButtonPlatform`; see `docs/rp2040.md` |
 
 ARM ports share the same `embassy-usb` git revision as CH32V203. The
 crates.io `embassy-stm32` 0.6.0 / `embassy-rp` 0.10.0 releases predate the
@@ -216,15 +233,18 @@ Credential model (current implementation):
 * `getInfo.maxCredentialIdLength` reports `MAX_CRED_ID_LEN = 145`.
 * At most one stateless candidate is kept per assertion request (the first
   matching wrapped ID in `allowList`); resident matches are unaffected.
-* All assertions bump the global signature counter persisted in the state
-  snapshot (`authenticatorData.signCount`).
+* All assertions bump the global signature counter. On stores with hot support
+  (all flash chips) the counter and PIN retries are appended to the hot log
+  (no full snapshot rewrite per login); the hot record is tagged with the
+  snapshot epoch and folded into a full commit when the log fills.
+  `authenticatorData.signCount` reads the live counter.
 
 ### State snapshot format (`state.rs`)
 
-Magic `"LKS4"`, all integers big-endian:
+Magic `"LKS5"`, all integers big-endian; every full commit bumps `epoch`:
 
 ```
-"LKS4" | device_key 32 | pin_set u8 | pin_retries u8 | uv_mode u8 | next_seq u32 | cred_count u8
+"LKS5" | epoch u32 | device_key 32 | pin_set u8 | pin_retries u8 | uv_mode u8 | next_seq u32 | cred_count u8
 | min_pin_length u8 | pin_len_codepoints u8 | flags u8 | global_sign_count u32
 | rp_count u8 | rp_hashes[32 x rp_count]
 [pin_hash 16 B if pin_set]
@@ -235,6 +255,14 @@ cred_count x {
 }
 large_blob_len u16 | large_blob
 ```
+
+Hot record (12 bytes, little-endian):
+`global_sign_count u32 | pin_retries u8 | reserved [3] | epoch u32`.
+`State::apply_hot` accepts it only when `epoch == snapshot.epoch` and
+`pin_retries <= MAX_PIN_RETRIES`. On flash, each hot record occupies one
+256-byte page (magic `LH` + version + payload + CRC32, appended in page order);
+when no erased page remains `write_hot` returns `StorageError::Full` and the
+core performs a full commit, then clears the hot region.
 
 Changing the layout bumps the magic and discards old state.
 

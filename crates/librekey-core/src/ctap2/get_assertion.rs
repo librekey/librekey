@@ -66,6 +66,7 @@ fn cred_protect_from_flags(flags: u8) -> u8 {
     if v == 0 { 1 } else { v }
 }
 
+    #[inline(never)]
 pub(crate) fn start<S: Storage, P: Platform>(
     auth: &mut Authenticator<S, P>,
     origin: Origin,
@@ -410,7 +411,7 @@ pub(crate) fn start<S: Storage, P: Platform>(
             Operation::GetAssertion,
             rp,
             None,
-            origin.transport,
+            origin.transport(),
         );
         Ok(Outcome::Pending)
     } else {
@@ -424,6 +425,7 @@ pub(crate) fn start<S: Storage, P: Platform>(
 
 /// Finalize a pending getAssertion after UP: emits the first assertion and
 /// remembers the rest for authenticatorGetNextAssertion.
+    #[inline(never)]
 pub(crate) fn finish_first<S: Storage, P: Platform>(
     auth: &mut Authenticator<S, P>,
     mut pg: PendingGetAssertion,
@@ -435,6 +437,7 @@ pub(crate) fn finish_first<S: Storage, P: Platform>(
 }
 
 /// authenticatorGetNextAssertion (0x08)
+    #[inline(never)]
 pub(crate) fn next_assertion<S: Storage, P: Platform>(
     auth: &mut Authenticator<S, P>,
     data: &[u8],
@@ -529,21 +532,22 @@ fn build_next<S: Storage, P: Platform>(
         v => v,
     };
     let new_count = if is_stateless || resident {
+        // Global counter: only a hot-field change, persisted as a small append.
         let v = bump(old_global);
         auth.state.global_sign_count = v;
+        if let Err(e) = auth.persist_hot() {
+            auth.state.global_sign_count = old_global;
+            return Err(e);
+        }
         v
     } else {
         let v = bump(old_cred_count);
-        auth.state.creds[idx].sign_count = v;
+        if let Err(e) = auth.commit_state_changes(&mut |s| s.creds[idx].sign_count = v) {
+            auth.state.creds[idx].sign_count = old_cred_count;
+            return Err(e);
+        }
         v
     };
-    if let Err(e) = auth.state.commit(&mut auth.storage) {
-        if !is_stateless {
-            auth.state.creds[idx].sign_count = old_cred_count;
-        }
-        auth.state.global_sign_count = old_global;
-        return Err(e.as_ctap());
-    }
     if fresh && set.ext.token_used && set.up {
         auth.pin_token_after_up();
     }

@@ -1,11 +1,16 @@
-//! Platform seam: everything a chip port must provide to the protocol core.
+//! Platform seams: everything a chip port must provide to the protocol core.
 //!
-//! The core drives the user interface through a prompt/event model:
+//! Two orthogonal concerns are separate traits:
 //!
-//! * core calls [`Platform::set_prompt`] whenever it starts, changes or ends
-//!   waiting for the user (`Prompt::None` when nothing is expected);
-//! * core polls [`Platform::poll_user`] from `tick()`; the board translates
+//! * [`Rng`] — cryptographically strong random bytes;
+//! * [`UiPlatform`] — prompt/event user interaction: the core calls
+//!   [`UiPlatform::set_prompt`] whenever it starts, changes or ends waiting
+//!   for the user (`Prompt::None` when nothing is expected), and polls
+//!   [`UiPlatform::poll_user`] from `tick()` while the board translates
 //!   physical buttons / keypads / screens into semantic [`UserEvent`]s.
+//!
+//! [`Platform`] is the combined bound the engine accepts (implemented
+//! automatically for any type that implements both).
 //!
 //! The core never touches display or keypad drivers, and the board never
 //! needs to understand CTAP2 state. Storage is a separate trait
@@ -153,23 +158,26 @@ pub enum UserEvent {
     Pin(PinInput),
 }
 
-/// Hardware services required by [`crate::Authenticator`].
 /// Transport bitmask advertised in `authenticatorGetInfo` (key 0x09).
 pub const TRANSPORT_USB: u8 = 0x01;
 pub const TRANSPORT_BLE: u8 = 0x02;
 
-pub trait Platform {
-    /// Bitmask of transports this board actually exposes
-    /// ([`TRANSPORT_USB`] | [`TRANSPORT_BLE`]). Defaults to USB.
-    fn transport_mask(&self) -> u8 {
-        TRANSPORT_USB
-    }
-
+/// Cryptographic randomness source required by [`crate::Authenticator`].
+pub trait Rng {
     /// Fill `out` with cryptographically strong random bytes.
     ///
     /// Called for credential IDs, ECDSA private keys, PIN tokens and the
     /// clientPIN key agreement key.
     fn fill_random(&mut self, out: &mut [u8]);
+}
+
+/// User-interaction seam of a platform.
+pub trait UiPlatform {
+    /// Bitmask of transports this board actually exposes
+    /// ([`TRANSPORT_USB`] | [`TRANSPORT_BLE`]). Defaults to USB.
+    fn transport_mask(&self) -> u8 {
+        TRANSPORT_USB
+    }
 
     /// Core tells the platform what is being waited for. Called whenever the
     /// wait state starts, changes or ends. The platform must copy anything it
@@ -180,3 +188,7 @@ pub trait Platform {
     /// [`crate::Authenticator::tick`].
     fn poll_user(&mut self) -> UserEvent;
 }
+
+/// Combined platform bound accepted by [`crate::Authenticator`].
+pub trait Platform: Rng + UiPlatform {}
+impl<T: Rng + UiPlatform + ?Sized> Platform for T {}

@@ -15,7 +15,8 @@ use librekey_core::authenticator::{
 };
 use librekey_core::crypto::Drbg;
 use librekey_core::platform::{
-    Operation, PinBuffer, PinInput, PinPurpose, Platform, Prompt, TransportId, UserEvent,
+    Operation, PinBuffer, PinInput, PinPurpose, Prompt, Rng, TransportId, UiPlatform,
+    UserEvent,
 };
 use librekey_core::router::Router;
 use librekey_core::storage::MemoryStorage;
@@ -108,11 +109,13 @@ impl HostPlatform {
     }
 }
 
-impl Platform for HostPlatform {
+impl Rng for HostPlatform {
     fn fill_random(&mut self, out: &mut [u8]) {
         self.drbg.fill(out);
     }
+}
 
+impl UiPlatform for HostPlatform {
     fn set_prompt(&mut self, prompt: Prompt<'_>) {
         let recorded = match prompt {
             Prompt::None => RecordedPrompt::None,

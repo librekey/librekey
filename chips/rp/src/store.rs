@@ -1,18 +1,19 @@
 //! RP2040 credential store geometry.
 //!
 //! The Raspberry Pi Pico carries a 2 MiB external QSPI NOR flash accessed
-//! through the RP2040 XIP cache. The top 8 KiB is reserved for the shared
-//! two-bank [`librekey_store`] layout:
+//! through the RP2040 XIP cache. The top 12 KiB is reserved for the shared
+//! two-bank + hot-region [`librekey_store`] layout:
 //!
 //! ```text
-//! 0x0000_0000 .. 0x001F_FDFF   boot2 (256 B) + firmware code   (in XIP flash offsets)
-//! 0x001F_E000 .. 0x001F_EFFF   credential bank 0  (1 × 4 KiB sector)
-//! 0x001F_F000 .. 0x001F_FFFF   credential bank 1  (1 × 4 KiB sector)
+//! 0x0000_0000 .. 0x001F_CFFF   boot2 (256 B) + firmware code   (in XIP flash offsets)
+//! 0x001F_D000 .. 0x001F_DFFF   credential bank 0  (1 × 4 KiB sector)
+//! 0x001F_E000 .. 0x001F_EFFF   credential bank 1  (1 × 4 KiB sector)
+//! 0x001F_F000 .. 0x001F_FFFF   hot metadata region (1 × 4 KiB sector)
 //! ```
 //!
 //! RP2040 flash erases in 4 KiB sectors and programs in 256-byte pages — the
-//! store's page size — so each 4 KiB bank is exactly one erase sector. The
-//! linker `FLASH` region is shortened by the reserved 8 KiB (see
+//! store's page size — so each region is exactly one erase sector. The
+//! linker `FLASH` region is shortened by the reserved 12 KiB (see
 //! `firmware/rp2040/memory.x`).
 
 pub use librekey_store::{
@@ -29,7 +30,7 @@ pub const SECTOR_SIZE: usize = 4096;
 /// Size of the RP2040 second-stage boot loader placed at flash offset 0.
 pub const BOOT2_SIZE: usize = 256;
 
-/// Offset of bank 0 from the start of flash: the last 8 KiB minus one bank.
+/// Offset of bank 0 from the start of flash: the last 12 KiB minus six.
 pub const STORE_OFFSET: usize = FLASH_BYTES - STORE_BYTES;
 
 /// Start of the firmware code region (flash offset after boot2).
@@ -41,5 +42,6 @@ pub const CODE_BYTES: usize = STORE_OFFSET - CODE_OFFSET;
 const _: () = {
     assert!(STORE_OFFSET % SECTOR_SIZE == 0);
     assert!(BANK_PAGES * FLASH_PAGE_SIZE == SECTOR_SIZE);
+    assert!(librekey_store::HOT_BYTES == SECTOR_SIZE);
     assert!(STORE_OFFSET + STORE_BYTES == FLASH_BYTES);
 };

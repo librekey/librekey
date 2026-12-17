@@ -23,8 +23,8 @@ families:
   128 KiB flash sectors, UID+jitter DRBG entropy, KEY button + PC13 LED
   (`ButtonPlatform`, see `docs/stm32f411.md`).
 * **Raspberry Pi RP2040** (ARM Cortex-M0+, Raspberry Pi Pico, USB device HID)
-  using `embassy-rp` — credential store in the top 8 KiB of the 2 MiB QSPI
-  flash (one 4 KiB sector per bank), flash-UID+JEDEC+jitter DRBG entropy,
+  using `embassy-rp` — credential store in the top 12 KiB of the 2 MiB QSPI
+  flash (cold banks + hot metadata, one 4 KiB sector each), flash-UID+JEDEC+jitter DRBG entropy,
   GPIO15 button + GPIO25 LED (`ButtonPlatform`, see `docs/rp2040.md`).
 
 > Status: working prototype. The protocol core passes the host end-to-end
@@ -40,9 +40,9 @@ families:
 crates/
   librekey-core/     Portable no_std FIDO2/CTAP2 core (CBOR, P-256, AES, SHA-256,
                      CTAPHID link + Router, CTAP2 commands, PIN protocols 1 & 2
-                     and onboard PIN (LKS4 state snapshot), resident credential table, stateless credential IDs)
-  librekey-store/    Shared two-bank snapshot flash credential store (no_std,
-                     host-tested with NOR-semantics fake flash)
+                     and onboard PIN (LKS5 state snapshot + hot metadata log), resident credential table, stateless credential IDs)
+  librekey-store/    Shared two-bank snapshot + hot-record log flash credential
+                     store (no_std, host-tested with NOR-semantics fake flash)
   librekey-ble/      Backend-agnostic BLE building blocks (BleBackend seam,
                      GATT report split/assembly, pairing/security policy,
                      companion MCU frame protocol, FIDO-over-BLE frames +
@@ -68,10 +68,10 @@ chips/
                      trouble-host GATT 0xFFFD, NativeBle: BleBackend, SMP
                      pairing), per-chip CHIP_NAME and BLE device name
   stm32f4/           STM32F4 (ARM Cortex-M4F) chip layer: store geometry in
-                     flash sectors 6/7 (one 128 KiB sector per bank), HwFlash
+                     flash sectors 5–7 (two bank sectors + one hot-log sector), HwFlash
                      over embassy-stm32, UID+jitter DRBG, USB IDs + HID desc
-  rp/                RP2040 (ARM Cortex-M0+) chip layer: store in top 8 KiB
-                     of 2 MiB QSPI flash (one 4 KiB sector per bank), HwFlash
+  rp/                RP2040 (ARM Cortex-M0+) chip layer: store in top 12 KiB
+                     of 2 MiB QSPI flash (one 4 KiB sector per bank/hot log), HwFlash
                      over embassy-rp, UID/JEDEC+jitter DRBG, USB IDs + HID desc
 boards/
   ch32v203-ref/      CH32V203 reference board: Ch32v203RefPins/Board wiring
@@ -79,13 +79,13 @@ boards/
                      buttons PA0/PA2, SSD1306 OLED I2C1 PB8/PB9, LED PC13 and
                      a KeypadOledPlatform (onboard PIN, settings menu)
   esp32-devkit/      ESP32 RISC-V devkit board (same chip features):
-                     partition lookup + 8 KiB `storage` FlashStore,
+                     partition lookup + 12 KiB `storage` FlashStore (16 KiB partition),
                      BOARD_INFO/READY_BANNER per chip, per-chip BOOT pin
                      ButtonPlatform (GPIO9, C5 GPIO28) and Console (USB
                      Serial/JTAG C3/C5/C6/C61/H2; UART0 GPIO20/19 on C2)
-  stm32f411-blackpill/ STM32F411CEU6 Black Pill: FlashStore in sectors 6/7,
+  stm32f411-blackpill/ STM32F411CEU6 Black Pill: FlashStore in sectors 5–7,
                      UID+jitter DRBG, KEY button PA0, LED PC13, ButtonPlatform
-  rp2040-pico/       Raspberry Pi Pico: FlashStore in top 8 KiB, flash-UID
+  rp2040-pico/       Raspberry Pi Pico: FlashStore in top 12 KiB, flash-UID
                      DRBG, confirm GPIO15, LED GPIO25, ButtonPlatform
 firmware/
   ch32v203/          Bare-metal firmware: embassy-executor + embassy-usb HID,
@@ -117,7 +117,7 @@ docs/                Architecture, porting guide, CH32V203 / ESP32 RISC-V
 | PIN | 8 retries, `getPINRetries`, `getKeyAgreement`, `setPIN`, `changePIN`, `getPINToken`, `getPinUvAuthTokenUsingPinWithPermissions` (0x09; permission bits mc/ga/cm/be/lbw/acfg, RP-ID binding, 30 s idle timeout, permissions reduced to `lbw` after UP), protocol 1 (AES-256-CBC) and protocol 2 (HKDF + AES-256-CBC, `pinUvAuthProtocols = [2, 1]`) |
 | Attestation | `packed` self-attestation (ES256 signed by the credential key; no device-unique batch certificate yet) |
 | Large blobs | Serialized large-blob array persisted in state (max 1024 bytes, chunked get/set with integrity check), `getInfo` option `largeBlobs=true` in clientPIN mode (false in internal-PIN mode, where no `pinUvAuthToken` can be obtained) |
-| Storage | Atomic snapshot commits (power loss safe), LKS4 snapshot, 3360-byte max snapshot in an 8 KiB two-bank store |
+| Storage | Atomic snapshot commits (power loss safe), LKS5 snapshot, 3314-byte max snapshot, two 4 KiB banks + 4 KiB hot-record log (CH32V203: 7.5 KiB compact geometry) |
 | User presence | Non-blocking poll with CTAPHID keepalives every 100 ms and a 30 s timeout |
 
 Not implemented yet: device-unique attestation certificates (basic/packed
@@ -239,8 +239,8 @@ proxy with `CARGO_NET_GIT_FETCH_WITH_CLI=true` and `HTTPS_PROXY=...`.
 | --- | --- |
 | MCU | CH32V203RBT6: RV32IMAC QingKe V4B, 128 KiB flash, 64 KiB SRAM |
 | Clock | 96 MHz from internal HSI; USB 48 MHz via PLL |
-| Code region | 0x00000000..0x0001E000 (120 KiB) |
-| Credential store | 0x0801E000..0x08020000 (8 KiB, 2 banks × 16 pages of 256 B) |
+| Code region | 0x00000000..0x0001E200 (123 392 B, 120.5 KiB) |
+| Credential store | 0x0801E200..0x08020000 (7.5 KiB: 2 banks × 14 pages + 2 hot-log pages of 256 B) |
 | USB | PA11 (D−), PA12 (D+), HID usage page 0xF1D0 usage 0x01, 64-byte IN/OUT reports |
 | Button (UP) | PA0, active high, internal pull-down |
 | LED | PC13, active low (blinks while waiting for touch / during WINK) |

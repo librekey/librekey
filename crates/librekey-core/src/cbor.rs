@@ -579,4 +579,81 @@ mod tests {
         let mut w = Writer::new(&mut buf);
         assert_eq!(w.bytes(&[1, 2, 3]), Err(Error::BufferFull));
     }
+
+    #[test]
+    fn randomized_scalar_sequences_roundtrip() {
+        use alloc::string::String;
+        use alloc::vec::Vec;
+
+        enum Model {
+            Uint(u64),
+            Int(i64),
+            Bytes(Vec<u8>),
+            Text(String),
+            Bool(bool),
+            Null,
+        }
+
+        let mut rng = 0x0BAD_F00D_CAFE_BEEFu64;
+        let next = |rng: &mut u64| -> u32 {
+            *rng = rng.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (*rng >> 33) as u32
+        };
+        for _ in 0..128 {
+            let n = 1 + (next(&mut rng) % 12) as usize;
+            let mut buf = [0u8; 1024];
+            let mut w = Writer::new(&mut buf);
+            let mut model: Vec<Model> = Vec::new();
+            for _ in 0..n {
+                match next(&mut rng) % 6 {
+                    0 => {
+                        let v = ((next(&mut rng) as u64) << 16) | next(&mut rng) as u64;
+                        w.uint(v).unwrap();
+                        model.push(Model::Uint(v));
+                    }
+                    1 => {
+                        let v = -((next(&mut rng) % 1_000_000) as i64) - 1;
+                        w.int(v).unwrap();
+                        model.push(Model::Int(v));
+                    }
+                    2 => {
+                        let len = (next(&mut rng) % 24) as usize;
+                        let bytes: Vec<u8> = (0..len).map(|_| next(&mut rng) as u8).collect();
+                        w.bytes(&bytes).unwrap();
+                        model.push(Model::Bytes(bytes));
+                    }
+                    3 => {
+                        let len = (next(&mut rng) % 24) as usize;
+                        let text: String = (0..len)
+                            .map(|_| (b'a' + (next(&mut rng) % 26) as u8) as char)
+                            .collect();
+                        w.text(&text).unwrap();
+                        model.push(Model::Text(text));
+                    }
+                    4 => {
+                        let b = next(&mut rng) & 1 != 0;
+                        w.bool(b).unwrap();
+                        model.push(Model::Bool(b));
+                    }
+                    _ => {
+                        w.null().unwrap();
+                        model.push(Model::Null);
+                    }
+                }
+            }
+            let enc = w.finish();
+            let mut r = Reader::new(enc);
+            for expected in &model {
+                match expected {
+                    Model::Uint(v) => assert_eq!(r.read_uint().unwrap(), *v),
+                    Model::Int(v) => assert_eq!(r.read_int().unwrap(), *v),
+                    Model::Bytes(b) => assert_eq!(r.read_bytes().unwrap(), &b[..]),
+                    Model::Text(t) => assert_eq!(r.read_text().unwrap(), t.as_str()),
+                    Model::Bool(b) => assert_eq!(r.read_bool().unwrap(), *b),
+                    Model::Null => r.read_null().unwrap(),
+                }
+            }
+            r.finish().unwrap();
+        }
+    }
 }

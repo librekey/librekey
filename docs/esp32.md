@@ -98,15 +98,19 @@ crates/
                      (4 KiB sectors).
   librekey-ble/      Adds `fido`: FIDO over BLE frame assembler/splitter and
                      the `CtapBleBridge` (FIDO frames <-> internal CTAPHID
-                     reports), plus `BleBackend::pairing_passkey`.
+                     reports), plus `BleBackend::pairing_passkey`, the security
+                     policy and `bond_log`: a host-tested, append-only bond +
+                     local-IRK record log for one 4 KiB flash sector.
 chips/
   esp32/             librekey-esp32 (features: esp32c2/c3/c5/c6/c61/h2):
                      lib.rs     CHIP_NAME per chip + compile-time guard that
                                 exactly one chip feature is enabled
                      store.rs   re-exports librekey-store with the shared
-                                geometry (SECTOR_SIZE 4096, STORE_BYTES 8 KiB)
-                     hw.rs      Entropy (hardware RNG) + HwFlash (FlashRegion
-                                -> PageFlash, 4 KiB sector erase)
+                                geometry (SECTOR_SIZE 4096, STORE_BYTES 12 KiB)
+                     hw.rs      Entropy (hardware RNG) + HwFlash (shared
+                                FlashRegion -> PageFlash + BondFlash, 4 KiB
+                                sector erase; two views: store base 0 and
+                                bond-log base STORE_BYTES)
                      ble.rs     FidoService/FidoServer GATT + NativeBle
                                 (BleBackend) + trouble-host runner task +
                                 DEVICE_NAME per chip
@@ -240,9 +244,31 @@ On the BLE link the host speaks the FIDO CTAP2-over-BLE framing
 * Numeric Comparison (`PassKeyConfirm`/`PassKeyDisplay`) is only possible if
   the backend answers `DisplayYesNo`; these boards have no display, so the
   policy rejects it. `BleSecurityPolicy::new(PairingIo::KeyboardOnly)`.
-* `reset` / `unbind_all` (`UNBIND` signal) clears trouble-host's in-RAM bond
-  table and drops the current connection; the stack then returns to waiting
-  for the next discovery window.
+* **Persistent bonds + privacy:** the last 4 KiB sector of the `storage`
+  partition is an append-only `BleBondLog` (`librekey-ble::bond_log`). Each
+  352-byte record holds a CRC32-protected snapshot: the local IRK plus up to
+  8 bonds (`address/kind`, LTK, optional peer IRK, security level, bonded
+  flag), tagged with a sequence number. 11 records fit in one sector; when
+  full the sector is erased and the latest snapshot rewritten at slot 0.
+  * First boot with an empty log generates a hardware-RNG local IRK (non-zero),
+    persists it, and builds the stack with `enable_privacy(irk)` so
+    advertising uses rotating RPAs (trouble-host default 15 min) instead of a
+    fresh static random address per boot.
+  * On boot the persisted bonds are loaded into trouble-host's bond table
+    (`HostResources<..., 1, 8>` — capacity matched to the 8-slot store) and
+    `BleControl::BondsLoaded { count }` restores the policy slot bitmap.
+  * `PairingComplete` saves the new bond (matching an existing peer replaces
+    it; a ninth peer evicts the oldest), reconciles the stack table with the
+    persisted list, and reports the real slot index in
+    `BleControl::PairingComplete { slot }`. A flash write failure emits
+    `BleControl::BondStoreFailed` (`LibreKey: BLE bond save failed` on the
+    console) while keeping the RAM bond for the current session.
+  * `GattConnectionEvent::BondLost` (peer re-pairing) does not emit
+    `Disconnected`; the old entry is replaced once pairing completes.
+  * `reset` / `unbind_all` (`UNBIND` signal) clears the stack bond table,
+    the persistent bond sector and the policy bitmap; this also works while
+    advertising is off (idle wait selects on `UNBIND`). The link is dropped
+    and the stack returns to waiting for the next discovery window.
 * Advertising is **off by default**: a press of the BOOT button (active low)
   while idle opens a 60 s discovery window (`policy.open_discoverable`);
   connection or timeout stops advertising. During a CTAP2 touch prompt, a
@@ -251,16 +277,17 @@ On the BLE link the host speaks the FIDO CTAP2-over-BLE framing
 
 ### Known security/functional limitations
 
-1. **Bonds are RAM-only.** trouble-host 0.8 exposes bond storage only in
-   memory (`with_bond_information` / `add_bond_information` /
-   `remove_bond_information`); no persistent `BondStore` trait exists yet.
-   Every reset/reflash/brown-out loses bonds and requires re-pairing.
-   Persisting `BondInformation` into the `storage` partition (next to the
-   credential store) is follow-up work.
-2. **Address privacy.** The stack uses a static random address generated from
-   the hardware RNG (`address[0] |= 0xC0`) per boot, not a Resolvable Private
-   Address (RPA) with IRK rotation. Design §5.5 asks for RPA; trouble-host's
-   RPA support is follow-up work.
+1. **Bond storage is plaintext.** The bond sector holds peer LTKs/IRKs and
+   the local IRK in plaintext with a CRC32 only (no encryption/MAC), like the
+   credential snapshot; flash read-out protection/encryption is still future
+   work. A power loss during the once-per-11-saves sector erase loses all
+   bonds (they fall back to re-pairing); torn appends fall back to the
+   previous valid record.
+2. **RPA / resolving list timing.** Advertising uses an RPA generated from the
+   persisted IRK and rotated by trouble-host (15 min). The controller's
+   resolving list is synced only while advertising, scanning and connecting
+   are idle; with a discovery window open continuously, newly added/removed
+   peer IRKs are applied after the window closes or a connection is active.
 3. **No local PIN keypad / display.** The boards run in `clientPIN` mode
    (`uv_mode = false`, default): user verification is the host-entered PIN
    over CTAP2, user presence is the BOOT button, internal-PIN prompts get no
@@ -300,14 +327,19 @@ One ESP-IDF partition table works for every chip and fits 2 MiB, 4 MiB and
 | `nvs` | data / nvs | 0x9000 | 0x4000 | unused |
 | `phy_init` | data / phy | 0xd000 | 0x1000 | RF calibration |
 | `factory` | app / factory | 0x10000 | 0x1D0000 (1.8125 MiB) | firmware |
-| `storage` | custom `0x40`/`0x00` | next free (0x1E0000) | 0x4000 (16 KiB, 8 KiB used) | credential store |
+| `storage` | custom `0x40`/`0x00` | next free (0x1E0000) | 0x4000 (16 KiB, fully used) | credential store (12 KiB) + BLE bond log (4 KiB) |
 
 The credential store uses the shared `librekey-store` two-bank format: 2 banks
-× 16 pages × 256 B = 8 KiB; each bank is exactly one 4 KiB sector, so `HwFlash`
-erases the inactive bank's sector per page-erase request (only the inactive
-bank is ever erased, so the active snapshot stays intact). The partition is
-still sized 16 KiB. The largest image (C5/C61) is ~700 KiB, well inside the
-1.8125 MiB `factory` slot.
+× 16 pages × 256 B = 4 KiB each plus a 16-page (4 KiB) hot log = 12 KiB; each
+bank and the hot log are exactly one 4 KiB sector, so `HwFlash` erases the
+inactive bank's sector per page-erase request (only the inactive bank is ever
+erased, so the active snapshot stays intact). The remaining 4 KiB sector
+(offset 12 KiB) is the BLE bond log (see above). The board places one
+`FlashRegion` in a `RefCell` and hands the store and the BLE stack two
+`HwFlash` views with disjoint base offsets (0 and 12 KiB), so both share the
+same partition without touching each other's sectors. The board init requires
+the partition to be at least 16 KiB. The largest image (C5/C61) is ~700 KiB,
+well inside the 1.8125 MiB `factory` slot.
 
 ## Build and flash
 
@@ -429,8 +461,11 @@ For each chip (replace `<chip>` and the BOOT GPIO from the table above):
 4. Use a FIDO2-over-BLE client to call `authenticatorGetInfo` (expect
    `versions: ["FIDO_2_0"]`, `pinUvAuthProtocols: [2, 1]`, `maxMsgSize: 1024`),
    then `makeCredential` (touch BOOT to confirm) and `getAssertion`.
-5. Verify `authenticatorReset` / unbind clears bonds and the next connection
-   must re-pair.
+5. Verify bonds persist across a reboot (console prints
+   `BLE bonds restored`; reconnecting without pairing reaches
+   `BLE host connected (bonded, encrypted)`), and that `authenticatorReset` /
+   unbind clears the bond sector even while idle so the next connection must
+   re-pair.
 6. Check timing/keepalive behaviour during the 30 s touch prompt and the
    100 ms `KEEPALIVE` notifications.
 7. Chip-specific checks: C5 — BOOT is GPIO28 and console is GPIO14/13;

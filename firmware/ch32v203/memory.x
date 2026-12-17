@@ -1,11 +1,11 @@
 /* CH32V203 memory layout for LibreKey.
  *
- * Flash is aliased at 0x00000000 by the QingKe core; the last 8 KiB of flash
+ * Flash is aliased at 0x00000000 by the QingKe core; the last 7.5 KiB of flash
  * (STORE_BYTES in librekey-ch32v203) is reserved for the credential store and
  * is intentionally NOT part of the code FLASH region.
  *
  * @CODE_LENGTH@ / @RAM_LENGTH@ are filled in by build.rs for the chip variant:
- *   CH32V203RBT6 (default): 128 KiB flash -> 120 KiB code + 8 KiB store,
+ *   CH32V203RBT6 (default): 128 KiB flash -> 123392 B (120.5 KiB) code + 7.5 KiB store,
  *   64 KiB RAM.
  */
 MEMORY

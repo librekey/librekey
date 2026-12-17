@@ -565,6 +565,24 @@ mod tests {
     }
 
     #[test]
+    fn policy_restores_persisted_bonds_and_reports_slot() {
+        let mut p = BleSecurityPolicy::new(PairingIo::KeyboardOnly);
+        p.on_control(BleControl::BondsLoaded { count: 3 }, 0);
+        assert_eq!(p.bonded_count(), 3);
+        assert!(p.is_bonded_slot(0) && p.is_bonded_slot(1) && p.is_bonded_slot(2));
+        assert!(!p.is_bonded_slot(3));
+        p.on_control(BleControl::PairingComplete { slot: 5 }, 10);
+        assert_eq!(p.bonded_count(), 4);
+        assert!(p.is_bonded_slot(5));
+        // Out-of-range slot falls back to the first free slot.
+        p.on_control(BleControl::PairingComplete { slot: 99 }, 20);
+        assert_eq!(p.bonded_count(), 5);
+        assert!(p.is_bonded_slot(3));
+        p.on_control(BleControl::BondsLoaded { count: MAX_BONDS }, 30);
+        assert_eq!(p.bonded_count(), MAX_BONDS);
+    }
+
+    #[test]
     fn policy_pairing_io_capability_and_lockout() {
         // Screenless keypad board refuses Numeric Comparison (no Just Works),
         // and accepts Passkey Entry.

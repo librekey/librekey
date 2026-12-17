@@ -17,6 +17,7 @@
 #![no_std]
 
 pub mod backend;
+pub mod bond_log;
 pub mod fido;
 pub mod frame;
 pub mod packet;

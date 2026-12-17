@@ -44,24 +44,27 @@ use esp_hal::clock::{ClockConfig, CpuClock};
 use esp_hal::timer::timg::TimerGroup;
 use esp_radio::ble::controller::BleConnector;
 use static_cell::StaticCell;
-use trouble_host::prelude::{DefaultPacketPool, ExternalController, HostResources};
+use trouble_host::prelude::ExternalController;
 
 use librekey_ble::REPORT_SIZE;
 use librekey_ble::{
     BleBackend, BleControl, BleSecurityPolicy, PairingIo, PolicyAction,
 };
 use librekey_board::Board;
-use librekey_board_esp32_devkit::{BoardHandles, BoardParts, Esp32DevkitBoard, READY_BANNER};
+use librekey_board_esp32_devkit::{
+    BoardHandles, BoardParts, Esp32Console, Esp32DevkitBoard, Esp32Platform, Esp32Storage,
+    READY_BANNER,
+};
 use librekey_core::platform::TransportId;
 use librekey_core::router::Router;
-use librekey_esp32::ble::{self, NativeBle, CONNECTIONS_MAX, L2CAP_CHANNELS_MAX};
+use librekey_esp32::ble::{self, BleHostResources, NativeBle};
 use librekey_esp32::hw::Entropy;
 
 esp_bootloader_esp_idf::esp_app_desc!();
 
-/// Host resources for the trouble-host stack (kept out of the async future).
-static RESOURCES: StaticCell<HostResources<DefaultPacketPool, CONNECTIONS_MAX, L2CAP_CHANNELS_MAX>> =
-    StaticCell::new();
+/// Host resources for the trouble-host stack (kept out of the async future);
+/// its bond table is sized to the persistent 8-slot bond store.
+static RESOURCES: StaticCell<BleHostResources> = StaticCell::new();
 
 fn now_ms() -> u64 {
     Instant::now().as_millis()
@@ -91,15 +94,22 @@ fn describe_control(ctrl: BleControl) -> &'static [u8] {
             }
         }
         BleControl::Disconnected => b"LibreKey: BLE disconnected\r\n",
+        BleControl::BondsLoaded { count } if count > 0 => {
+            b"LibreKey: BLE bonds restored\r\n"
+        }
         BleControl::PairingComplete { .. } => b"LibreKey: BLE pairing complete\r\n",
         BleControl::PairingFailed(_) => b"LibreKey: BLE pairing failed\r\n",
+        BleControl::BondStoreFailed => b"LibreKey: BLE bond save failed\r\n",
         _ => b"",
     }
 }
 
 /// Main device loop: drives `Router` over `TransportId::Ble`.
-async fn device_loop(parts: BoardParts<'static>) {
-    let BoardParts { storage, platform, mut console } = parts;
+async fn device_loop(
+    storage: Esp32Storage,
+    platform: Esp32Platform<'static>,
+    mut console: Esp32Console<'static>,
+) {
     let mut router = Router::new(storage, platform);
     let mut ble = NativeBle::new();
     // Headless board: Passkey Entry on the host display, code typed here.
@@ -210,7 +220,7 @@ async fn main(_spawner: Spawner) {
     esp_rtos::start(timg0.timer0);
 
     let _ = board.info();
-    let parts = board.into_parts();
+    let BoardParts { storage, platform, console, bond_flash } = board.into_parts();
 
     // --- BLE controller (native backend) ------------------------------------
     let connector = BleConnector::new(
@@ -220,19 +230,20 @@ async fn main(_spawner: Spawner) {
     .expect("BLE controller init");
     let controller: ExternalController<_, 1> = ExternalController::new(connector);
 
-    // Static random address (two MSBs set) from the hardware RNG so every
-    // board gets a distinct, stable-per-boot BLE address.
+    // Fallback static random address (two MSBs set) from the hardware RNG.
+    // With a persisted local IRK the stack advertises RPAs instead; this is
+    // still passed as the identity/static address baseline.
     let mut address = [0u8; 6];
     Entropy::new().fill(&mut address);
     address[0] |= 0xC0;
 
-    let resources = RESOURCES.init(HostResources::new());
+    let resources = RESOURCES.init(BleHostResources::new());
 
     join(
         async {
-            let _ = ble::run(controller, resources, address).await;
+            let _ = ble::run(controller, resources, address, bond_flash).await;
         },
-        device_loop(parts),
+        device_loop(storage, platform, console),
     )
     .await;
 }

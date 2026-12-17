@@ -339,7 +339,11 @@ impl<S: Storage, P: Platform> Router<S, P> {
 
     fn drain(engine: &mut Authenticator<S, P>, links: &mut [CtapHidLink; LINK_COUNT]) {
         while let Some(msg) = engine.pop_out() {
-            let idx = link_index(msg.transport).unwrap_or(0);
+            // Messages for transports without a link (e.g. `Other`) are dropped
+            // instead of being misrouted onto USB.
+            let Some(idx) = link_index(msg.transport) else {
+                continue;
+            };
             let link = &mut links[idx];
             if !link.queue_tx(msg.cid, msg.cmd, msg.payload()) {
                 // Link is still transmitting a previous message; keep it.

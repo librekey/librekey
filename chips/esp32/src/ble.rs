@@ -31,9 +31,12 @@
 //! * Advertising: off by default; the application opens a discovery window
 //!   through [`BleBackend::set_discoverable`]; the BLE task advertises only
 //!   while that flag is set, and stops on connection or withdrawal.
-//! * Bonds live in `trouble-host`'s in-RAM bond table for now; persisting
-//!   them into the flash partition is tracked as follow-up work in
-//!   `docs/esp32.md`.
+//! * Bonds and a locally generated IRK persist in the 4 KiB tail sector of
+//!   the `storage` flash partition (append-only record log in
+//!   [`librekey_ble::bond_log`]). Bonds are restored into `trouble-host` on
+//!   boot, the IRK drives RPA advertising, and the local stack table is
+//!   reconciled with the persistent slot list after every pairing/reset.
+//!   Up to [`MAX_BONDS_USIZE`] peers are kept (oldest evicted when full).
 
 use core::sync::atomic::{AtomicBool, Ordering};
 
@@ -43,6 +46,9 @@ use embassy_sync::channel::Channel;
 use embassy_sync::signal::Signal;
 use trouble_host::prelude::*;
 
+use librekey_ble::bond_log::{
+    BleBond, BleBondLog, BondData, BondFlash, MAX_BONDS_USIZE,
+};
 use librekey_ble::fido::{
     CONTROL_POINT_LENGTH, MAX_FRAME_LEN, MAX_MSG_REPORTS, SERVICE_REVISION_FIDO2,
 };
@@ -50,6 +56,7 @@ use librekey_ble::{
     BleBackend, BleControl, BleError, CtapBleBridge, FidoFrameAssembler, FidoFrameSplitter,
     HostOutcome, PairingIo, REPORT_SIZE,
 };
+use crate::hw::{Entropy, HwFlash};
 
 /// BLE local name shown during discovery and pairing (per chip).
 #[cfg(feature = "esp32c2")]
@@ -69,6 +76,9 @@ pub const DEVICE_NAME: &str = "LibreKey-H2";
 pub const CONNECTIONS_MAX: usize = 1;
 /// L2CAP channels: ATT + SMP signalling.
 pub const L2CAP_CHANNELS_MAX: usize = 2;
+/// Host resources with the bond table sized to the persistent store.
+pub type BleHostResources =
+    HostResources<DefaultPacketPool, CONNECTIONS_MAX, L2CAP_CHANNELS_MAX, 1, MAX_BONDS_USIZE>;
 
 /// Size of the `fidoControlPoint` characteristic (also its advertised max write).
 pub const CONTROL_POINT_MAX: usize = CONTROL_POINT_LENGTH as usize;
@@ -208,6 +218,12 @@ impl BleSession {
     }
 }
 
+fn entropy_fill_irk(out: &mut [u8; 16]) {
+    let mut entropy = Entropy::new();
+    entropy.fill(out);
+    out[0] |= 1;
+}
+
 async fn wait_until_discoverable() {
     loop {
         if WANT_ADV.load(Ordering::Relaxed) {
@@ -315,11 +331,98 @@ async fn handle_control_point_write(
     handle_host_frame(session, conn, status, cmd, len).await;
 }
 
+/// Convert a stack bond into the backend-neutral persistent form.
+fn bond_to_stored(bond: &BondInformation) -> BleBond {
+    let mut address = [0u8; 6];
+    let raw = bond.identity.addr.addr.raw();
+    if raw.len() == 6 {
+        address.copy_from_slice(raw);
+    }
+    BleBond {
+        address,
+        address_kind: bond.identity.addr.kind.as_raw() & 1,
+        ltk: bond.ltk.to_le_bytes(),
+        irk: bond.identity.irk.map(|irk| irk.to_le_bytes()),
+        security_level: match bond.security_level {
+            SecurityLevel::NoEncryption => 0,
+            SecurityLevel::Encrypted => 1,
+            SecurityLevel::EncryptedAuthenticated => 2,
+        },
+        is_bonded: bond.is_bonded,
+    }
+}
+
+/// Rebuild a stack [`BondInformation`] from a persisted bond.
+fn stored_to_bond(bond: &BleBond) -> Option<BondInformation> {
+    if bond.address_kind > 1 || bond.security_level > 2 {
+        return None;
+    }
+    let kind = if bond.address_kind == 0 { AddrKind::PUBLIC } else { AddrKind::RANDOM };
+    let addr = Address::new(kind, BdAddr::new(bond.address));
+    let irk = match bond.irk {
+        Some(bytes) => Some(IdentityResolvingKey::from_le_bytes(bytes)?),
+        None => None,
+    };
+    let security_level = match bond.security_level {
+        0 => SecurityLevel::NoEncryption,
+        1 => SecurityLevel::Encrypted,
+        _ => SecurityLevel::EncryptedAuthenticated,
+    };
+    Some(BondInformation::new(
+        Identity { addr, irk },
+        LongTermKey::from_le_bytes(bond.ltk),
+        security_level,
+        bond.is_bonded,
+    ))
+}
+
+fn stored_contains_identity(data: &BondData, bond: &BleBond) -> bool {
+    let count = (data.count as usize).min(MAX_BONDS_USIZE);
+    data.bonds[..count].iter().any(|b| b.same_identity(bond))
+}
+
+/// Make the stack bond table match the persisted bond list exactly.
+fn sync_stack_bonds<C: Controller>(stack: &Stack<'_, C, DefaultPacketPool>, data: &BondData) {
+    // Drop stack bonds that are no longer in the persistent list.
+    for _ in 0..MAX_BONDS_USIZE + 1 {
+        let stale = stack.with_bond_information(|bonds| {
+            bonds.iter().find_map(|bond| {
+                let stored = bond_to_stored(bond);
+                if stored_contains_identity(data, &stored) {
+                    None
+                } else {
+                    Some(bond.identity)
+                }
+            })
+        });
+        match stale {
+            Some(identity) => {
+                if stack.remove_bond_information(identity).is_err() {
+                    break;
+                }
+            }
+            None => break,
+        }
+    }
+    // Add persisted bonds missing from the stack table.
+    for i in 0..(data.count as usize).min(MAX_BONDS_USIZE) {
+        let bond = data.bonds[i];
+        let present = stack.with_bond_information(|bonds| {
+            bonds.iter().any(|b| bond_to_stored(b).same_identity(&bond))
+        });
+        if !present {
+            if let Some(info) = stored_to_bond(&bond) {
+                let _ = stack.add_bond_information(info);
+            }
+        }
+    }
+}
+
 /// Remove every bond known to the host stack (used by `unbind_all`).
 fn clear_bonds<C: Controller>(stack: &Stack<'_, C, DefaultPacketPool>) {
     // `remove_bond_information` needs the identity; loop because the table
     // is small (bounded) and we do not know its capacity at compile time.
-    for _ in 0..16 {
+    for _ in 0..MAX_BONDS_USIZE {
         let next = stack.with_bond_information(|bonds| bonds.first().map(|b| b.identity));
         match next {
             Some(identity) => {
@@ -332,12 +435,26 @@ fn clear_bonds<C: Controller>(stack: &Stack<'_, C, DefaultPacketPool>) {
     }
 }
 
+/// Clear both RAM bonds and the persistent bond sector.
+fn clear_bonds_and_store<C: Controller, F: BondFlash>(
+    stack: &Stack<'_, C, DefaultPacketPool>,
+    bond_log: &mut BleBondLog<F>,
+    stored: &mut BondData,
+) {
+    clear_bonds(stack);
+    stored.count = 0;
+    stored.bonds = [BleBond::default(); MAX_BONDS_USIZE];
+    let _ = bond_log.erase();
+}
+
 /// Run the connected state until disconnected or unbound.
-async fn connected_loop<C: Controller>(
+async fn connected_loop<C: Controller, F: BondFlash>(
     conn: &GattConnection<'_, '_, DefaultPacketPool>,
     server: &FidoServer<'_>,
     stack: &Stack<'_, C, DefaultPacketPool>,
     session: &mut BleSession,
+    bond_log: &mut BleBondLog<F>,
+    stored: &mut BondData,
 ) -> Result<(), Error> {
     let status = server.fido.status;
     let control_point_handle = server.fido.control_point.handle;
@@ -345,7 +462,7 @@ async fn connected_loop<C: Controller>(
     loop {
         match select3(conn.next(), TX_REPORTS.receive(), UNBIND.wait()).await {
             Either3::Third(()) => {
-                clear_bonds(stack);
+                clear_bonds_and_store(stack, bond_log, stored);
                 return Ok(());
             }
             Either3::First(event) => match event {
@@ -416,8 +533,21 @@ async fn connected_loop<C: Controller>(
                     }
                 }
                 GattConnectionEvent::PairingComplete { bond, .. } => {
-                    if bond.is_some() {
-                        let _ = CONTROLS.try_send(BleControl::PairingComplete { slot: 0 });
+                    if let Some(bond) = bond {
+                        let stored_bond = bond_to_stored(&bond);
+                        let slot = stored.insert(stored_bond);
+                        if bond_log.save(stored) {
+                            sync_stack_bonds(stack, stored);
+                            let _ = CONTROLS
+                                .try_send(BleControl::PairingComplete { slot: slot as u8 });
+                        } else {
+                            // Keep the RAM bond usable for this session, but
+                            // tell the application it did not persist.
+                            sync_stack_bonds(stack, stored);
+                            let _ = CONTROLS.try_send(BleControl::BondStoreFailed);
+                            let _ = CONTROLS
+                                .try_send(BleControl::PairingComplete { slot: slot as u8 });
+                        }
                     }
                 }
                 GattConnectionEvent::PairingFailed(_) => {
@@ -430,7 +560,9 @@ async fn connected_loop<C: Controller>(
                     });
                 }
                 GattConnectionEvent::BondLost => {
-                    let _ = CONTROLS.try_send(BleControl::Disconnected);
+                    // The peer is re-pairing (it lost its key). The old entry
+                    // is replaced/removed when PairingComplete reports the
+                    // new bond; do not tear down the link event stream here.
                 }
                 _ => {}
             },
@@ -445,14 +577,27 @@ async fn connected_loop<C: Controller>(
 
 /// Advertising + connection state machine. Runs forever alongside the stack
 /// runner (join both futures).
-pub async fn peripheral_task<'values, 'server, C: Controller>(
+pub async fn peripheral_task<'values, 'server, C: Controller, F: BondFlash>(
     peripheral: &mut Peripheral<'values, C, DefaultPacketPool>,
     server: &'server FidoServer<'values>,
     stack: &Stack<'_, C, DefaultPacketPool>,
+    bond_log: &mut BleBondLog<F>,
+    stored: &mut BondData,
 ) -> Result<(), BleHostError<C::Error>> {
     let mut session = BleSession::new();
     loop {
-        wait_until_discoverable().await;
+        // Wait for a discovery window, but still handle an unbind/reset while
+        // idle (otherwise stale bonds would survive in flash until the next
+        // advertising window).
+        if !WANT_ADV.load(Ordering::Relaxed) {
+            match select(wait_until_discoverable(), UNBIND.wait()).await {
+                Either::First(()) => {}
+                Either::Second(()) => {
+                    clear_bonds_and_store(stack, bond_log, stored);
+                    continue;
+                }
+            }
+        }
 
         let mut adv_data = [0u8; 31];
         let len = AdStructure::encode_slice(
@@ -489,7 +634,7 @@ pub async fn peripheral_task<'values, 'server, C: Controller>(
                 continue;
             }
             Either3::Third(()) => {
-                clear_bonds(stack);
+                clear_bonds_and_store(stack, bond_log, stored);
                 continue;
             }
         };
@@ -516,7 +661,7 @@ pub async fn peripheral_task<'values, 'server, C: Controller>(
             let _ = raw.request_security();
         }
 
-        let _ = connected_loop(&conn, server, stack, &mut session).await;
+        let _ = connected_loop(&conn, server, stack, &mut session, bond_log, stored).await;
 
         // Connection torn down: drop partial frames and stray traffic.
         session.assembler.reset();
@@ -536,16 +681,49 @@ pub async fn peripheral_task<'values, 'server, C: Controller>(
 /// long as the returned future (put it in a `StaticCell`).
 pub async fn run<C>(
     controller: C,
-    resources: &'static mut HostResources<DefaultPacketPool, CONNECTIONS_MAX, L2CAP_CHANNELS_MAX>,
+    resources: &'static mut BleHostResources,
     address: [u8; 6],
+    bond_flash: HwFlash,
 ) -> Result<(), BleHostError<C::Error>>
 where
     C: Controller,
 {
+    // Load or initialise the persistent bonds + local IRK. The IRK must be
+    // non-zero and stable across boots so peers can resolve our RPA.
+    let mut bond_log = BleBondLog::new(bond_flash);
+    let mut stored = match bond_log.load() {
+        Some(data) => data,
+        None => {
+            let mut local_irk = [0u8; 16];
+            let mut entropy = Entropy::new();
+            entropy.fill(&mut local_irk);
+            local_irk[0] |= 1;
+            let data = BondData { local_irk, ..Default::default() };
+            if !bond_log.save(&data) {
+                let _ = CONTROLS.try_send(BleControl::BondStoreFailed);
+            }
+            data
+        }
+    };
+    if stored.local_irk.iter().all(|&b| b == 0) {
+        entropy_fill_irk(&mut stored.local_irk);
+        let _ = bond_log.save(&stored);
+    }
+    let Some(local_irk) = IdentityResolvingKey::from_le_bytes(stored.local_irk) else {
+        return Err(BleHostError::BleHost(Error::InvalidValue));
+    };
+
     let stack = trouble_host::new(controller, resources)
         .set_random_address(Address::random(address))
+        .enable_privacy(local_irk)
         .set_io_capabilities(IoCapabilities::KeyboardOnly)
         .build();
+    for i in 0..(stored.count as usize).min(MAX_BONDS_USIZE) {
+        if let Some(bond) = stored_to_bond(&stored.bonds[i]) {
+            let _ = stack.add_bond_information(bond);
+        }
+    }
+    let _ = CONTROLS.try_send(BleControl::BondsLoaded { count: stored.count });
     let runner = stack.runner();
     let mut peripheral = stack.peripheral();
     let server = FidoServer::new_with_config(GapConfig::Peripheral(PeripheralConfig {
@@ -566,7 +744,7 @@ where
             }
         },
         async {
-            let _ = peripheral_task(&mut peripheral, &server, &stack).await;
+            let _ = peripheral_task(&mut peripheral, &server, &stack, &mut bond_log, &mut stored).await;
         },
     )
     .await;

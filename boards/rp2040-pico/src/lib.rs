@@ -4,9 +4,9 @@
 //! Composition (see `librekey_board`):
 //!
 //! * **chip** — `librekey-rp` (Cortex-M0+, 2 MiB QSPI flash, no hardware TRNG);
-//! * **storage** — `FlashStore<HwFlash>`: the last 8 KiB of the 2 MiB flash,
-//!   one 4 KiB erase sector per bank (bank 0 at `0x1F_E000`, bank 1 at
-//!   `0x1F_F000` in flash offsets);
+//! * **storage** — `FlashStore<HwFlash>`: the last 12 KiB of the 2 MiB flash,
+//!   one 4 KiB erase sector each (bank 0 at `0x1F_D000`, bank 1 at
+//!   `0x1F_E000`, hot region at `0x1F_F000` in flash offsets);
 //! * **peripherals** — confirm button on GPIO15 (external button to GND,
 //!   internal pull-up, active low); status LED on GPIO25 (active high, the
 //!   on-board LED); no display/keypad/fingerprint, so the board uses
@@ -176,7 +176,7 @@ mod board {
 
     impl<'d> Rp2040PicoBoard<'d> {
         /// Wire the board from its chip pins: read the QSPI flash unique/JEDEC
-        /// ID, sample boot jitter, open the flash store in the top 8 KiB.
+        /// ID, sample boot jitter, open the flash store in the top 12 KiB.
         pub fn new(pins: Rp2040PicoPins<'d>) -> Self {
             let mut flash = Flash::new_blocking(pins.flash);
             let mut uid = [0u8; 8];
@@ -238,6 +238,6 @@ mod tests {
         assert!(BOARD_INFO.peripherals.buttons);
         assert!(BOARD_INFO.peripherals.led);
         assert_eq!(BOARD_INFO.storage.kind, StorageKind::InternalFlash);
-        assert_eq!(BOARD_INFO.storage.capacity, 8 * 1024);
+        assert_eq!(BOARD_INFO.storage.capacity, 12 * 1024);
     }
 }

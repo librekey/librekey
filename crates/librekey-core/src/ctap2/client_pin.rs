@@ -33,6 +33,7 @@ const SUB_GET_PIN_TOKEN_WITH_PERMISSIONS: u64 = 0x09;
 const PIN_PADDED_LEN: usize = 64;
 const PIN_HASH_ENC_LEN: usize = 16;
 
+    #[inline(never)]
 pub(crate) fn handle<S: Storage, P: Platform>(
     auth: &mut Authenticator<S, P>,
     data: &[u8],
@@ -232,7 +233,7 @@ fn pin_failure<S: Storage, P: Platform>(auth: &mut Authenticator<S, P>) -> CtapE
     auth.state.pin_retries = auth.state.pin_retries.saturating_sub(1);
     // Keep the decremented in-memory counter even if persisting fails, but
     // never hide the storage error behind PinInvalid.
-    if auth.state.commit(&mut auth.storage).is_err() {
+    if auth.persist_hot().is_err() {
         return CtapError::Processing;
     }
     if auth.state.pin_retries == 0 {
@@ -245,7 +246,7 @@ fn pin_failure<S: Storage, P: Platform>(auth: &mut Authenticator<S, P>) -> CtapE
 fn pin_success<S: Storage, P: Platform>(auth: &mut Authenticator<S, P>) -> CtapResult<()> {
     if auth.state.pin_retries != MAX_PIN_RETRIES {
         auth.state.pin_retries = MAX_PIN_RETRIES;
-        auth.state.commit(&mut auth.storage).map_err(|e| e.as_ctap())?;
+        auth.persist_hot()?;
     }
     Ok(())
 }
@@ -293,21 +294,12 @@ fn set_pin<S: Storage, P: Platform>(
         }
     }
 
-    let old_hash = auth.state.pin_hash;
-    let old_set = auth.state.pin_set;
-    let old_retries = auth.state.pin_retries;
-    let old_codepoints = auth.state.pin_len_codepoints;
-    auth.state.pin_hash = new_hash;
-    auth.state.pin_set = true;
-    auth.state.pin_retries = MAX_PIN_RETRIES;
-    auth.state.pin_len_codepoints = codepoints;
-    if let Err(e) = auth.state.commit(&mut auth.storage) {
-        auth.state.pin_hash = old_hash;
-        auth.state.pin_set = old_set;
-        auth.state.pin_retries = old_retries;
-        auth.state.pin_len_codepoints = old_codepoints;
-        return Err(e.as_ctap());
-    }
+    auth.commit_state_changes(&mut |s| {
+        s.pin_hash = new_hash;
+        s.pin_set = true;
+        s.pin_retries = MAX_PIN_RETRIES;
+        s.pin_len_codepoints = codepoints;
+    })?;
     auth.clear_pin_token();
     empty_map(out)
 }
@@ -343,21 +335,12 @@ fn change_pin<S: Storage, P: Platform>(
     let new_hash = pin_hash(&padded[..pin_len]);
     crypto::zeroize(&mut padded);
 
-    let old_hash = auth.state.pin_hash;
-    let old_retries = auth.state.pin_retries;
-    let old_codepoints = auth.state.pin_len_codepoints;
-    let old_force = auth.state.force_pin_change;
-    auth.state.pin_hash = new_hash;
-    auth.state.pin_retries = MAX_PIN_RETRIES;
-    auth.state.pin_len_codepoints = codepoints;
-    auth.state.force_pin_change = false;
-    if let Err(e) = auth.state.commit(&mut auth.storage) {
-        auth.state.pin_hash = old_hash;
-        auth.state.pin_retries = old_retries;
-        auth.state.pin_len_codepoints = old_codepoints;
-        auth.state.force_pin_change = old_force;
-        return Err(e.as_ctap());
-    }
+    auth.commit_state_changes(&mut |s| {
+        s.pin_hash = new_hash;
+        s.pin_retries = MAX_PIN_RETRIES;
+        s.pin_len_codepoints = codepoints;
+        s.force_pin_change = false;
+    })?;
     // Changing the PIN invalidates existing PIN tokens.
     auth.clear_pin_token();
     empty_map(out)

@@ -3,7 +3,7 @@
 //! Serialized as a versioned snapshot with a small explicit layout (no serde):
 //!
 //! ```text
-//! magic "LKS4" | device_key 32 | pin_set u8 | pin_retries u8 | uv_mode u8 | next_seq u32 | cred_count u8
+//! magic "LKS5" | epoch u32 | device_key 32 | pin_set u8 | pin_retries u8 | uv_mode u8 | next_seq u32 | cred_count u8
 //! | min_pin_length u8 | pin_len_codepoints u8 | flags u8 | global_sign_count u32
 //! | rp_count u8 | rp_hashes[32 x rp_count]
 //! [pin_hash 16 bytes if pin_set]
@@ -20,9 +20,15 @@
 //!
 //! All integers are big-endian. The layout is internal to the firmware; a
 //! format change bumps the magic/version and wipes old state.
+//!
+//! `epoch` is bumped by every full snapshot commit. It is mirrored in the
+//! separate hot-metadata record (sign counter + PIN retries) so a hot record
+//! is only honoured when it belongs to the loaded snapshot.
 
 use crate::error::StorageError;
-use crate::storage::{PAGE_SIZE, Storage};
+use crate::storage::{
+    Storage, HOT_DATA_LEN, HOT_OFF_EPOCH, HOT_OFF_PIN_RETRIES, HOT_OFF_SIGN_COUNT, PAGE_SIZE,
+};
 
 pub const MAX_CREDENTIALS: usize = 8;
 pub const MAX_USER_ID_LEN: usize = 64;
@@ -35,10 +41,24 @@ pub const MAX_USER_DISPLAY_NAME_LEN: usize = 32;
 pub const MAX_CRED_ID_LEN: usize = crate::cred_id::WRAPPED_CRED_ID_LEN;
 pub const PIN_HASH_LEN: usize = 16;
 pub const MAX_PIN_RETRIES: u8 = 8;
-/// Largest snapshot the core will ever produce with [`MAX_CREDENTIALS`].
-pub const MAX_STATE_LEN: usize = 3360;
+/// Fixed header: magic, epoch, device key and scalar fields (no credentials,
+/// RP hashes, PIN hash or large blob).
+const STATE_HEADER_LEN: usize = 4 + 4 + 32 + 1 + 1 + 1 + 4 + 1 + 1 + 1 + 1 + 4 + 1;
+/// Maximum serialized size of one credential record.
+const CRED_MAX_SERIALIZED_LEN: usize =
+    32 + 32 + 32 + 4 + 4 + 1 + (1 + MAX_USER_ID_LEN) + (1 + MAX_USER_NAME_LEN)
+    + (1 + MAX_USER_DISPLAY_NAME_LEN) + (1 + MAX_CRED_BLOB_LEN);
 
-pub const STATE_MAGIC: [u8; 4] = *b"LKS4";
+/// Largest snapshot the core will ever produce with [`MAX_CREDENTIALS`],
+/// derived from the field limits so it cannot drift from the encoder.
+pub const MAX_STATE_LEN: usize = STATE_HEADER_LEN
+    + 32 * MAX_MIN_PIN_LENGTH_RP_IDS
+    + PIN_HASH_LEN
+    + MAX_CREDENTIALS * CRED_MAX_SERIALIZED_LEN
+    + 2
+    + LARGE_BLOB_MAX_LEN;
+
+pub const STATE_MAGIC: [u8; 4] = *b"LKS5";
 
 /// Maximum size of the credBlob extension value stored with a credential.
 pub const MAX_CRED_BLOB_LEN: usize = 32;
@@ -141,16 +161,12 @@ impl StoredCredential {
         &self.cred_blob[..self.cred_blob_len as usize]
     }
 
-    fn serialized_len(&self) -> usize {
-        32 + 32 + 32 + 4 + 4 + 1
-            + 1 + self.user_id_len as usize
-            + 1 + self.user_name_len as usize
-            + 1 + self.user_display_len as usize
-            + 1 + self.cred_blob_len as usize
-    }
 }
 
 pub struct State {
+    /// Snapshot generation, incremented by every full commit. Hot-region
+    /// records carry the epoch they belong to.
+    pub epoch: u32,
     /// Device-bound secret generated on first use. It wraps non-discoverable
     /// credential IDs and is never exposed to transports.
     pub device_key: [u8; 32],
@@ -186,6 +202,7 @@ pub struct State {
 impl State {
     pub fn fresh() -> Self {
         let mut s = Self {
+            epoch: 0,
             device_key: [0; 32],
             pin_set: false,
             pin_hash: [0; PIN_HASH_LEN],
@@ -243,16 +260,50 @@ impl State {
         }
     }
 
+    /// Encoded size of the current state, derived from the same field walk
+    /// that [`State::commit`] uses.
     pub fn serialized_len(&self) -> usize {
-        4 + 32 + 1 + 1 + 1 + 4 + 1
-            + 1 + 1 + 1 + 4
-            + 1 + 32 * self.min_pin_length_rp_count as usize
-            + if self.pin_set { PIN_HASH_LEN } else { 0 }
-            + self.creds[..self.cred_count]
-                .iter()
-                .map(StoredCredential::serialized_len)
-                .sum::<usize>()
-            + 2 + self.large_blob_len as usize
+        let mut sink = SizeSink(0);
+        self.emit(&mut sink);
+        sink.0
+    }
+
+    /// Hot metadata record (little-endian): sign counter + PIN retries +
+    /// snapshot epoch. Persisted separately from the main snapshot.
+    pub fn hot_bytes(&self) -> [u8; HOT_DATA_LEN] {
+        let mut b = [0u8; HOT_DATA_LEN];
+        b[HOT_OFF_SIGN_COUNT..HOT_OFF_SIGN_COUNT + 4]
+            .copy_from_slice(&self.global_sign_count.to_le_bytes());
+        b[HOT_OFF_PIN_RETRIES] = self.pin_retries;
+        b[HOT_OFF_EPOCH..HOT_OFF_EPOCH + 4].copy_from_slice(&self.epoch.to_le_bytes());
+        b
+    }
+
+    /// Apply a hot record if it belongs to the loaded snapshot epoch and is
+    /// in range. Returns `true` when applied.
+    pub fn apply_hot(&mut self, data: &[u8; HOT_DATA_LEN]) -> bool {
+        let epoch = u32::from_le_bytes([
+            data[HOT_OFF_EPOCH],
+            data[HOT_OFF_EPOCH + 1],
+            data[HOT_OFF_EPOCH + 2],
+            data[HOT_OFF_EPOCH + 3],
+        ]);
+        if epoch != self.epoch {
+            return false;
+        }
+        let retries = data[HOT_OFF_PIN_RETRIES];
+        if retries > MAX_PIN_RETRIES {
+            return false;
+        }
+        let count = u32::from_le_bytes([
+            data[HOT_OFF_SIGN_COUNT],
+            data[HOT_OFF_SIGN_COUNT + 1],
+            data[HOT_OFF_SIGN_COUNT + 2],
+            data[HOT_OFF_SIGN_COUNT + 3],
+        ]);
+        self.global_sign_count = count;
+        self.pin_retries = retries;
+        true
     }
 
     pub fn find_by_cred_id(&self, cred_id: &[u8]) -> Option<usize> {
@@ -298,6 +349,47 @@ impl State {
         *self = Self::fresh();
     }
 
+    /// Walk the state fields once and push them into `sink`.
+    fn emit(&self, sink: &mut dyn ByteSink) {
+        sink.push(&STATE_MAGIC);
+        sink.push(&self.epoch.to_be_bytes());
+        sink.push(&self.device_key);
+        sink.push(&[u8::from(self.pin_set), self.pin_retries, self.uv_mode]);
+        sink.push(&self.next_seq.to_be_bytes());
+        let cfg = (u8::from(self.force_pin_change)) | (u8::from(self.always_uv) << 1);
+        sink.push(&[
+            self.cred_count as u8,
+            self.min_pin_length,
+            self.pin_len_codepoints,
+            cfg,
+        ]);
+        sink.push(&self.global_sign_count.to_be_bytes());
+        sink.push(&[self.min_pin_length_rp_count]);
+        for h in self.min_pin_length_rp_hashes() {
+            sink.push(h);
+        }
+        if self.pin_set {
+            sink.push(&self.pin_hash);
+        }
+        for c in &self.creds[..self.cred_count] {
+            sink.push(&c.cred_id);
+            sink.push(&c.rp_id_hash);
+            sink.push(&c.private_key);
+            sink.push(&c.sign_count.to_be_bytes());
+            sink.push(&c.seq.to_be_bytes());
+            sink.push(&[c.flags, c.user_id_len]);
+            sink.push(c.user_id());
+            sink.push(&[c.user_name_len]);
+            sink.push(c.user_name());
+            sink.push(&[c.user_display_len]);
+            sink.push(c.user_display());
+            sink.push(&[c.cred_blob_len]);
+            sink.push(c.cred_blob());
+        }
+        sink.push(&self.large_blob_len.to_be_bytes());
+        sink.push(self.large_blob());
+    }
+
     /// Serialize and atomically commit to `storage`.
     pub fn commit<S: Storage>(&self, storage: &mut S) -> Result<(), StorageError> {
         let total = self.serialized_len();
@@ -306,42 +398,8 @@ impl State {
         }
         storage.begin_commit(total)?;
         let mut sink = PageSink::new(storage);
-        let r = (|| -> Result<(), StorageError> {
-            sink.push(&STATE_MAGIC)?;
-            sink.push(&self.device_key)?;
-            sink.push(&[u8::from(self.pin_set), self.pin_retries, self.uv_mode])?;
-            sink.push(&self.next_seq.to_be_bytes())?;
-            sink.push(&[self.cred_count as u8])?;
-            let cfg = (u8::from(self.force_pin_change)) | (u8::from(self.always_uv) << 1);
-            sink.push(&[self.min_pin_length, self.pin_len_codepoints, cfg])?;
-            sink.push(&self.global_sign_count.to_be_bytes())?;
-            sink.push(&[self.min_pin_length_rp_count])?;
-            for h in self.min_pin_length_rp_hashes() {
-                sink.push(h)?;
-            }
-            if self.pin_set {
-                sink.push(&self.pin_hash)?;
-            }
-            for c in &self.creds[..self.cred_count] {
-                sink.push(&c.cred_id)?;
-                sink.push(&c.rp_id_hash)?;
-                sink.push(&c.private_key)?;
-                sink.push(&c.sign_count.to_be_bytes())?;
-                sink.push(&c.seq.to_be_bytes())?;
-                sink.push(&[c.flags])?;
-                sink.push(&[c.user_id_len])?;
-                sink.push(c.user_id())?;
-                sink.push(&[c.user_name_len])?;
-                sink.push(c.user_name())?;
-                sink.push(&[c.user_display_len])?;
-                sink.push(c.user_display())?;
-                sink.push(&[c.cred_blob_len])?;
-                sink.push(c.cred_blob())?;
-            }
-            sink.push(&self.large_blob_len.to_be_bytes())?;
-            sink.push(self.large_blob())?;
-            sink.finish()
-        })();
+        self.emit(&mut sink);
+        let r = sink.finish();
         match r {
             Ok(()) => storage.finish_commit(),
             Err(e) => {
@@ -367,6 +425,9 @@ impl State {
         if magic != STATE_MAGIC {
             return Err(StorageError::Corrupt);
         }
+        let mut tmp4 = [0u8; 4];
+        rd.read_exact(&mut tmp4)?;
+        let epoch = u32::from_be_bytes(tmp4);
         let mut device_key = [0u8; 32];
         rd.read_exact(&mut device_key)?;
         let mut tmp2 = [0u8; 2];
@@ -386,7 +447,6 @@ impl State {
         if uv_mode > UV_MODE_INTERNAL_PIN {
             return Err(StorageError::Corrupt);
         }
-        let mut tmp4 = [0u8; 4];
         rd.read_exact(&mut tmp4)?;
         let next_seq = u32::from_be_bytes(tmp4);
         let mut tmp1 = [0u8; 1];
@@ -396,6 +456,7 @@ impl State {
             return Err(StorageError::Corrupt);
         }
         let mut state = Self::fresh();
+        state.epoch = epoch;
         state.device_key = device_key;
         state.pin_set = pin_set;
         state.pin_retries = pin_retries;
@@ -500,13 +561,27 @@ impl StoredCredential {
     }
 }
 
+/// Receives serialized state bytes.
+trait ByteSink {
+    fn push(&mut self, data: &[u8]);
+}
+
+/// Counts serialized bytes without touching storage.
+struct SizeSink(usize);
+
+impl ByteSink for SizeSink {
+    fn push(&mut self, data: &[u8]) {
+        self.0 += data.len();
+    }
+}
+
 /// Accumulates serialized state into `PAGE_SIZE` pages and hands them to `Storage`.
 struct PageSink<'a, S: Storage> {
     storage: &'a mut S,
     page: [u8; PAGE_SIZE],
     fill: usize,
     index: usize,
-    written: usize,
+    err: Option<StorageError>,
 }
 
 impl<'a, S: Storage> PageSink<'a, S> {
@@ -516,22 +591,8 @@ impl<'a, S: Storage> PageSink<'a, S> {
             page: [0; PAGE_SIZE],
             fill: 0,
             index: 0,
-            written: 0,
+            err: None,
         }
-    }
-
-    fn push(&mut self, mut data: &[u8]) -> Result<(), StorageError> {
-        while !data.is_empty() {
-            let n = core::cmp::min(PAGE_SIZE - self.fill, data.len());
-            self.page[self.fill..self.fill + n].copy_from_slice(&data[..n]);
-            self.fill += n;
-            self.written += n;
-            data = &data[n..];
-            if self.fill == PAGE_SIZE {
-                self.flush()?;
-            }
-        }
-        Ok(())
     }
 
     fn flush(&mut self) -> Result<(), StorageError> {
@@ -545,12 +606,30 @@ impl<'a, S: Storage> PageSink<'a, S> {
         self.storage.write_page(self.index, &self.page)?;
         self.index += 1;
         self.fill = 0;
-        self.page = [0; PAGE_SIZE];
         Ok(())
     }
 
     fn finish(mut self) -> Result<(), StorageError> {
-        self.flush()
+        match self.err.take() {
+            Some(e) => Err(e),
+            None => self.flush(),
+        }
+    }
+}
+
+impl<S: Storage> ByteSink for PageSink<'_, S> {
+    fn push(&mut self, mut data: &[u8]) {
+        while !data.is_empty() && self.err.is_none() {
+            let n = core::cmp::min(PAGE_SIZE - self.fill, data.len());
+            self.page[self.fill..self.fill + n].copy_from_slice(&data[..n]);
+            self.fill += n;
+            data = &data[n..];
+            if self.fill == PAGE_SIZE {
+                if let Err(e) = self.flush() {
+                    self.err = Some(e);
+                }
+            }
+        }
     }
 }
 
@@ -794,5 +873,101 @@ mod tests {
         // Truncation is detected.
         s.committed.truncate(s.committed.len() - 1);
         assert_eq!(State::load(&mut s).err(), Some(StorageError::Corrupt));
+    }
+
+    #[test]
+    fn hot_record_applies_only_to_matching_epoch() {
+        let mut st = State::fresh();
+        st.global_sign_count = 7;
+        st.pin_retries = 3;
+        st.epoch = 5;
+        let mut hot = st.hot_bytes();
+        // Same epoch applies both fields.
+        let mut loaded = State::fresh();
+        loaded.epoch = 5;
+        assert!(loaded.apply_hot(&hot));
+        assert_eq!(loaded.global_sign_count, 7);
+        assert_eq!(loaded.pin_retries, 3);
+
+        // Different epoch is rejected, leaving the snapshot baseline intact.
+        let mut stale = State::fresh();
+        stale.epoch = 4;
+        assert!(!stale.apply_hot(&hot));
+        assert_eq!(stale.global_sign_count, 0);
+        assert_eq!(stale.pin_retries, MAX_PIN_RETRIES);
+
+        // Out-of-range retry count is rejected even with a matching epoch.
+        hot[HOT_OFF_PIN_RETRIES] = MAX_PIN_RETRIES + 1;
+        let mut bad = State::fresh();
+        bad.epoch = 5;
+        assert!(!bad.apply_hot(&hot));
+        assert_eq!(bad.pin_retries, MAX_PIN_RETRIES);
+    }
+
+    #[test]
+    fn randomized_states_roundtrip_through_storage() {
+        let mut rng = 0x1234_5678_9ABC_DEF0u64;
+        let next = |rng: &mut u64| {
+            *rng = rng.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (*rng >> 33) as u32
+        };
+        for case in 0..48u32 {
+            let mut st = State::fresh();
+            st.epoch = next(&mut rng);
+            st.device_key = [next(&mut rng) as u8; 32];
+            st.pin_set = next(&mut rng) & 1 != 0;
+            st.pin_hash = [(next(&mut rng) as u8) ^ case as u8; PIN_HASH_LEN];
+            st.pin_retries = (next(&mut rng) % (MAX_PIN_RETRIES as u32 + 1)) as u8;
+            st.uv_mode = (next(&mut rng) & 1) as u8;
+            st.next_seq = next(&mut rng);
+            st.min_pin_length = 4 + (next(&mut rng) % 10) as u8;
+            st.pin_len_codepoints = (next(&mut rng) % 64) as u8;
+            st.force_pin_change = next(&mut rng) & 1 != 0;
+            st.always_uv = next(&mut rng) & 1 != 0;
+            st.global_sign_count = next(&mut rng);
+            let rp_count = (next(&mut rng) % (MAX_MIN_PIN_LENGTH_RP_IDS as u32 + 1)) as usize;
+            st.min_pin_length_rp_count = rp_count as u8;
+            for i in 0..rp_count {
+                for b in st.min_pin_length_rp_hashes[i].iter_mut() {
+                    *b = next(&mut rng) as u8;
+                }
+            }
+            let blob_len = LARGE_BLOB_MIN_LEN
+                + (next(&mut rng) % (LARGE_BLOB_MAX_LEN - LARGE_BLOB_MIN_LEN + 1) as u32) as usize;
+            st.large_blob_len = blob_len as u16;
+            for i in 0..blob_len {
+                st.large_blob[i] = next(&mut rng) as u8;
+            }
+            let cred_count = (next(&mut rng) % (MAX_CREDENTIALS as u32 + 1)) as usize;
+            st.cred_count = cred_count;
+            for i in 0..cred_count {
+                let c = &mut st.creds[i];
+                for b in c.cred_id.iter_mut() { *b = next(&mut rng) as u8; }
+                for b in c.rp_id_hash.iter_mut() { *b = next(&mut rng) as u8; }
+                for b in c.private_key.iter_mut() { *b = next(&mut rng) as u8; }
+                c.sign_count = next(&mut rng);
+                c.seq = next(&mut rng);
+                c.flags = (next(&mut rng) & 0x03) as u8;
+                c.user_id_len = (next(&mut rng) % (MAX_USER_ID_LEN as u32 + 1)) as u8;
+                for b in c.user_id.iter_mut() { *b = next(&mut rng) as u8; }
+                c.user_name_len = (next(&mut rng) % (MAX_USER_NAME_LEN as u32 + 1)) as u8;
+                for b in c.user_name.iter_mut() { *b = next(&mut rng) as u8; }
+                c.user_display_len = (next(&mut rng) % (MAX_USER_DISPLAY_NAME_LEN as u32 + 1)) as u8;
+                for b in c.user_display.iter_mut() { *b = next(&mut rng) as u8; }
+                c.cred_blob_len = (next(&mut rng) % (MAX_CRED_BLOB_LEN as u32 + 1)) as u8;
+                for b in c.cred_blob.iter_mut() { *b = next(&mut rng) as u8; }
+            }
+
+            let mut s = storage();
+            st.commit(&mut s).unwrap();
+            let bytes = s.committed.clone();
+            assert_eq!(bytes.len(), st.serialized_len());
+            assert!(bytes.len() <= MAX_STATE_LEN);
+            let loaded = State::load(&mut s).unwrap();
+            let mut s2 = storage();
+            loaded.commit(&mut s2).unwrap();
+            assert_eq!(s2.committed, bytes, "case {case} did not roundtrip");
+            assert_eq!(loaded.hot_bytes(), st.hot_bytes(), "hot mismatch in case {case}");
+        }
     }
 }

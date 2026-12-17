@@ -60,6 +60,7 @@ struct ExcludeId {
     len: u16,
 }
 
+    #[inline(never)]
 pub(crate) fn start<S: Storage, P: Platform>(
     auth: &mut Authenticator<S, P>,
     origin: Origin,
@@ -442,7 +443,7 @@ pub(crate) fn start<S: Storage, P: Platform>(
             Operation::MakeCredential,
             rp,
             user,
-            origin.transport,
+            origin.transport(),
         );
     }
     Ok(Outcome::Pending)
@@ -450,6 +451,7 @@ pub(crate) fn start<S: Storage, P: Platform>(
 
 /// Called once the user confirmed presence: emit a packed self-attestation,
 /// persist the credential and emit the makeCredential response.
+    #[inline(never)]
 pub(crate) fn finish<S: Storage, P: Platform>(
     auth: &mut Authenticator<S, P>,
     pm: PendingMakeCredential,
@@ -550,16 +552,12 @@ pub(crate) fn finish<S: Storage, P: Platform>(
         cred.user_display_len = pm.user_display_len;
         cred.user_display = pm.user_display;
 
-        let idx = auth.state.add_credential(cred).map_err(|_| CtapError::KeyStoreFull)?;
-        auth.state.next_seq = auth.state.next_seq.wrapping_add(1);
-        if let Err(e) = auth.state.commit(&mut auth.storage) {
-            auth.state.remove_credential(idx);
-            auth.state.next_seq = auth.state.next_seq.wrapping_sub(1);
-            return Err(e.as_ctap());
-        }
+        auth.state.add_credential(cred).map_err(|_| CtapError::KeyStoreFull)?;
+        let next_seq = auth.state.next_seq.wrapping_add(1);
+        auth.commit_state_changes(&mut |s| s.next_seq = next_seq)?;
     } else if key_new {
         // Only the freshly generated device key needs to be persisted.
-        auth.state.commit(&mut auth.storage).map_err(|e| e.as_ctap())?;
+        auth.commit_state_changes(&mut |_| {})?;
     }
     if pm.token_used {
         auth.pin_token_after_up();

@@ -1,8 +1,9 @@
 //! STM32F4 hardware bindings (ARM builds only).
 //!
 //! * [`HwFlash`] connects the generic [`crate::store::FlashStore`] to
-//!   `embassy-stm32`'s flash driver; bank 0 lives in sector 6 and bank 1 in
-//!   sector 7, so a bank erase maps to exactly one sector erase.
+//!   `embassy-stm32`'s flash driver; bank 0 lives in sector 5, bank 1 in
+//!   sector 6 and the hot region in sector 7, so each erase maps to exactly
+//!   one sector erase.
 //! * [`Entropy`] seeds a SHA-256 DRBG from the chip's 96-bit unique ID plus
 //!   boot-time timing jitter (the STM32F411 has no hardware TRNG).
 //! * [`usb`] holds the USB identifiers and the FIDO HID report descriptor.
@@ -13,7 +14,7 @@ use librekey_core::crypto::{Drbg, sha256};
 use librekey_core::error::StorageError;
 use librekey_store::{FLASH_PAGE_SIZE, PageFlash};
 
-use crate::store::{BANK_STRIDE, FLASH_BYTES, SECTOR_SIZE, STORE_OFFSET};
+use crate::store::{BANK_STRIDE, FLASH_BYTES, HOT_OFFSET, SECTOR_SIZE, STORE_OFFSET};
 
 /// Hardware flash access backed by `embassy-stm32`'s flash driver.
 pub struct HwFlash<'d> {
@@ -62,6 +63,10 @@ impl PageFlash for HwFlash<'_> {
 
     fn erase_size(&self) -> usize {
         SECTOR_SIZE
+    }
+
+    fn hot_offset(&self) -> usize {
+        HOT_OFFSET
     }
 }
 

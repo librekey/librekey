@@ -1,13 +1,14 @@
 //! Linker-script helper for the STM32F411 firmware.
 //!
-//! STM32F411 flash sectors 6 and 7 (the last 256 KiB) are reserved for the
-//! two credential-store banks (see `librekey-stm32f4::store`), so the firmware
-//! code region ends at 0x0804_0000.
+//! STM32F411 flash sectors 5, 6 and 7 (the last 384 KiB) are reserved for the
+//! two credential-store banks and the hot metadata region (see
+//! `librekey-stm32f4::store`), so the firmware code region ends at
+//! 0x0802_0000 (128 KiB).
 
 use std::path::PathBuf;
 
 fn main() {
-    let code_len = "256K";
+    let code_len = "128K";
     let ram_len = "128K";
 
     let template = std::fs::read_to_string("memory.x").expect("read memory.x");

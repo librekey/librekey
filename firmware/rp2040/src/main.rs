@@ -3,7 +3,7 @@
 //! Architecture (same core as CH32V203 / ESP32-C3 / STM32F411, ARM + RP USB):
 //!
 //! * `librekey-core` — CTAPHID + CTAP2 engine, hardware agnostic.
-//! * `librekey-rp` — chip layer: QSPI flash store driver (top 8 KiB of the
+//! * `librekey-rp` — chip layer: QSPI flash store driver (top 12 KiB of the
 //!   2 MiB flash, one 4 KiB erase sector per bank), UID/JEDEC/jitter-seeded
 //!   DRBG entropy and USB identity.
 //! * `librekey-board` — board abstraction (chip/storage/peripherals traits,
@@ -51,7 +51,7 @@ embassy_rp::bind_interrupts!(struct Irqs {
 async fn main(_spawner: Spawner) {
     let p = embassy_rp::init(Default::default());
 
-    // --- board: QSPI flash store (last 8 KiB) + entropy + button + LED ----
+    // --- board: QSPI flash store (last 12 KiB) + entropy + button + LED ---
     let board = Rp2040PicoBoard::new(Rp2040PicoPins {
         flash: p.FLASH,
         confirm: p.PIN_15,

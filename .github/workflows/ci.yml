@@ -1,0 +1,47 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  host-tests:
+    name: Host tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Run workspace tests (exclude ESP32 firmware)
+        run: cargo test --workspace --exclude librekey-fw-esp32
+
+  firmware-builds:
+    name: Firmware ${{ matrix.pkg }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - pkg: librekey-fw-ch32v203
+            target: riscv32imc-unknown-none-elf
+            args: ""
+          - pkg: librekey-fw-stm32f411
+            target: thumbv7em-none-eabihf
+            args: ""
+          - pkg: librekey-fw-rp2040
+            target: thumbv6m-none-eabi
+            args: ""
+          - pkg: librekey-fw-esp32
+            target: riscv32imc-unknown-none-elf
+            args: "--no-default-features --features esp32c3"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+      - name: Build release firmware
+        run: cargo build -p ${{ matrix.pkg }} --release --target ${{ matrix.target }} ${{ matrix.args }}

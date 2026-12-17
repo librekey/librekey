@@ -10,7 +10,7 @@
 use crate::ctap2;
 use crate::ctap2::get_assertion::{PendingGetAssertion, StatelessCredential};
 use crate::ctap2::make_credential::PendingMakeCredential;
-use crate::error::{CtapError, CtapResult};
+use crate::error::{CtapError, CtapResult, StorageError};
 use crate::platform::{
     PinBuffer, PinInput, PinPurpose, Platform, Prompt, TransportId, UserEvent,
 };
@@ -18,7 +18,7 @@ pub use crate::platform::Operation;
 use crate::state::{
     MAX_CREDENTIALS, MAX_PIN_RETRIES, State, UV_MODE_CLIENT_PIN, UV_MODE_INTERNAL_PIN,
 };
-use crate::storage::Storage;
+use crate::storage::{Storage, HOT_DATA_LEN};
 
 /// CTAPHID report size exchanged over USB HID interrupt endpoints.
 pub const HID_PACKET_SIZE: usize = 64;
@@ -149,12 +149,37 @@ pub(crate) struct AssertionSet {
     pub ext: crate::ctap2::get_assertion::AssertionExtensions,
 }
 
-/// Where a pending operation came from so the response goes back to the same
-/// transport / CTAPHID channel.
+/// Where an operation came from so responses go back to the same transport /
+/// CTAPHID channel. Local board-menu workflows use `Local` instead of a
+/// sentinel channel ID.
 #[derive(Clone, Copy)]
-pub(crate) struct Origin {
-    pub cid: u32,
-    pub transport: TransportId,
+pub(crate) enum Origin {
+    Host { transport: TransportId, cid: u32 },
+    Local,
+}
+
+impl Origin {
+    pub(crate) fn host(transport: TransportId, cid: u32) -> Self {
+        Self::Host { transport, cid }
+    }
+
+    /// Transport used for UI prompts; local menu work is shown on USB (the
+    /// only transport with a built-in UI on current boards).
+    pub(crate) fn transport(self) -> TransportId {
+        match self {
+            Self::Host { transport, .. } => transport,
+            Self::Local => TransportId::Usb,
+        }
+    }
+
+    pub(crate) fn is_local(self) -> bool {
+        matches!(self, Self::Local)
+    }
+
+    /// True when this origin is `transport`/`cid` (never true for `Local`).
+    pub(crate) fn matches_host(self, transport: TransportId, cid: u32) -> bool {
+        matches!(self, Self::Host { transport: t, cid: c } if t == transport && c == cid)
+    }
 }
 
 pub(crate) enum Pending {
@@ -262,6 +287,10 @@ pub struct Authenticator<S: Storage, P: Platform> {
     /// Set when authenticatorReset completed, consumed by the platform/firmware
     /// so transport-level state (BLE bonds, pairing) can be cleared too.
     reset_performed: bool,
+    /// True when the persisted snapshot failed to load. Protocol handling is
+    /// locked to getInfo/reset until an explicit reset clears the device, so a
+    /// corrupt snapshot is never silently replaced by fresh state.
+    pub(crate) state_corrupt: bool,
 }
 
 /// Minimum PIN length in Unicode code points (never below MIN_PIN_LEN).
@@ -279,9 +308,24 @@ fn transport_index(t: TransportId) -> usize {
 
 impl<S: Storage, P: Platform> Authenticator<S, P> {
     /// Create the authenticator, loading persisted state from `storage`.
-    /// Corrupt or unreadable state falls back to a fresh state.
+    ///
+    /// A missing snapshot (fresh device) yields fresh state. A corrupt or
+    /// unreadable snapshot puts the engine into a locked state
+    /// ([`Authenticator::is_state_corrupt`]): only `getInfo`, `reset`,
+    /// local factory reset and PIN-independent UI work continue, and no
+    /// commit may overwrite the damaged snapshot until the reset succeeds.
     pub fn new(mut storage: S, platform: P) -> Self {
-        let state = State::load(&mut storage).unwrap_or_else(|_| State::fresh());
+        let (mut state, state_corrupt) = match State::load(&mut storage) {
+            Ok(s) => (s, false),
+            Err(StorageError::Empty) => (State::fresh(), false),
+            Err(_) => (State::fresh(), true),
+        };
+        if !state_corrupt {
+            let mut hot = [0u8; HOT_DATA_LEN];
+            if storage.read_hot(&mut hot) {
+                state.apply_hot(&hot);
+            }
+        }
         Self {
             storage,
             platform,
@@ -299,7 +343,14 @@ impl<S: Storage, P: Platform> Authenticator<S, P> {
             cooldown_until_ms: [0; 3],
             wink_until_ms: 0,
             reset_performed: false,
+            state_corrupt,
         }
+    }
+
+    /// True when persisted state failed to load and the device is locked
+    /// until a reset. The firmware can surface this on the board UI.
+    pub fn is_state_corrupt(&self) -> bool {
+        self.state_corrupt
     }
 
     /// Generate and store the device secret used to wrap non-discoverable
@@ -345,9 +396,82 @@ impl<S: Storage, P: Platform> Authenticator<S, P> {
         &mut self.platform
     }
 
+    /// Persist the full state snapshot. Bumps the snapshot epoch so hot
+    /// records written for the previous snapshot are ignored after reboot.
+    #[inline(never)]
+    fn commit_full(&mut self) -> CtapResult<()> {
+        let epoch = self.state.epoch;
+        self.state.epoch = epoch.wrapping_add(1);
+        if let Err(e) = self.state.commit(&mut self.storage) {
+            self.state.epoch = epoch;
+            return Err(e.as_ctap());
+        }
+        Ok(())
+    }
+
     /// Persist the current state snapshot.
     pub fn commit_state(&mut self) -> CtapResult<()> {
-        self.state.commit(&mut self.storage).map_err(|e| e.as_ctap())
+        if self.state_corrupt {
+            return Err(CtapError::Processing);
+        }
+        self.commit_full()
+    }
+
+    /// Persist changes that touch only the hot fields (global signature
+    /// counter, PIN retries): a single small append instead of rewriting the
+    /// whole snapshot. Falls back to a full commit when the storage has no
+    /// hot region or its log is exhausted (folding the values into the new
+    /// snapshot and clearing the log afterwards).
+    pub(crate) fn persist_hot(&mut self) -> CtapResult<()> {
+        if self.state_corrupt {
+            return Err(CtapError::Processing);
+        }
+        if !self.storage.supports_hot() {
+            return self.commit_full();
+        }
+        match self.storage.write_hot(&self.state.hot_bytes()) {
+            Ok(()) => Ok(()),
+            Err(StorageError::Full) => {
+                self.commit_full()?;
+                // The snapshot now carries these values under a new epoch, so
+                // old hot records are unreachable; reclaim the region.
+                let _ = self.storage.clear_hot();
+                Ok(())
+            }
+            Err(e) => Err(e.as_ctap()),
+        }
+    }
+
+    /// Reload the committed snapshot and matching hot record, discarding
+    /// uncommitted in-memory changes.
+    pub(crate) fn reload_state(&mut self) {
+        if let Ok(mut s) = State::load(&mut self.storage) {
+            let mut hot = [0u8; HOT_DATA_LEN];
+            if self.storage.read_hot(&mut hot) {
+                s.apply_hot(&hot);
+            }
+            self.state = s;
+        }
+    }
+
+    /// Apply an infallible state mutation and persist the full snapshot. If
+    /// persistence fails, the in-memory state is restored from storage, so
+    /// callers never hand-roll field-by-field rollback.
+    pub(crate) fn commit_state_changes(
+        &mut self,
+        f: &mut dyn FnMut(&mut State),
+    ) -> CtapResult<()> {
+        if self.state_corrupt {
+            return Err(CtapError::Processing);
+        }
+        f(&mut self.state);
+        match self.commit_full() {
+            Ok(()) => Ok(()),
+            Err(e) => {
+                self.reload_state();
+                Err(e)
+            }
+        }
     }
 
     /// Select the UV entry mode and persist it.
@@ -356,16 +480,14 @@ impl<S: Storage, P: Platform> Authenticator<S, P> {
     /// * `true` — onboard PIN (`getInfo` advertises `uv=true`,
     ///   `clientPin=false`; `authenticatorClientPIN` is rejected).
     pub fn set_uv_mode(&mut self, internal_pin: bool) -> CtapResult<()> {
+        if self.state_corrupt {
+            return Err(CtapError::Processing);
+        }
         let mode = if internal_pin { UV_MODE_INTERNAL_PIN } else { UV_MODE_CLIENT_PIN };
         if self.state.uv_mode == mode {
             return Ok(());
         }
-        let old = self.state.uv_mode;
-        self.state.uv_mode = mode;
-        if let Err(e) = self.state.commit(&mut self.storage) {
-            self.state.uv_mode = old;
-            return Err(e.as_ctap());
-        }
+        self.commit_state_changes(&mut |s| s.uv_mode = mode)?;
         // Switching modes invalidates protocol-issued PIN tokens.
         self.clear_pin_token();
         Ok(())
@@ -497,6 +619,9 @@ impl<S: Storage, P: Platform> Authenticator<S, P> {
         if self.pending.is_some() {
             return Err(CtapError::OperationPending);
         }
+        if self.state_corrupt {
+            return Err(CtapError::Processing);
+        }
         if !self.state.uv_internal() {
             return Err(CtapError::UnsupportedOption);
         }
@@ -507,8 +632,7 @@ impl<S: Storage, P: Platform> Authenticator<S, P> {
             return Err(CtapError::PinBlocked);
         }
         self.local_change_result = None;
-        let origin = Origin { cid: 0, transport: TransportId::Usb };
-        self.enter_uv(origin, now_ms, PinStage::ChangeOld, UvResume::None);
+        self.enter_uv(Origin::Local, now_ms, PinStage::ChangeOld, UvResume::None);
         Ok(())
     }
 
@@ -574,7 +698,7 @@ impl<S: Storage, P: Platform> Authenticator<S, P> {
             PinStage::ChangeNew => PinPurpose::ChangeNew,
             PinStage::ChangeNewConfirm(_) => PinPurpose::ChangeNewConfirm,
         };
-        self.set_pin_prompt(purpose, origin.transport);
+        self.set_pin_prompt(purpose, origin.transport());
         self.pending = Some(Pending::Uv {
             origin,
             deadline_ms: now_ms + UP_TIMEOUT_MS,
@@ -601,6 +725,10 @@ impl<S: Storage, P: Platform> Authenticator<S, P> {
     // -- Outgoing messages --------------------------------------------------
 
     fn queue_tx(&mut self, origin: Origin, cmd: u8, payload: &[u8]) -> bool {
+        let Origin::Host { transport, cid } = origin else {
+            // Local board-menu work has no host request to answer.
+            return false;
+        };
         if payload.len() > MAX_TX {
             return false;
         }
@@ -609,8 +737,8 @@ impl<S: Storage, P: Platform> Authenticator<S, P> {
                 let mut data = [0u8; MAX_TX];
                 data[..payload.len()].copy_from_slice(payload);
                 *slot = Some(OutMsg {
-                    transport: origin.transport,
-                    cid: origin.cid,
+                    transport,
+                    cid,
                     cmd,
                     len: payload.len(),
                     data,
@@ -630,8 +758,7 @@ impl<S: Storage, P: Platform> Authenticator<S, P> {
     /// response whose payload is the single CTAP status byte, never a
     /// `CTAPHID_ERROR` packet (whose payload space is transport errors only).
     fn respond_ctap_error(&mut self, origin: Origin, error: CtapError) {
-        // cid == 0 marks local board-menu work with no host request to answer.
-        if origin.cid == 0 {
+        if origin.is_local() {
             return;
         }
         self.queue_tx(origin, hid_cmd::CBOR, &[error.code()]);
@@ -666,7 +793,7 @@ impl<S: Storage, P: Platform> Authenticator<S, P> {
         payload: &[u8],
         now_ms: u64,
     ) {
-        let origin = Origin { cid, transport };
+        let origin = Origin::host(transport, cid);
         match cmd {
             hid_cmd::CBOR => {
                 let mut out = [0u8; MAX_TX];
@@ -688,7 +815,7 @@ impl<S: Storage, P: Platform> Authenticator<S, P> {
                 // pending operation aborts it.
                 let matches = matches!(
                     self.pending.as_ref(),
-                    Some(p) if { let o = p.origin(); o.cid == cid && o.transport == transport }
+                    Some(p) if p.origin().matches_host(transport, cid)
                 );
                 if matches {
                     if let Some(p) = self.pending.take() {
@@ -746,7 +873,7 @@ impl<S: Storage, P: Platform> Authenticator<S, P> {
                 if let Some(p) = self.pending.take() {
                     let origin = p.origin();
                     self.clear_prompt();
-                    if matches!(p, Pending::Uv { .. }) && origin.cid == 0 {
+                    if matches!(p, Pending::Uv { .. }) && origin.is_local() {
                         self.local_change_result = Some(Err(CtapError::KeepaliveCancel));
                     } else {
                         self.respond_ctap_error(origin, CtapError::KeepaliveCancel);
@@ -799,7 +926,7 @@ impl<S: Storage, P: Platform> Authenticator<S, P> {
             None => return,
         }
         // Anti-hammering cooldown after repeated explicit denials.
-        let idx = transport_index(self.pending.as_ref().unwrap().origin().transport);
+        let idx = transport_index(self.pending.as_ref().unwrap().origin().transport());
         if now_ms < self.cooldown_until_ms[idx] {
             return;
         }
@@ -817,14 +944,14 @@ impl<S: Storage, P: Platform> Authenticator<S, P> {
         self.clear_prompt();
         if matches!(p, Pending::Uv { .. }) {
             // Denying during PIN entry aborts the command.
-            if origin.cid != 0 {
+            if !origin.is_local() {
                 self.respond_ctap_error(origin, CtapError::KeepaliveCancel);
             } else {
                 self.local_change_result = Some(Err(CtapError::KeepaliveCancel));
             }
             return;
         }
-        let idx = transport_index(origin.transport);
+        let idx = transport_index(origin.transport());
         self.deny_streak[idx] = self.deny_streak[idx].saturating_add(1);
         if self.deny_streak[idx] >= 3 {
             self.deny_streak[idx] = 0;
@@ -845,7 +972,7 @@ impl<S: Storage, P: Platform> Authenticator<S, P> {
         let pin = match input {
             PinInput::Cancel => {
                 self.clear_prompt();
-                if origin.cid != 0 {
+                if !origin.is_local() {
                     self.respond_ctap_error(origin, CtapError::KeepaliveCancel);
                 } else {
                     self.local_change_result = Some(Err(CtapError::KeepaliveCancel));
@@ -886,7 +1013,7 @@ impl<S: Storage, P: Platform> Authenticator<S, P> {
             }
             PinStage::SetFirst => {
                 let first = PinBuffer::new(pin.as_bytes()).unwrap();
-                self.set_pin_prompt(PinPurpose::ConfirmNew, origin.transport);
+                self.set_pin_prompt(PinPurpose::ConfirmNew, origin.transport());
                 self.pending = Some(Pending::Uv {
                     origin,
                     deadline_ms: now_ms + UP_TIMEOUT_MS,
@@ -905,7 +1032,7 @@ impl<S: Storage, P: Platform> Authenticator<S, P> {
                     self.resume_after_uv(origin, resume, now_ms);
                 } else {
                     // Mismatch: start over without consuming retries.
-                    self.set_pin_prompt(PinPurpose::SetFirst, origin.transport);
+                    self.set_pin_prompt(PinPurpose::SetFirst, origin.transport());
                     self.pending = Some(Pending::Uv {
                         origin,
                         deadline_ms: now_ms + UP_TIMEOUT_MS,
@@ -922,7 +1049,7 @@ impl<S: Storage, P: Platform> Authenticator<S, P> {
                         self.local_change_result = Some(Err(e));
                         return;
                     }
-                    self.set_pin_prompt(PinPurpose::ChangeNew, origin.transport);
+                    self.set_pin_prompt(PinPurpose::ChangeNew, origin.transport());
                     self.pending = Some(Pending::Uv {
                         origin,
                         deadline_ms: now_ms + UP_TIMEOUT_MS,
@@ -934,14 +1061,14 @@ impl<S: Storage, P: Platform> Authenticator<S, P> {
                     let err = self.pin_fail_persist();
                     self.clear_prompt();
                     self.local_change_result = Some(Err(err));
-                    if origin.cid != 0 {
+                    if !origin.is_local() {
                         self.respond_ctap_error(origin, err);
                     }
                 }
             }
             PinStage::ChangeNew => {
                 let first = PinBuffer::new(pin.as_bytes()).unwrap();
-                self.set_pin_prompt(PinPurpose::ChangeNewConfirm, origin.transport);
+                self.set_pin_prompt(PinPurpose::ChangeNewConfirm, origin.transport());
                 self.pending = Some(Pending::Uv {
                     origin,
                     deadline_ms: now_ms + UP_TIMEOUT_MS,
@@ -956,7 +1083,7 @@ impl<S: Storage, P: Platform> Authenticator<S, P> {
                     self.clear_prompt();
                     self.local_change_result = Some(r);
                 } else {
-                    self.set_pin_prompt(PinPurpose::ChangeNew, origin.transport);
+                    self.set_pin_prompt(PinPurpose::ChangeNew, origin.transport());
                     self.pending = Some(Pending::Uv {
                         origin,
                         deadline_ms: now_ms + UP_TIMEOUT_MS,
@@ -973,7 +1100,7 @@ impl<S: Storage, P: Platform> Authenticator<S, P> {
     /// local board-menu workflows record the error for the firmware to read.
     fn fail_pin_stage(&mut self, origin: Origin, error: CtapError) {
         self.clear_prompt();
-        if origin.cid == 0 {
+        if origin.is_local() {
             self.local_change_result = Some(Err(error));
         } else {
             self.respond_ctap_error(origin, error);
@@ -989,7 +1116,7 @@ impl<S: Storage, P: Platform> Authenticator<S, P> {
     fn pin_success_persist(&mut self) -> CtapResult<()> {
         if self.state.pin_retries != MAX_PIN_RETRIES {
             self.state.pin_retries = MAX_PIN_RETRIES;
-            self.state.commit(&mut self.storage).map_err(|e| e.as_ctap())?;
+            self.persist_hot()?;
         }
         Ok(())
     }
@@ -1001,7 +1128,7 @@ impl<S: Storage, P: Platform> Authenticator<S, P> {
     /// was recorded.
     fn pin_fail_persist(&mut self) -> CtapError {
         self.state.pin_retries = self.state.pin_retries.saturating_sub(1);
-        if self.state.commit(&mut self.storage).is_err() {
+        if self.persist_hot().is_err() {
             return CtapError::Processing;
         }
         if self.state.pin_retries == 0 {
@@ -1015,24 +1142,15 @@ impl<S: Storage, P: Platform> Authenticator<S, P> {
         if (pin.char_count() as usize) < auth_min_len(&self.state) {
             return Err(CtapError::PinPolicyViolation);
         }
-        let old_hash = self.state.pin_hash;
-        let old_set = self.state.pin_set;
-        let old_retries = self.state.pin_retries;
-        let old_len = self.state.pin_len_codepoints;
-        let old_force = self.state.force_pin_change;
-        self.state.pin_hash = crate::ctap2::client_pin::pin_hash(pin.as_bytes());
-        self.state.pin_set = true;
-        self.state.pin_retries = MAX_PIN_RETRIES;
-        self.state.pin_len_codepoints = pin.char_count();
-        self.state.force_pin_change = false;
-        if let Err(e) = self.state.commit(&mut self.storage) {
-            self.state.pin_hash = old_hash;
-            self.state.pin_set = old_set;
-            self.state.pin_retries = old_retries;
-            self.state.pin_len_codepoints = old_len;
-            self.state.force_pin_change = old_force;
-            return Err(e.as_ctap());
-        }
+        let new_hash = crate::ctap2::client_pin::pin_hash(pin.as_bytes());
+        let codepoints = pin.char_count();
+        self.commit_state_changes(&mut |s| {
+            s.pin_hash = new_hash;
+            s.pin_set = true;
+            s.pin_retries = MAX_PIN_RETRIES;
+            s.pin_len_codepoints = codepoints;
+            s.force_pin_change = false;
+        })?;
         self.clear_pin_token();
         Ok(())
     }
@@ -1062,7 +1180,7 @@ impl<S: Storage, P: Platform> Authenticator<S, P> {
                     Operation::MakeCredential,
                     rp,
                     user,
-                    origin.transport,
+                    origin.transport(),
                 );
             }
             UvResume::GetAssertion { set, up_req } => {
@@ -1081,7 +1199,7 @@ impl<S: Storage, P: Platform> Authenticator<S, P> {
                         Operation::GetAssertion,
                         rp,
                         None,
-                        origin.transport,
+                        origin.transport(),
                     );
                 } else {
                     let mut out = [0u8; MAX_TX];
@@ -1150,6 +1268,7 @@ impl<S: Storage, P: Platform> Authenticator<S, P> {
         self.large_blob_next_offset = 0;
         self.large_blob_expected_len = 0;
         self.deny_streak = [0; 3];
+        self.state_corrupt = false;
         Ok(())
     }
 }

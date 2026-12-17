@@ -32,6 +32,10 @@ pub enum BleControl {
     None,
     /// Advertisement state changed.
     Advertising(bool),
+    /// Persistent bonds were restored from flash at startup.
+    BondsLoaded {
+        count: u8,
+    },
     /// Link established; `bonded`/`encrypted` reflect the SMP state.
     Connected {
         bonded: bool,
@@ -50,6 +54,8 @@ pub enum BleControl {
     PairingComplete {
         slot: u8,
     },
+    /// Writing the bond store to flash failed (the bond only lives in RAM).
+    BondStoreFailed,
 }
 
 /// Transport-independent BLE backend.

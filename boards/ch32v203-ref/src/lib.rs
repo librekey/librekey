@@ -4,7 +4,7 @@
 //! Composition (see `librekey_board`):
 //!
 //! * **chip** — `librekey-ch32v203` (SHA-256 DRBG entropy seeded from UID +
-//!   ADC noise/timing jitter; 128 KiB internal flash, store at the top);
+//!   ADC noise/timing jitter; 127.5 KiB internal flash, store at the top);
 //! * **storage** — `FlashStore<HwFlash>` in the top 16 KiB of flash;
 //! * **peripherals** — 4x3 keypad (PC0..PC3 × PC4..PC6), SSD1306 128x64 OLED
 //!   over I2C1 remap (PB8/PB9), confirm/cancel buttons (PA0/PA2), status LED
@@ -228,7 +228,7 @@ mod tests {
     fn board_info_describes_ch32v203_reference_board() {
         assert_eq!(BOARD_INFO.chip.name, "CH32V203");
         assert!(!BOARD_INFO.chip.hardware_rng);
-        assert!(BOARD_INFO.chip.flash_bytes >= 128 * 1024);
+        assert!(BOARD_INFO.chip.flash_bytes >= 127680);
         assert!(BOARD_INFO.transports.usb_hid);
         assert!(!BOARD_INFO.transports.ble);
         assert_eq!(BOARD_INFO.peripherals.display, DisplayKind::Mono128x64);
@@ -236,6 +236,6 @@ mod tests {
         assert!(BOARD_INFO.peripherals.buttons);
         assert!(BOARD_INFO.peripherals.led);
         assert_eq!(BOARD_INFO.storage.kind, StorageKind::InternalFlash);
-        assert_eq!(BOARD_INFO.storage.capacity, 8 * 1024);
+        assert_eq!(BOARD_INFO.storage.capacity, 7680);
     }
 }

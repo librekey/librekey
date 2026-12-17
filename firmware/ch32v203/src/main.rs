@@ -9,7 +9,7 @@
 //! * `librekey-board` — board abstraction (chip/storage/peripherals traits,
 //!   board platforms, board metadata).
 //! * `librekey-board-ch32v203-ref` — the CH32V203 reference board: flash
-//!   credential store (top 8 KiB of flash), entropy seeded from ADC noise on
+//!   credential store (top 7.5 KiB of flash), entropy seeded from ADC noise on
 //!   PA1, 4x3 keypad (PC0..PC3 × PC4..PC6), confirm/cancel buttons (PA0/PA2),
 //!   SSD1306 OLED on I2C1 (PB8/PB9) and status LED (PC13).
 //! * This crate only adds the transport: USB HID (FIDO usage page 0xF1D0,

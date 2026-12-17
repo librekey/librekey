@@ -126,6 +126,7 @@ pub enum BoardInitError {
 
 #[cfg(target_arch = "riscv32")]
 mod board {
+    use core::cell::RefCell;
     use esp_hal::Async;
     use esp_hal::Blocking;
     use esp_hal::flash::Flash;
@@ -135,13 +136,17 @@ mod board {
     use embassy_time::{Duration, Instant, Timer};
     use static_cell::StaticCell;
 
-    use esp_bootloader_esp_idf::partitions::{PartitionType, read_partition_table};
+    use esp_bootloader_esp_idf::partitions::{
+        FlashRegion, PartitionType, read_partition_table,
+    };
 
     use librekey_board::{
         Board, BoardInfo, ButtonPlatform, Buttons, NoFingerprint, RandomSource,
     };
     use librekey_esp32::hw::{Entropy, HwFlash};
-    use librekey_esp32::store::{FlashStore, STORE_BYTES};
+    use librekey_esp32::store::{
+        BOND_OFFSET, FlashStore, SECTOR_SIZE, STORE_BYTES,
+    };
 
     use crate::{BOARD_INFO, BoardInitError};
 
@@ -150,6 +155,11 @@ mod board {
     /// Flash driver kept in static storage so the store's `FlashRegion` can be
     /// `'static` (the credential store lives for the whole program).
     static FLASH: StaticCell<Flash<'static, Blocking>> = StaticCell::new();
+    /// One `FlashRegion` for the `storage` partition, shared by the credential
+    /// store (first 12 KiB) and the BLE bond log (last 4 KiB) through
+    /// separate [`HwFlash`] base-offset views.
+    static SHARED_REGION: StaticCell<RefCell<FlashRegion<'static, 'static>>> =
+        StaticCell::new();
 
     /// Board entropy source: newtype wrapper around the chip's hardware RNG
     /// so the board crate can implement [`RandomSource`] for it.
@@ -310,18 +320,28 @@ mod board {
         pub timg0: esp_hal::peripherals::TIMG0<'static>,
     }
 
+    /// Credential store type used by the ESP32 devkit board.
+    pub type Esp32Storage = FlashStore<HwFlash>;
+    /// Platform type used by the ESP32 devkit board.
+    pub type Esp32Platform<'d> = ButtonPlatform<BoardEntropy, BootButton<'d>, NoFingerprint>;
+    /// Console type used by the ESP32 devkit board.
+    pub type Esp32Console<'d> = Console<'d>;
+
     /// Concrete board: credential store, BOOT-button platform and console.
     pub struct Esp32DevkitBoard<'d> {
-        storage: FlashStore<HwFlash<'static, 'static>>,
-        platform: ButtonPlatform<BoardEntropy, BootButton<'d>, NoFingerprint>,
+        storage: Esp32Storage,
+        platform: Esp32Platform<'d>,
         console: Console<'d>,
+        bond_flash: HwFlash,
     }
 
     /// What the firmware loop needs after board bring-up.
     pub struct BoardParts<'d> {
-        pub storage: FlashStore<HwFlash<'static, 'static>>,
-        pub platform: ButtonPlatform<BoardEntropy, BootButton<'d>, NoFingerprint>,
+        pub storage: Esp32Storage,
+        pub platform: Esp32Platform<'d>,
         pub console: Console<'d>,
+        /// Flash view of the 4 KiB BLE bond sector (spare tail of `storage`).
+        pub bond_flash: HwFlash,
     }
 
     impl<'d> Esp32DevkitBoard<'d> {
@@ -342,10 +362,13 @@ mod board {
                     .ok_or(BoardInitError::MissingStorage)?
             };
             let region = entry.as_flash_region(flash).map_err(|_| BoardInitError::StorageRegion)?;
-            if region.capacity() < STORE_BYTES {
+            if region.capacity() < STORE_BYTES + SECTOR_SIZE {
                 return Err(BoardInitError::StorageTooSmall);
             }
-            let storage = FlashStore::new(HwFlash::new(region));
+            let shared: &'static RefCell<FlashRegion<'static, 'static>> =
+                SHARED_REGION.init(RefCell::new(region));
+            let storage = FlashStore::new(HwFlash::new(shared, 0));
+            let bond_flash = HwFlash::new(shared, BOND_OFFSET);
 
             // --- per-chip console + BOOT pin ---------------------------------
             #[cfg(feature = "esp32c2")]
@@ -382,13 +405,13 @@ mod board {
             let platform = ButtonPlatform::new(BoardEntropy::new(), BootButton::new(boot_pin), NoFingerprint)
                 .with_transports(librekey_core::platform::TRANSPORT_BLE);
             let handles = BoardHandles { bt: peripherals.BT, timg0: peripherals.TIMG0 };
-            Ok((Self { storage, platform, console }, handles))
+            Ok((Self { storage, platform, console, bond_flash }, handles))
         }
     }
 
     impl<'d> Board for Esp32DevkitBoard<'d> {
-        type Storage = FlashStore<HwFlash<'static, 'static>>;
-        type Platform = ButtonPlatform<BoardEntropy, BootButton<'d>, NoFingerprint>;
+        type Storage = Esp32Storage;
+        type Platform = Esp32Platform<'d>;
 
         fn info(&self) -> &'static BoardInfo {
             &BOARD_INFO
@@ -403,13 +426,21 @@ mod board {
         /// Consume the board into the store, platform and console that the
         /// firmware loop drives.
         pub fn into_parts(self) -> BoardParts<'d> {
-            BoardParts { storage: self.storage, platform: self.platform, console: self.console }
+            BoardParts {
+                storage: self.storage,
+                platform: self.platform,
+                console: self.console,
+                bond_flash: self.bond_flash,
+            }
         }
     }
 }
 
 #[cfg(target_arch = "riscv32")]
-pub use board::{BoardHandles, BoardParts, BootButton, Console, Esp32DevkitBoard};
+pub use board::{
+    BoardHandles, BoardParts, BootButton, Console, Esp32Console, Esp32DevkitBoard, Esp32Platform,
+    Esp32Storage,
+};
 
 #[cfg(test)]
 mod tests {
@@ -427,6 +458,6 @@ mod tests {
         assert!(!BOARD_INFO.peripherals.led);
         assert!(BOARD_INFO.peripherals.console);
         assert_eq!(BOARD_INFO.storage.kind, StorageKind::InternalFlash);
-        assert_eq!(BOARD_INFO.storage.capacity, 8 * 1024);
+        assert_eq!(BOARD_INFO.storage.capacity, 12 * 1024);
     }
 }

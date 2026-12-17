@@ -8,7 +8,7 @@ trust model. Items marked "Done" are already implemented in code.
 
 **Current state**
 
-* The snapshot (`state.rs`, magic `LKS4`) is stored in plaintext. Resident
+* The snapshot (`state.rs`, magic `LKS5`) is stored in plaintext. Resident
   credential private keys, the device key (which wraps non-discoverable
   credential IDs), the PIN hash (`SHA-256(pin)[..16]`) and all metadata are
   directly readable from flash. Non-discoverable credentials are not in the
@@ -20,8 +20,12 @@ trust model. Items marked "Done" are already implemented in code.
 * There is no anti-rollback counter. Replaying an older snapshot (copied from
   the other bank or from a backup) can restore consumed PIN retries, resurrect
   deleted credentials or undo `authenticatorReset`.
-* `State::load` failures silently fall back to a fresh state
-  (`Authenticator::new`), which erases the user's credentials without warning.
+* **Done**: `State::load` failures no longer silently fall back to a fresh
+  state. `Authenticator::new` sets `state_corrupt`, only `getInfo` and
+  `authenticatorReset` (plus the local factory reset) are accepted, and all
+  other CTAP2 commands return `PROCESSING` until an explicit reset wipes the
+  state. The hot metadata record has its own per-page CRC32 and is ignored
+  when its snapshot epoch does not match.
 
 **Why not fixed in software alone**
 
@@ -76,14 +80,16 @@ rewrite the counter. Meaningful protection needs one of:
   `MAX_CREDENTIALS = 8` still caps discoverable credentials; a single assertion
   request returns at most one stateless candidate (the first matching wrapped
   ID in `allowList`).
-* Every assertion (stateless or resident) still bumps the global signature
-  counter, which rewrites the whole 3.4 KiB snapshot; the two-bank store erases
-  a whole bank (128 KiB sector on STM32F411) whenever the active bank fills.
-  Under frequent logins this is the dominant flash-wear and latency cost.
-* **Plan**: decouple the signature counter from the full snapshot (small
-  dedicated append-only counter region) so logins do not rewrite credentials;
-  store resident credentials encrypted with a key derived from the device
-  secret once read-out protection is enabled.
+* **Done**: the global signature counter and PIN retries are decoupled from
+  the full snapshot into an append-only hot-record log (12-byte record per
+  256-byte page, epoch-tagged). Assertions and failed PIN attempts append one
+  hot page instead of rewriting the 3.3 KiB snapshot / erasing a 128 KiB
+  sector; only when the log fills (16 pages default, 2 on CH32V203) does the
+  core fold it into a full snapshot commit and clear the hot region. Logins
+  therefore no longer dominate flash wear, though a full fold still erases one
+  bank sector periodically.
+* **Plan**: store resident credentials encrypted with a key derived from the
+  device secret once read-out protection is enabled.
 
 ## 4. Transport and pairing
 

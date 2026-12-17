@@ -5,9 +5,10 @@
 //!
 //! * **chip** — `librekey-stm32f4` (Cortex-M4F, UID + jitter seeded DRBG
 //!   entropy, 512 KiB flash);
-//! * **storage** — `FlashStore<HwFlash>`: bank 0 in flash sector 6
-//!   (`0x0804_0000`) and bank 1 in sector 7 (`0x0806_0000`), each 128 KiB
-//!   sector holding one 4 KiB logical bank at its start;
+//! * **storage** — `FlashStore<HwFlash>`: bank 0 in flash sector 5
+//!   (`0x0802_0000`), bank 1 in sector 6 (`0x0804_0000`) and the hot region
+//!   in sector 7 (`0x0806_0000`), each 128 KiB sector holding one logical
+//!   region at its start;
 //! * **peripherals** — KEY button on PA0 (active high, internal pull-down)
 //!   mapped to the single confirm button; status LED on PC13 (active low);
 //!   no display/keypad/fingerprint, so the board uses [`ButtonPlatform`]
@@ -236,6 +237,6 @@ mod tests {
         assert!(BOARD_INFO.peripherals.buttons);
         assert!(BOARD_INFO.peripherals.led);
         assert_eq!(BOARD_INFO.storage.kind, StorageKind::InternalFlash);
-        assert_eq!(BOARD_INFO.storage.capacity, 8 * 1024);
+        assert_eq!(BOARD_INFO.storage.capacity, 12 * 1024);
     }
 }
