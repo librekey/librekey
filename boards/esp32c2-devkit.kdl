@@ -1,0 +1,45 @@
+// Espressif ESP32-C2 devkit: no USB Serial/JTAG, console on UART0 GPIO20/19.
+schema-version 1
+
+board "esp32c2-devkit" {
+    name "LibreKey ESP32-C2 devkit"
+    chip "esp32c2"
+    target "riscv32imc-unknown-none-elf"
+
+    flash {
+        size "4mb"
+    }
+
+    transports {
+        ble
+    }
+
+    console {
+        uart0 {
+            tx 20
+            rx 19
+            baud 115200
+        }
+    }
+
+    button "boot" {
+        pin 9
+        active "low"
+    }
+
+    peripherals {
+        display "none"
+        keypad #false
+        fingerprint #false
+    }
+
+    storage {
+        partition "storage"
+        credential-bytes 12288
+        bond-bytes 4096
+    }
+
+    pairing {
+        io "just-works"
+    }
+}

@@ -38,10 +38,11 @@ Notes:
   the LuatOS CORE-ESP32-C3 classic board routes a CH343 USB-UART bridge to
   UART0. Output is mirrored to both. USB writes are flushed after every line
   with a 50 ms timeout so the 64-byte FIFO never holds back short log lines
-  and an absent USB host does not stall the loop. LuatOS CORE-ESP32-C3 also has no flash wiring on
-  GPIO12/13, so C3 images **must** be built/flashed with flash mode `dio`
-  (`just flash-esp32` and `just package` pass `--flash-mode dio`; QIO
-  boot-loops on that board).
+  and an absent USB host does not stall the loop. LuatOS CORE-ESP32-C3 has no
+  flash wiring on GPIO12/13, so that board profile sets `flash.mode "dio"`
+  in `boards/luatos-core-esp32c3.kdl`; `just flash-esp32`, `just
+  flash-esp32-chip esp32c3` and `scripts/package.sh` query the profile for the
+  flash mode (QIO boot-loops on that board).
 * **ESP32-C2** has no USB Serial/JTAG; the console is UART0 on GPIO20 (TX) /
   GPIO19 (RX) at 115200 8N1 (an external USB-UART bridge is needed on a bare
   module; C2 devkits include one). `esp-println/jtag-serial` is therefore not
@@ -54,6 +55,64 @@ Notes:
   peripheral) and **ESP32-P4** (RISC-V with USB 2.0 OTG but **no BLE radio**;
   it would need a USB-HID CTAPHID port instead of this BLE stack). The
   Xtensa ESP32/S2/S3 are outside this RISC-V family.
+
+## Board profiles (KDL)
+
+Hardware wiring is described by KDL v2 profiles in [`boards/*.kdl`](../boards)
+and parsed by `crates/librekey-board-config` (host crate + CLI, schema version
+1). The files are the single source of truth shared by the board crate's
+`build.rs`, the `justfile`, `scripts/package.sh` and host tools such as
+LibrePass.
+
+Current profiles:
+
+| Profile | Chip | Flash | Console | BOOT | LEDs | Notes |
+| --- | --- | --- | --- | --- | --- | --- |
+| `luatos-core-esp32c3` (C3 default) | `esp32c3` | 4 MiB, `dio` | USB Serial/JTAG GPIO19/18 + UART0 GPIO21/20 | GPIO9, active low | D4 GPIO12 heartbeat + D5 GPIO13 BLE status, active high | Just Works pairing, 12 KiB + 4 KiB storage |
+| `esp32c3-devkit` | `esp32c3` | 4 MiB, default mode | USB Serial/JTAG GPIO19/18 + UART0 GPIO21/20 | GPIO9 | none | optional via `ESP32C3_BOARD=esp32c3-devkit` |
+| `esp32c2-devkit` | `esp32c2` | 4 MiB | UART0 GPIO20/19 | GPIO9 | none | C2 has no USB Serial/JTAG |
+| `esp32c5-devkit` | `esp32c5` | 4 MiB | USB Serial/JTAG GPIO14/13 | GPIO28 | none | |
+| `esp32c6-devkit` | `esp32c6` | 8 MiB | USB Serial/JTAG GPIO13/12 | GPIO9 | none | |
+| `esp32c61-devkit` | `esp32c61` | 4 MiB | USB Serial/JTAG GPIO13/12 | GPIO9 | none | |
+| `esp32h2-devkit` | `esp32h2` | 4 MiB | USB Serial/JTAG GPIO27/26 | GPIO9 | none | |
+
+A profile declares `name`, `chip`, `target`, `flash { size; mode }`,
+`transports { ble; usb-hid }`, `console` (`usb-serial-jtag { dp; dm }` and/or
+`uart0 { tx; rx; baud }`), `button`, optional `led` entries with roles,
+`peripherals`, `storage` and `pairing { io }`. `librekey-board-config`
+validates the schema strictly: unknown nodes/fields are rejected, chip and
+target must match, GPIOs must not conflict, ESP32-C3 LEDs on GPIO12/13 require
+`flash.mode "dio"`, console support must match the chip (C2 UART0 only, C3
+USB + UART0, others USB only), and the current firmware only accepts
+`pairing.io "just-works"` (headless, no PIN).
+
+Selection and code generation:
+
+* Chip feature (`esp32c2/c3/c5/c6/c61/h2`) selects the MCU.
+* At most one `board-*` Cargo feature selects the profile (`board-<profile-id>`,
+  e.g. `board-luatos-core-esp32c3` or `board-esp32c3-devkit`). With no
+  `board-*` feature the chip default is used (`luatos-core-esp32c3` for C3,
+  `<chip>-devkit` otherwise). Enabling a board feature for another chip is a
+  build error.
+* `boards/esp32-devkit/build.rs` generates `OUT_DIR/board_gen.rs` containing
+  `BOARD_ID`, `BOARD_NAME`, `CHIP_NAME`, `FLASH_BYTES`, `BOARD_FLASH_MODE`,
+  `BOARD_BOOT_PIN`/`BOARD_BOOT_ACTIVE_LOW`, LED/console/storage/pairing
+  constants, `READY_BANNER`, `BOARD_INFO` and the pin macros used by
+  `Esp32DevkitBoard::new` (`board_console!`, `board_boot_pin!`, `board_leds!`).
+* Host tools query the same files:
+
+```sh
+just boards                                      # list profiles
+just board-check                                 # validate all boards/*.kdl
+just board-field luatos-core-esp32c3 flash.mode  # -> dio
+cargo run -q -p librekey-board-config -- field esp32c3-devkit chip
+ESP32C3_BOARD=esp32c3-devkit just build-esp32c3  # build the C3 devkit profile
+```
+
+To support a new board, add `boards/<id>.kdl`, add a `board-<id>` feature to
+`boards/esp32-devkit/Cargo.toml` and `firmware/esp32/Cargo.toml` (forwarding
+to the board crate), and run `just board-check`. Profiles without LEDs
+compile `StatusLeds::none()` as no-ops.
 
 ## Stack
 
@@ -124,17 +183,20 @@ chips/
                                 (BleBackend) + trouble-host runner task +
                                 DEVICE_NAME per chip
 boards/
-  esp32-devkit/      librekey-board-esp32-devkit (same chip features):
-                     Esp32DevkitBoard::new(peripherals) owns FLASH, reads the
-                     partition table, locates `storage`, builds the
-                     ButtonPlatform (per-chip BOOT pin) and Console (USB
-                     Serial/JTAG; C3 also mirrors to UART0 GPIO21/20; C2 is
-                     UART0 only), StatusLeds (C3 LuatOS board: D4 GPIO12 /
-                     D5 GPIO13 active high; no-op on other chips), and
-                     returns BoardHandles
-                     { bt, timg0 } so firmware main is chip-independent.
-                     Exposes BOARD_INFO, BOARD_NAME, READY_BANNER,
-                     BOARD_INIT errors, BootButton, Console.
+  *.kdl              KDL v2 board profiles (schema-version 1): chip, target,
+                     flash size/mode, transports, console pins, BOOT button,
+                     LEDs/roles, peripherals, storage, pairing IO. Parsed by
+                     crates/librekey-board-config and shared with justfile,
+                     package.sh and host tools.
+  esp32-devkit/      librekey-board-esp32-devkit (chip features + board-*
+                     features): build.rs generates OUT_DIR/board_gen.rs from
+                     the selected KDL profile (BOARD_ID, BOARD_INFO, flash
+                     mode, READY_BANNER, pin macros). Esp32DevkitBoard::new
+                     owns FLASH, reads the partition table, locates `storage`,
+                     builds the ButtonPlatform (profile BOOT pin/polarity),
+                     Console (profile transports), StatusLeds (profile LEDs or
+                     none) and returns BoardHandles { bt, timg0 } so firmware
+                     main is chip-independent.
 firmware/
   esp32/             librekey-fw-esp32 binary `librekey-esp32` (built +
                      copied per chip by justfile):
@@ -379,18 +441,23 @@ rustup target add riscv32imc-unknown-none-elf riscv32imac-unknown-none-elf
 cargo install espflash
 ```
 
-Per-chip build commands (from the workspace root):
+Per-chip build commands (from the workspace root). Without a `board-*`
+feature the chip default profile is used (`luatos-core-esp32c3` for C3,
+`<chip>-devkit` for the rest); pass `board-<id>` to pick another profile:
 
 ```sh
-# ESP32-C2 (RV32IMC, UART0 console)
+# ESP32-C2 (RV32IMC, UART0 console, esp32c2-devkit profile)
 cargo build -p librekey-fw-esp32 --release --target riscv32imc-unknown-none-elf \
-    --no-default-features --features esp32c2
-# ESP32-C3 (RV32IMC, USB Serial/JTAG + UART0 mirror; LuatOS needs DIO flash) — default feature
+    --no-default-features --features esp32c2,board-esp32c2-devkit
+# ESP32-C3 (RV32IMC, default profile luatos-core-esp32c3: DIO flash, LEDs)
 cargo build -p librekey-fw-esp32 --release --target riscv32imc-unknown-none-elf \
-    --no-default-features --features esp32c3
+    --no-default-features --features esp32c3,board-luatos-core-esp32c3
+# ESP32-C3 official devkit profile (no LEDs, default flash mode)
+cargo build -p librekey-fw-esp32 --release --target riscv32imc-unknown-none-elf \
+    --no-default-features --features esp32c3,board-esp32c3-devkit
 # ESP32-C5 / C6 / C61 / H2 (RV32IMAC, USB Serial/JTAG)
 cargo build -p librekey-fw-esp32 --release --target riscv32imac-unknown-none-elf \
-    --no-default-features --features esp32c6
+    --no-default-features --features esp32c6,board-esp32c6-devkit
 ```
 
 Cargo always writes `target/<target>/release/librekey-esp32`; the justfile
@@ -410,8 +477,9 @@ Flashing with `espflash` needs `--chip <chip>` matching the image and the
 shared partition table:
 
 ```sh
-# ESP32-C3 via justfile: --flash-mode dio is included; if the port is omitted
-# and exactly one /dev/cu.wchusbserial* (LuatOS CH343) exists it is used.
+# ESP32-C3 via justfile: --flash-mode is read from the selected KDL profile
+# (dio for luatos-core-esp32c3); if the port is omitted and exactly one
+# /dev/cu.wchusbserial* (LuatOS CH343) exists it is used.
 just flash-esp32
 just flash-esp32 /dev/cu.wchusbserialXXXX
 MONITOR=0 just flash-esp32        # flash only, skip the monitor (CI/automation)
@@ -431,7 +499,9 @@ espflash flash --monitor --chip esp32c6 --partition-table firmware/esp32/partiti
 
 `just package` builds all chips and, when `espflash` is installed, writes a
 merged image `librekey-<chip>-merged.bin` for each chip (bootloader +
-partitions + app), alongside the ELFs and `docs/esp32.md`.
+partitions + app), reading each chip's `flash.mode` from its KDL profile
+(`ESP32C3_BOARD=esp32c3-devkit` switches that lookup too), alongside the ELFs
+and `docs/esp32.md`.
 
 Console after boot (banner is per chip, e.g.):
 

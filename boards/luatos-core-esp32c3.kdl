@@ -1,0 +1,62 @@
+// LuatOS CORE-ESP32-C3 (ESP32-C3, 4 MiB flash, CH343 on UART0, D4/D5 LEDs).
+// GPIO12/13 are wired to LEDs and not to the flash: flash mode must stay DIO.
+schema-version 1
+
+board "luatos-core-esp32c3" {
+    name "LuatOS CORE-ESP32-C3"
+    chip "esp32c3"
+    target "riscv32imc-unknown-none-elf"
+
+    flash {
+        size "4mb"
+        mode "dio"
+    }
+
+    transports {
+        ble
+    }
+
+    console {
+        usb-serial-jtag {
+            dp 19
+            dm 18
+        }
+        uart0 {
+            tx 21
+            rx 20
+            baud 115200
+        }
+    }
+
+    button "boot" {
+        pin 9
+        active "low"
+    }
+
+    led "d4" {
+        pin 12
+        active "high"
+        role "heartbeat"
+    }
+    led "d5" {
+        pin 13
+        active "high"
+        role "ble-status"
+    }
+
+    peripherals {
+        display "none"
+        keypad #false
+        fingerprint #false
+    }
+
+    storage {
+        partition "storage"
+        credential-bytes 12288
+        bond-bytes 4096
+    }
+
+    pairing {
+        io "just-works"
+    }
+}

@@ -39,6 +39,25 @@ done
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$root"
 
+# Resolve the KDL board profile for a chip (same overrides as the justfile:
+# ESP32C3_BOARD, ESP32C6_BOARD, ...; defaults: C3 -> LuatOS, others -> devkit).
+chip_board() {
+    local chip="$1"
+    local upper var default_board
+    upper="$(printf '%s' "$chip" | tr '[:lower:]' '[:upper:]')"
+    var="${upper}_BOARD"
+    if [[ "$chip" == "esp32c3" ]]; then
+        default_board="luatos-core-esp32c3"
+    else
+        default_board="${chip}-devkit"
+    fi
+    printf '%s' "${!var:-$default_board}"
+}
+
+board_field() {
+    cargo run --quiet -p librekey-board-config -- field "$1" "$2"
+}
+
 inputs=("$ch32_elf" "$esp32_elf" "$partitions")
 [[ -n "$stm32_elf" ]] && inputs+=("$stm32_elf")
 [[ -n "$rp_elf" ]] && inputs+=("$rp_elf")
@@ -111,9 +130,12 @@ if command -v espflash >/dev/null 2>&1; then
         chip="${esp32_chips[$i]}"
         elf="${esp32_elfs[$i]}"
         merged="$stage/librekey-$chip-merged.bin"
+        board="$(chip_board "$chip")"
+        mode="$(board_field "$board" flash.mode)"
         flash_mode=()
-        # LuatOS CORE-ESP32-C3 leaves flash IO12/IO13 unconnected (DIO only).
-        if [[ "$chip" == "esp32c3" ]]; then flash_mode=(--flash-mode dio); fi
+        if [[ -n "$mode" && "$mode" != "default" ]]; then
+            flash_mode=(--flash-mode "$mode")
+        fi
         if espflash save-image --chip "$chip" "${flash_mode[@]}" --merge --partition-table "$partitions" \
             "$elf" "$merged"; then
             echo "$chip: wrote $(basename "$merged") via espflash"

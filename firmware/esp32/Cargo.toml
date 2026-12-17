@@ -11,6 +11,15 @@ path = "src/main.rs"
 
 [features]
 default = ["esp32c3"]
+# Optional board profile selection (boards/*.kdl). The chip feature also sets
+# a default board (esp32c3 -> luatos-core-esp32c3, others -> <chip>-devkit).
+board-luatos-core-esp32c3 = ["librekey-board-esp32-devkit/board-luatos-core-esp32c3"]
+board-esp32c3-devkit = ["librekey-board-esp32-devkit/board-esp32c3-devkit"]
+board-esp32c2-devkit = ["librekey-board-esp32-devkit/board-esp32c2-devkit"]
+board-esp32c5-devkit = ["librekey-board-esp32-devkit/board-esp32c5-devkit"]
+board-esp32c6-devkit = ["librekey-board-esp32-devkit/board-esp32c6-devkit"]
+board-esp32c61-devkit = ["librekey-board-esp32-devkit/board-esp32c61-devkit"]
+board-esp32h2-devkit = ["librekey-board-esp32-devkit/board-esp32h2-devkit"]
 esp32c2 = [
   "esp-hal/esp32c2",
   "esp-radio/esp32c2",

@@ -59,6 +59,9 @@ crates/
                      CBOR value tree, integration tests
   librekey-schematic/ Host tool: KDL v2 schematic definitions -> SVG, PNG via
                      headless Chrome (official `kdl` crate); renders docs/schematics
+  librekey-board-config/ Host+CLI crate: parses/validates KDL board profiles
+                     (boards/*.kdl), queries fields for scripts/host tools and
+                     generates Rust constants/macros for the ESP32 board crate
 chips/
   ch32v203/          CH32V203 chip layer: flash store shim (re-exports
                      librekey-store) and hardware bindings (ch32-hal flash,
@@ -75,17 +78,22 @@ chips/
                      of 2 MiB QSPI flash (one 4 KiB sector per bank/hot log), HwFlash
                      over embassy-rp, UID/JEDEC+jitter DRBG, USB IDs + HID desc
 boards/
+  *.kdl              KDL v2 board profiles (chip, target, flash size/mode,
+                     transports, console/BOOT/LED pins, storage, pairing IO);
+                     shared by the ESP32 board build.rs, justfile, package.sh
+                     and host tools (librekey-board-config CLI)
   ch32v203-ref/      CH32V203 reference board: Ch32v203RefPins/Board wiring
                      flash store, ADC-jitter entropy, 4x3 keypad PC0..PC6,
                      buttons PA0/PA2, SSD1306 OLED I2C1 PB8/PB9, LED PC13 and
                      a KeypadOledPlatform (onboard PIN, settings menu)
-  esp32-devkit/      ESP32 RISC-V devkit board (same chip features):
-                     partition lookup + 12 KiB `storage` FlashStore (16 KiB partition),
-                     BOARD_INFO/READY_BANNER per chip, per-chip BOOT pin
-                     ButtonPlatform (GPIO9, C5 GPIO28) and Console (USB
-                     Serial/JTAG on C5/C6/C61/H2; C3 USB Serial/JTAG + UART0
-                     GPIO21/20 mirror for LuatOS CH343 boards; UART0
-                     GPIO20/19 on C2)
+  esp32-devkit/      ESP32 RISC-V board crate (chip features + `board-*`
+                     profile features): build.rs generates BOARD_INFO/
+                     BOARD_FLASH_MODE/READY_BANNER and pin macros from the
+                     selected boards/*.kdl profile; owns partition lookup +
+                     12 KiB `storage` FlashStore (16 KiB partition), BOOT
+                     ButtonPlatform, Console and optional StatusLeds (default
+                     C3 profile is luatos-core-esp32c3: DIO flash, USB + UART0
+                     GPIO21/20, D4/D5 LEDs)
   stm32f411-blackpill/ STM32F411CEU6 Black Pill: FlashStore in sectors 5–7,
                      UID+jitter DRBG, KEY button PA0, LED PC13, ButtonPlatform
   rp2040-pico/       Raspberry Pi Pico: FlashStore in top 12 KiB, flash-UID
@@ -185,15 +193,16 @@ Everyday build / test / package / flash tasks are wrapped in a
 | `just doctor` | Check the installed Rust targets (`riscv32imc`, `riscv32imac`, `thumbv7em`, `thumbv6m`) and flashing/packaging tools (`probe-rs`, `wlink`, `espflash`) |
 | `just test` | Host tests (`cargo test --workspace --exclude librekey-fw-esp32`; add `CARGO_FLAGS=--offline` to go offline) |
 | `just build` / `build-ch32` / `build-esp32` / `build-esp32c3` | Build CH32V203 + ESP32-C3 release firmware ELFs (or one of them) |
-| `just build-esp32-all` / `build-esp32c2` / `build-esp32c5` / `build-esp32c6` / `build-esp32c61` / `build-esp32h2` | Build every ESP32 RISC-V chip firmware, or one chip alone |
+| `just build-esp32-all` / `build-esp32c2` / `build-esp32c5` / `build-esp32c6` / `build-esp32c61` / `build-esp32h2` | Build every ESP32 RISC-V chip firmware, or one chip alone (chip/target/board feature come from `boards/*.kdl`) |
+| `just boards` / `board-check` / `board-field <profile> <field>` | List KDL board profiles, validate all `boards/*.kdl`, or print one field (e.g. `flash.mode`) |
 | `just check-esp32-all` | `cargo check` the ESP32 chip layer for all six chips |
 | `just build-all` / `build-stm32` / `build-rp` | Build all nine firmwares, or the ARM STM32F411 / RP2040 firmware alone |
 | `just size` | Show ELF section sizes (uses `llvm-size` when available) |
 | `just package` | Build all firmwares and bundle `dist/librekey-<version>-<rev>.tar.gz` |
 | `just flash-ch32` | Flash CH32V203 with `probe-rs` (`--chip CH32V203RBT6`), then reset |
 | `just flash-ch32-wlink` | Flash CH32V203 with the ch32-rs `wlink` CLI (WCH-LinkE) |
-| `just flash-esp32 [port]` | Flash ESP32-C3 with `espflash` (`--chip esp32c3 --flash-mode dio`, required by LuatOS CORE-ESP32-C3) using `firmware/esp32/partitions.csv`, then monitor; auto-selects the single `/dev/cu.wchusbserial*` CH343 port, and `MONITOR=0` skips the monitor |
-| `just flash-esp32-chip <chip> [port]` | Flash + monitor another ESP32 RISC-V chip (`esp32c2/c5/c6/c61/h2`) with the matching `--chip` (also applies `--flash-mode dio` when `<chip>` is `esp32c3`) |
+| `just flash-esp32 [port]` | Flash ESP32-C3 with `espflash` using the selected KDL profile's `flash.mode` (`dio` for luatos-core-esp32c3) and `firmware/esp32/partitions.csv`, then monitor; auto-selects the single `/dev/cu.wchusbserial*` CH343 port, and `MONITOR=0` skips the monitor |
+| `just flash-esp32-chip <chip> [port]` | Flash + monitor another ESP32 RISC-V chip (`esp32c2/c5/c6/c61/h2`) with the matching `--chip`, passing `--flash-mode` only when that chip's KDL profile sets a non-default mode |
 | `just flash-stm32` | Flash STM32F411 with `probe-rs` over ST-Link/SWD (`--chip STM32F411CEUx`), then reset |
 | `just flash-rp` | Flash RP2040 with `probe-rs` over SWD (`--chip RP2040`), then reset |
 | `just monitor-esp32 [port]` | Attach the ESP32 serial monitor |
@@ -202,7 +211,10 @@ Everyday build / test / package / flash tasks are wrapped in a
 | `just clean` / `clean-dist` | Remove `target/` + `dist/`, or only `dist/` |
 
 Environment overrides: `CARGO_FLAGS="--offline"` is appended to every cargo
-call; `BAUD=921600` sets the ESP32 flashing baud rate.
+call; `BAUD=921600` sets the ESP32 flashing baud rate; `ESP32C3_BOARD=esp32c3-devkit`
+(and `ESP32C2_BOARD`, `ESP32C5_BOARD`, `ESP32C6_BOARD`, `ESP32C61_BOARD`,
+`ESP32H2_BOARD`) selects a KDL board profile for builds, flashing and packaging
+(defaults: `luatos-core-esp32c3` for C3, `<chip>-devkit` otherwise).
 
 `just package` produces `dist/librekey-<version>-<rev>/` with:
 
@@ -259,8 +271,11 @@ FIDO2 over BLE, exposed as a native GATT service (`0xFFFD`) by `esp-radio`'s
 BLE controller + `trouble-host`; USB Serial/JTAG (C3/C5/C6/C61/H2) or UART0
 (C2, and mirrored on C3 TX GPIO21 / RX GPIO20 for the LuatOS CORE-ESP32-C3
 CH343 USB-UART bridge) is a console for logs; BLE pairing uses Just Works
-(no PIN/passkey prompt, headless board). ESP32-C3 images require `--flash-mode dio` on LuatOS
-boards (GPIO12/13 are not wired to flash). On the LuatOS CORE-ESP32-C3 board
+(no PIN/passkey prompt, headless board). Hardware wiring (including the
+LuatOS CORE-ESP32-C3 `flash.mode "dio"`, since GPIO12/13 are LEDs rather than
+flash IO) comes from the KDL profile in `boards/luatos-core-esp32c3.kdl`; the
+`esp32c3-devkit` profile has no LEDs and leaves the flash mode at the chip
+default. On the LuatOS CORE-ESP32-C3 board
 those pins drive the active-high status LEDs: D4 (GPIO12) is a 1 Hz heartbeat,
 D5 (GPIO13) is off when idle, blinks at 2 Hz while advertising, is solid when
 a BLE host is connected, and blinks at 5 Hz during a pairing prompt.
@@ -284,10 +299,15 @@ cargo build -p librekey-fw-esp32 --release --target riscv32imc-unknown-none-elf 
 cargo build -p librekey-fw-esp32 --release --target riscv32imac-unknown-none-elf \
     --no-default-features --features esp32c6
 
-# Or use the justfile (copies each build to a chip-named ELF)
+# Or use the justfile (resolves chip/target/board feature from boards/*.kdl)
+just board-check                         # validate all KDL board profiles
+just board-field luatos-core-esp32c3 flash.mode  # -> dio
 just build-esp32-all
-just flash-esp32                         # C3, passes --flash-mode dio
+just flash-esp32                         # C3, --flash-mode from KDL (dio)
 just flash-esp32-chip esp32c6            # any other ESP32 RISC-V chip
+
+# Select the official C3 devkit profile (no status LEDs, default flash mode)
+ESP32C3_BOARD=esp32c3-devkit just build-esp32c3
 ```
 
 Stack: `esp-hal` 1.3 + `esp-radio` 1.0.0-rc.0 (`ble`) + `esp-rtos` 0.5 +

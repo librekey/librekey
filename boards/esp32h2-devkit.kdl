@@ -1,0 +1,44 @@
+// Espressif ESP32-H2 devkit: 4 MiB flash, USB Serial/JTAG on GPIO27/26.
+schema-version 1
+
+board "esp32h2-devkit" {
+    name "LibreKey ESP32-H2 devkit"
+    chip "esp32h2"
+    target "riscv32imac-unknown-none-elf"
+
+    flash {
+        size "4mb"
+    }
+
+    transports {
+        ble
+    }
+
+    console {
+        usb-serial-jtag {
+            dp 27
+            dm 26
+        }
+    }
+
+    button "boot" {
+        pin 9
+        active "low"
+    }
+
+    peripherals {
+        display "none"
+        keypad #false
+        fingerprint #false
+    }
+
+    storage {
+        partition "storage"
+        credential-bytes 12288
+        bond-bytes 4096
+    }
+
+    pairing {
+        io "just-works"
+    }
+}

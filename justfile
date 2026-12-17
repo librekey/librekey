@@ -19,10 +19,14 @@
 #   CARGO_FLAGS="--offline"   extra flags appended to every cargo invocation
 #   BAUD=921600               ESP32 flashing baud rate
 #   MONITOR=0                 flash ESP32 without opening the serial monitor
+#   ESP32C3_BOARD=...         C3 board profile (default: luatos-core-esp32c3)
+#   ESP32C2_BOARD=... etc.    other chip board profile (default: <chip>-devkit)
 #
-# ESP32-C3 flashes with --flash-mode dio (required by LuatOS CORE-ESP32-C3:
-# GPIO12/13 are not wired to the flash, so QIO boot-loops). C3 console output
-# is mirrored to both USB Serial/JTAG and UART0 GPIO21/20 (CH343 bridge).
+# Board hardware (chip, target, flash size/mode, console/BOOT/LED pins,
+# storage, pairing) is described by KDL profiles in boards/*.kdl and queried
+# through `librekey-board-config`. LuatOS CORE-ESP32-C3 sets flash mode "dio"
+# (GPIO12/13 are LEDs, not flash IO pins); its console is mirrored to USB
+# Serial/JTAG and UART0 GPIO21/20 (CH343 bridge).
 
 set shell := ["bash", "-euo", "pipefail", "-c"]
 
@@ -54,6 +58,13 @@ partitions := "firmware/esp32/partitions.csv"
 cargo_flags := env_var_or_default("CARGO_FLAGS", "")
 baud := env_var_or_default("BAUD", "")
 esp32_monitor := env_var_or_default("MONITOR", "1")
+esp32c3_board := env_var_or_default("ESP32C3_BOARD", "luatos-core-esp32c3")
+esp32c2_board := env_var_or_default("ESP32C2_BOARD", "esp32c2-devkit")
+esp32c5_board := env_var_or_default("ESP32C5_BOARD", "esp32c5-devkit")
+esp32c6_board := env_var_or_default("ESP32C6_BOARD", "esp32c6-devkit")
+esp32c61_board := env_var_or_default("ESP32C61_BOARD", "esp32c61-devkit")
+esp32h2_board := env_var_or_default("ESP32H2_BOARD", "esp32h2-devkit")
+board_config := "cargo run --quiet -p librekey-board-config"
 pcbcraft_bridge_dir := "../mcp/pcbcraft-mcp-bridge"
 pcbcraft_port := env_var_or_default("PCBCRAFT_PORT", "62921")
 pcbcraft_bridge_listen := env_var_or_default("PCBCRAFT_BRIDGE_LISTEN", "127.0.0.1:8787")
@@ -90,7 +101,7 @@ doctor:
     check wlink "CH32V203 alternative flasher (WCH-LinkE)" "cargo install wlink"
     check espflash "ESP32 flashing + merged image packaging" "cargo install espflash"
     echo
-    echo "Recipes: just build | just build-all | just test | just package | just flash-ch32 | just flash-esp32 | just flash-esp32-chip | just flash-stm32 | just flash-rp"
+    echo "Recipes: just build | just build-all | just test | just package | just boards | just board-check | just flash-ch32 | just flash-esp32 | just flash-esp32-chip | just flash-stm32 | just flash-rp"
     exit $status
 
 # Host tests (the ESP32 firmware is RISC-V no_main and excluded).
@@ -105,6 +116,17 @@ schematics:
 schematics-styles:
     cargo run --quiet -p librekey-schematic -- render docs/schematics/architecture-overview.kdl --themes all --out-dir docs/schematics/styles {{cargo_flags}}
     cargo run --quiet -p librekey-schematic -- render docs/schematics/ch32v203-ref-schematic.kdl --themes pinout,sketch,pixel --out-dir docs/schematics/styles {{cargo_flags}}
+
+# List and validate KDL board profiles in boards/*.kdl.
+boards:
+    cargo run --quiet -p librekey-board-config {{cargo_flags}} -- list
+
+board-check:
+    cargo run --quiet -p librekey-board-config {{cargo_flags}} -- check
+
+# Print KDL fields for a board profile: just board-field luatos-core-esp32c3 flash.mode
+board-field profile field:
+    cargo run --quiet -p librekey-board-config {{cargo_flags}} -- field "{{profile}}" "{{field}}"
 
 # Quick check of the ESP32 chip layer (ESP32-C3 default feature).
 check-esp32:
@@ -145,35 +167,39 @@ build-esp32: build-esp32c3
 # Build every ESP32 RISC-V family firmware (C2/C3/C5/C6/C61/H2).
 build-esp32-all: build-esp32c2 build-esp32c3 build-esp32c5 build-esp32c6 build-esp32c61 build-esp32h2
 
-# Build the ESP32-C2 firmware (RV32IMC, UART0 console, BOOT GPIO9).
+# Build one ESP32 firmware ELF using the KDL board profile for chip/target/feature.
+_esp32-build chip board dest:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    target="$({{board_config}} {{cargo_flags}} -- field "{{board}}" target)"
+    feature="$({{board_config}} {{cargo_flags}} -- field "{{board}}" feature)"
+    cargo build -p librekey-fw-esp32 --release --target "$target" \
+        --no-default-features --features "{{chip}},$feature" {{cargo_flags}}
+    cp "target/$target/release/librekey-esp32" "{{dest}}"
+
+# Build the ESP32-C2 firmware (KDL profile: esp32c2-devkit by default).
 build-esp32c2:
-    cargo build -p librekey-fw-esp32 --release --target {{target}} --no-default-features --features esp32c2 {{cargo_flags}}
-    cp "{{outdir}}/librekey-esp32" "{{esp32_c2_elf}}"
+    @just _esp32-build esp32c2 "{{esp32c2_board}}" "{{esp32_c2_elf}}"
 
-# Build the ESP32-C3 firmware (RV32IMC, USB Serial/JTAG console, BOOT GPIO9).
+# Build the ESP32-C3 firmware (KDL profile: luatos-core-esp32c3 by default).
 build-esp32c3:
-    cargo build -p librekey-fw-esp32 --release --target {{target}} --no-default-features --features esp32c3 {{cargo_flags}}
-    cp "{{outdir}}/librekey-esp32" "{{esp32_elf}}"
+    @just _esp32-build esp32c3 "{{esp32c3_board}}" "{{esp32_elf}}"
 
-# Build the ESP32-C5 firmware (RV32IMAC, USB Serial/JTAG console, BOOT GPIO28).
+# Build the ESP32-C5 firmware (KDL profile: esp32c5-devkit by default).
 build-esp32c5:
-    cargo build -p librekey-fw-esp32 --release --target {{riscv_imac_target}} --no-default-features --features esp32c5 {{cargo_flags}}
-    cp "{{imac_outdir}}/librekey-esp32" "{{esp32_c5_elf}}"
+    @just _esp32-build esp32c5 "{{esp32c5_board}}" "{{esp32_c5_elf}}"
 
-# Build the ESP32-C6 firmware (RV32IMAC, USB Serial/JTAG console, BOOT GPIO9).
+# Build the ESP32-C6 firmware (KDL profile: esp32c6-devkit by default).
 build-esp32c6:
-    cargo build -p librekey-fw-esp32 --release --target {{riscv_imac_target}} --no-default-features --features esp32c6 {{cargo_flags}}
-    cp "{{imac_outdir}}/librekey-esp32" "{{esp32_c6_elf}}"
+    @just _esp32-build esp32c6 "{{esp32c6_board}}" "{{esp32_c6_elf}}"
 
-# Build the ESP32-C61 firmware (RV32IMAC, USB Serial/JTAG console, BOOT GPIO9).
+# Build the ESP32-C61 firmware (KDL profile: esp32c61-devkit by default).
 build-esp32c61:
-    cargo build -p librekey-fw-esp32 --release --target {{riscv_imac_target}} --no-default-features --features esp32c61 {{cargo_flags}}
-    cp "{{imac_outdir}}/librekey-esp32" "{{esp32_c61_elf}}"
+    @just _esp32-build esp32c61 "{{esp32c61_board}}" "{{esp32_c61_elf}}"
 
-# Build the ESP32-H2 firmware (RV32IMAC, USB Serial/JTAG console, BOOT GPIO9).
+# Build the ESP32-H2 firmware (KDL profile: esp32h2-devkit by default).
 build-esp32h2:
-    cargo build -p librekey-fw-esp32 --release --target {{riscv_imac_target}} --no-default-features --features esp32h2 {{cargo_flags}}
-    cp "{{imac_outdir}}/librekey-esp32" "{{esp32_h2_elf}}"
+    @just _esp32-build esp32h2 "{{esp32h2_board}}" "{{esp32_h2_elf}}"
 
 # Run host tests and build all firmwares.
 ci: test build-all
@@ -228,10 +254,10 @@ flash-ch32-wlink: build-ch32
     fi
     exec wlink flash "{{ch32_elf}}"
 
-# Flash + monitor ESP32-C3 via espflash. DIO is mandatory for the LuatOS
-# CORE-ESP32-C3 (GPIO12/13 are not wired to flash). The CH343 port
-# (/dev/cu.wchusbserial*) is auto-selected when no port is given and exactly
-# one is present; MONITOR=0 flashes without opening the monitor.
+# Flash + monitor ESP32-C3 via espflash using the KDL board profile's flash
+# mode (LuatOS CORE-ESP32-C3: "dio"). The CH343 port (/dev/cu.wchusbserial*)
+# is auto-selected when no port is given and exactly one is present;
+# MONITOR=0 flashes without opening the monitor.
 # Optional port: just flash-esp32 /dev/cu.wchusbserialXXXX
 flash-esp32 port='': build-esp32
     #!/usr/bin/env bash
@@ -240,7 +266,12 @@ flash-esp32 port='': build-esp32
         echo "espflash not found. Install with: cargo install espflash" >&2
         exit 1
     fi
-    args=(flash --chip esp32c3 --flash-mode dio --partition-table "{{partitions}}")
+    board="{{esp32c3_board}}"
+    flash_mode="$({{board_config}} {{cargo_flags}} -- field "$board" flash.mode)"
+    args=(flash --chip esp32c3 --partition-table "{{partitions}}")
+    if [[ -n "$flash_mode" && "$flash_mode" != "default" ]]; then
+        args+=(--flash-mode "$flash_mode")
+    fi
     if [[ "{{esp32_monitor}}" == "1" ]]; then args+=(--monitor); fi
     if [[ -n "{{port}}" ]]; then
         args+=(-p "{{port}}")
@@ -249,7 +280,7 @@ flash-esp32 port='': build-esp32
         ports=(/dev/cu.wchusbserial*)
         if [[ ${#ports[@]} -eq 1 ]]; then
             args+=(-p "${ports[0]}")
-            echo "ESP32-C3: using LuatOS CH343 port ${ports[0]}" >&2
+            echo "ESP32-C3 ($board): using LuatOS CH343 port ${ports[0]}" >&2
         fi
     fi
     if [[ -n "{{baud}}" ]]; then args+=(--baud "{{baud}}"); fi
@@ -264,17 +295,19 @@ flash-esp32-chip chip port='': build-esp32-all
         exit 1
     fi
     case "{{chip}}" in
-        esp32c2) elf="{{esp32_c2_elf}}" ;;
-        esp32c3) elf="{{esp32_elf}}" ;;
-        esp32c5) elf="{{esp32_c5_elf}}" ;;
-        esp32c6) elf="{{esp32_c6_elf}}" ;;
-        esp32c61) elf="{{esp32_c61_elf}}" ;;
-        esp32h2) elf="{{esp32_h2_elf}}" ;;
+        esp32c2) elf="{{esp32_c2_elf}}"; board="{{esp32c2_board}}" ;;
+        esp32c3) elf="{{esp32_elf}}"; board="{{esp32c3_board}}" ;;
+        esp32c5) elf="{{esp32_c5_elf}}"; board="{{esp32c5_board}}" ;;
+        esp32c6) elf="{{esp32_c6_elf}}"; board="{{esp32c6_board}}" ;;
+        esp32c61) elf="{{esp32_c61_elf}}"; board="{{esp32c61_board}}" ;;
+        esp32h2) elf="{{esp32_h2_elf}}"; board="{{esp32h2_board}}" ;;
         *) echo "unknown chip {{chip}} (expected esp32c2/c3/c5/c6/c61/h2)" >&2; exit 2 ;;
     esac
+    flash_mode="$({{board_config}} {{cargo_flags}} -- field "$board" flash.mode)"
     args=(flash --monitor --chip "{{chip}}" --partition-table "{{partitions}}")
-    # LuatOS CORE-ESP32-C3 does not wire GPIO12/13 to flash: it must boot in DIO.
-    if [[ "{{chip}}" == "esp32c3" ]]; then args+=(--flash-mode dio); fi
+    if [[ -n "$flash_mode" && "$flash_mode" != "default" ]]; then
+        args+=(--flash-mode "$flash_mode")
+    fi
     if [[ -n "{{port}}" ]]; then args+=(-p "{{port}}"); fi
     if [[ -n "{{baud}}" ]]; then args+=(--baud "{{baud}}"); fi
     exec espflash "${args[@]}" "$elf"

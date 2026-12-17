@@ -131,12 +131,18 @@ wiring, not new logic:
 * `Board` trait: `type Storage`, `type Platform`, `info() -> &'static
   BoardInfo`, `into_router() -> (Storage, Platform)`.
 
-Concrete boards (`boards/*`) only wire pins and drivers:
+Concrete boards (`boards/*`) only wire pins and drivers. The ESP32 family
+decouples chip and board with KDL v2 profiles (`boards/*.kdl`) parsed by
+`crates/librekey-board-config`: a chip feature selects the MCU, an optional
+`board-*` feature selects the profile (defaults: `luatos-core-esp32c3` for C3,
+`<chip>-devkit` otherwise), `boards/esp32-devkit/build.rs` generates
+`board_gen.rs` (`BOARD_INFO`, flash mode, banner, pin macros), and the
+`justfile`/`scripts/package.sh`/host tools query the same files via the CLI.
 
 | Board crate | Chip crate | Wires | Board platform | Firmware |
 | --- | --- | --- | --- | --- |
 | `librekey-board-ch32v203-ref` | `librekey-ch32v203` (`ch32-hal`) | 128 KiB internal flash (7.5 KiB compact credential store at the top: 14-page banks + 2 hot pages), ADC-noise-seeded `Entropy`, 4×3 keypad PC0..PC3 × PC4..PC6, buttons PA0/PA2, SSD1306 OLED I2C1 PB8/PB9, LED PC13 | `KeypadOledPlatform` | `firmware/ch32v203` adds USB HID |
-| `librekey-board-esp32-devkit` | `librekey-esp32` (`esp-hal` 1.3, feature `esp32c2/c3/c5/c6/c61/h2`) | 12 KiB store in the 16 KiB `storage` flash partition (`FlashRegion`), hardware RNG, per-chip BOOT pin (GPIO9; GPIO28 on C5), console (USB Serial/JTAG on C3/C5/C6/C61/H2, UART0 GPIO21/20 mirrored on C3 for LuatOS boards, UART0 GPIO20/19 on C2), status LEDs D4 GPIO12/D5 GPIO13 on C3, per-chip `READY_BANNER`/`BOARD_INFO` | `ButtonPlatform` | `firmware/esp32` adds native BLE; `Esp32DevkitBoard::new(peripherals)` returns `BT`/`TIMG0` so main is chip-independent |
+| `librekey-board-esp32-devkit` | `librekey-esp32` (`esp-hal` 1.3, feature `esp32c2/c3/c5/c6/c61/h2` + `board-*` profiles) | 12 KiB store in the 16 KiB `storage` flash partition (`FlashRegion`, + 4 KiB BLE bond log), hardware RNG; wiring generated from `boards/*.kdl`: BOOT pin/polarity, console, optional status LEDs, flash mode, `BOARD_INFO`/`READY_BANNER` | `ButtonPlatform` | `firmware/esp32` adds native BLE; `Esp32DevkitBoard::new(peripherals)` returns `BT`/`TIMG0` so main is chip-independent |
 | `librekey-board-stm32f411-blackpill` | `librekey-stm32f4` (`embassy-stm32` 0.6) | 12 KiB logical store at the start of flash sectors 5/6/7 (two 128 KiB bank sectors + one 128 KiB hot-log sector), UID+jitter DRBG (`Entropy`), KEY button PA0, LED PC13 | `ButtonPlatform` | `firmware/stm32f411` adds USB OTG FS HID (PA11/PA12) |
 | `librekey-board-rp2040-pico` | `librekey-rp` (`embassy-rp` 0.10) | 12 KiB store in the top of the 2 MiB QSPI flash (three 4 KiB sectors: two banks + hot log), flash-UID+JEDEC+jitter DRBG (`Entropy`), confirm button GPIO15, LED GPIO25 | `ButtonPlatform` | `firmware/rp2040` adds USB device HID |
 

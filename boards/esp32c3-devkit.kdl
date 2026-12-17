@@ -1,0 +1,49 @@
+// Espressif ESP32-C3 devkit reference board: no status LEDs, default flash mode.
+schema-version 1
+
+board "esp32c3-devkit" {
+    name "LibreKey ESP32-C3 devkit"
+    chip "esp32c3"
+    target "riscv32imc-unknown-none-elf"
+
+    flash {
+        size "4mb"
+    }
+
+    transports {
+        ble
+    }
+
+    console {
+        usb-serial-jtag {
+            dp 19
+            dm 18
+        }
+        uart0 {
+            tx 21
+            rx 20
+            baud 115200
+        }
+    }
+
+    button "boot" {
+        pin 9
+        active "low"
+    }
+
+    peripherals {
+        display "none"
+        keypad #false
+        fingerprint #false
+    }
+
+    storage {
+        partition "storage"
+        credential-bytes 12288
+        bond-bytes 4096
+    }
+
+    pairing {
+        io "just-works"
+    }
+}

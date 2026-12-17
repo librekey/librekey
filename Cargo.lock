@@ -2084,6 +2084,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "librekey-board-config"
+version = "0.1.0"
+dependencies = [
+ "kdl",
+]
+
+[[package]]
 name = "librekey-board-esp32-devkit"
 version = "0.1.0"
 dependencies = [
@@ -2092,6 +2099,7 @@ dependencies = [
  "esp-bootloader-esp-idf",
  "esp-hal",
  "librekey-board",
+ "librekey-board-config",
  "librekey-core",
  "librekey-esp32",
  "static_cell",

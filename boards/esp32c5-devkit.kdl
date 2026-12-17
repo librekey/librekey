@@ -1,0 +1,44 @@
+// Espressif ESP32-C5 devkit: BOOT on GPIO28, USB Serial/JTAG on GPIO14/13.
+schema-version 1
+
+board "esp32c5-devkit" {
+    name "LibreKey ESP32-C5 devkit"
+    chip "esp32c5"
+    target "riscv32imac-unknown-none-elf"
+
+    flash {
+        size "4mb"
+    }
+
+    transports {
+        ble
+    }
+
+    console {
+        usb-serial-jtag {
+            dp 14
+            dm 13
+        }
+    }
+
+    button "boot" {
+        pin 28
+        active "low"
+    }
+
+    peripherals {
+        display "none"
+        keypad #false
+        fingerprint #false
+    }
+
+    storage {
+        partition "storage"
+        credential-bytes 12288
+        bond-bytes 4096
+    }
+
+    pairing {
+        io "just-works"
+    }
+}

@@ -349,3 +349,13 @@ just package            # 打包 9 个 ELF + 文档
 * **改动**：`chips/esp32/src/ble.rs` 将 SMP IO 能力设为 `IoCapabilities::NoInputNoOutput`（LE Secure Connections → Just Works，主机只确认配对，无 PIN）；`fidoControlPoint`/`fidoStatus`/`fidoServiceRevisionBitfield` 的 GATT 权限从 `authenticated` 降为 `encrypted`；`secure_link()` 改为 `encrypted && is_bonded_peer()`。`BleSecurityPolicy` 仍要求 `bonded && encrypted`；`PairingIo`/串口 6 位码输入代码保留给未来的带键盘板。
 * **安全权衡**：链路仍加密并绑定，但没有 MITM 认证；首次配对期间无法防御主动中间人。README、`docs/esp32.md`、`docs/security-limitations.md`、`docs/roadmap.md` 已同步说明。
 * **验证**：`librekey-ble` 30 项测试通过，C3 固件构建并烧录成功；待主机配对实测（应无 passkey 提示，直接配对成功）。
+
+
+## ESP32 开发板 KDL 硬件配置（2026-12-17）
+
+* **配置来源**：新增 `boards/*.kdl`（schema-version 1），描述 chip、target、flash size/mode、transports、console（USB Serial/JTAG / UART0）、BOOT 按键 pin/极性、LED pin/极性/角色、peripherals、storage 与 pairing io。新增宿主 crate/CLI `crates/librekey-board-config`，严格校验未知字段、chip/target 匹配、GPIO 冲突、C3 GPIO12/13 LED 必须 `flash.mode "dio"`、芯片与 console 组合以及当前仅支持 Just Works；CLI 提供 `list` / `check` / `field <profile> <field>`。
+* **板型清单**：`boards/luatos-core-esp32c3.kdl`（DIO、双控制台、D4/D5 LED，C3 默认）、`boards/esp32c3-devkit.kdl`（无 LED、默认 flash mode），以及 C2/C5/C6/C61/H2 的 `<chip>-devkit.kdl` 保持原引脚与 flash 容量。
+* **代码生成与板级**：`boards/esp32-devkit/build.rs` 根据 chip feature 与至多一个 `board-<id>` feature 选择 profile，生成 `OUT_DIR/board_gen.rs`（`BOARD_ID`/`BOARD_NAME`/`CHIP_NAME`/`FLASH_BYTES`/`BOARD_FLASH_MODE`/`BOARD_BOOT_PIN`/`BOARD_BOOT_ACTIVE_LOW`/`BOARD_LED_COUNT`/console/storage/pairing 常量/`READY_BANNER`/`BOARD_INFO` 以及 `board_console!`/`board_boot_pin!`/`board_leds!` 宏）。`boards/esp32-devkit` 去除按芯片硬编码的 `BOARD_NAME`/`BOARD_INFO`/引脚 cfg 分支；`BootButton` 支持 profile 极性，`StatusLeds::none()` 使无 LED 板型编译为空操作，LED 极性也由 KDL 驱动；ESP32 控制台构造器改为泛型引脚以匹配 KDL 生成。
+* **Cargo / 脚本**：根 workspace 注册 `librekey-board-config`；`boards/esp32-devkit` 与 `firmware/esp32` 新增 `board-*` features；`justfile` 新增 `boards`/`board-check`/`board-field`，ESP32 构建经 `_esp32-build` 从 KDL 读取 target/feature，`flash-esp32`/`flash-esp32-chip` 从 KDL 读取 `flash.mode`（不再按 chip 硬编码 DIO），支持 `ESP32C3_BOARD=esp32c3-devkit` 等覆盖；`scripts/package.sh` 合并镜像同样从 KDL 查询 flash mode。
+* **验证**：`librekey-board-config` 6 项单测 + 板级 crate 2 项单测通过（含 devkit profile）；`just board-check`、`just boards`、`just board-field` 通过；`just build-esp32-all` 六个芯片 release 构建通过，C3 默认与 `ESP32C3_BOARD=esp32c3-devkit` 均构建通过。
+* **待联调**：`librepass` 尚未改为读取 `boards/*.kdl`；ESP32-C3 Just Works 主机配对与 LibrePass 端到端联调仍待验证。

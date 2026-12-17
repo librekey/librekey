@@ -1,0 +1,44 @@
+// Espressif ESP32-C6 devkit: 8 MiB flash, USB Serial/JTAG on GPIO13/12.
+schema-version 1
+
+board "esp32c6-devkit" {
+    name "LibreKey ESP32-C6 devkit"
+    chip "esp32c6"
+    target "riscv32imac-unknown-none-elf"
+
+    flash {
+        size "8mb"
+    }
+
+    transports {
+        ble
+    }
+
+    console {
+        usb-serial-jtag {
+            dp 13
+            dm 12
+        }
+    }
+
+    button "boot" {
+        pin 9
+        active "low"
+    }
+
+    peripherals {
+        display "none"
+        keypad #false
+        fingerprint #false
+    }
+
+    storage {
+        partition "storage"
+        credential-bytes 12288
+        bond-bytes 4096
+    }
+
+    pairing {
+        io "just-works"
+    }
+}

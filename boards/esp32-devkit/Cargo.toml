@@ -7,6 +7,15 @@ description = "LibreKey board: Espressif ESP32 RISC-V devkit (flash storage part
 
 [features]
 default = ["esp32c3"]
+# Board profiles (KDL, boards/*.kdl). Without one, the chip default is used:
+# esp32c3 -> luatos-core-esp32c3, others -> <chip>-devkit.
+board-luatos-core-esp32c3 = []
+board-esp32c3-devkit = []
+board-esp32c2-devkit = []
+board-esp32c5-devkit = []
+board-esp32c6-devkit = []
+board-esp32c61-devkit = []
+board-esp32h2-devkit = []
 esp32c2 = [
   "librekey-esp32/esp32c2",
   "esp-hal/esp32c2",
@@ -37,6 +46,9 @@ esp32h2 = [
   "esp-hal/esp32h2",
   "esp-bootloader-esp-idf/esp32h2",
 ]
+
+[build-dependencies]
+librekey-board-config = { workspace = true }
 
 [dependencies]
 librekey-board = { workspace = true, default-features = false }
