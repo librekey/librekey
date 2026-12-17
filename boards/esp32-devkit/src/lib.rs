@@ -208,16 +208,32 @@ mod board {
         }
     }
 
+    /// How long a single console write may wait for the USB Serial/JTAG host.
+    /// The board may have no USB host at all (e.g. LuatOS CORE-ESP32-C3 uses
+    /// an external CH343 bridge on UART0), so USB output is best-effort.
+    #[cfg(not(feature = "esp32c2"))]
+    const USB_WRITE_TIMEOUT: Duration = Duration::from_millis(50);
+
+    /// Result of waiting for one byte on the console.
+    enum ConsoleRead {
+        Byte(u8),
+        Timeout,
+        Closed,
+    }
+
     /// Serial console: async log output and 6-digit Passkey Entry input for
     /// BLE pairing (`KeyboardOnly` I/O capability).
     ///
-    /// Chips with a USB Serial/JTAG controller (C3/C5/C6/C61/H2) use that USB
-    /// port; ESP32-C2 has no USB Serial/JTAG and uses UART0 instead.
+    /// ESP32-C2 has no USB Serial/JTAG and uses UART0 (GPIO20/19). ESP32-C3
+    /// drives **both** USB Serial/JTAG (D+ GPIO19 / D- GPIO18) and UART0
+    /// (TX GPIO21 / RX GPIO20): the stock devkit uses USB, while the LuatOS
+    /// CORE-ESP32-C3 classic board routes a CH343 bridge to GPIO21/20.
+    /// C5/C6/C61/H2 use USB Serial/JTAG only.
     pub struct Console<'d> {
         #[cfg(not(feature = "esp32c2"))]
-        serial: esp_hal::usb::usb_serial_jtag::UsbSerialJtag<'d, Async>,
-        #[cfg(feature = "esp32c2")]
-        serial: esp_hal::uart::Uart<'d, Async>,
+        usb: esp_hal::usb::usb_serial_jtag::UsbSerialJtag<'d, Async>,
+        #[cfg(any(feature = "esp32c2", feature = "esp32c3"))]
+        uart: esp_hal::uart::Uart<'d, Async>,
     }
 
     impl<'d> Console<'d> {
@@ -226,9 +242,9 @@ mod board {
             usb: esp_hal::peripherals::USB_DEVICE<'d>,
             dp: impl esp_hal::usb::usb_serial_jtag::UsbSerialJtagPin + 'd,
             dm: impl esp_hal::usb::usb_serial_jtag::UsbSerialJtagPin + 'd,
-        ) -> Result<Self, BoardInitError> {
+        ) -> Result<esp_hal::usb::usb_serial_jtag::UsbSerialJtag<'d, Async>, BoardInitError> {
             use esp_hal::usb::usb_serial_jtag::Config as SerialConfig;
-            let serial = esp_hal::usb::usb_serial_jtag::UsbSerialJtag::new(
+            let usb = esp_hal::usb::usb_serial_jtag::UsbSerialJtag::new(
                 usb,
                 dp,
                 dm,
@@ -236,77 +252,174 @@ mod board {
             )
             .map_err(|_| BoardInitError::Console)?
             .into_async();
-            Ok(Self { serial })
+            Ok(usb)
         }
 
-        #[cfg(feature = "esp32c2")]
+        #[cfg(any(feature = "esp32c2", feature = "esp32c3"))]
         fn new_uart(
             uart: esp_hal::peripherals::UART0<'d>,
-            tx: esp_hal::peripherals::GPIO20<'d>,
-            rx: esp_hal::peripherals::GPIO19<'d>,
-        ) -> Result<Self, BoardInitError> {
+            tx: impl esp_hal::gpio::OutputPin + 'd,
+            rx: impl esp_hal::gpio::InputPin + 'd,
+        ) -> Result<esp_hal::uart::Uart<'d, Async>, BoardInitError> {
             use esp_hal::uart::{Config as UartConfig, Uart};
-            let serial = Uart::new(uart, UartConfig::default())
+            let uart = Uart::new(uart, UartConfig::default())
                 .map_err(|_| BoardInitError::Console)?
                 .with_tx(tx)
                 .with_rx(rx)
                 .into_async();
-            Ok(Self { serial })
+            Ok(uart)
         }
 
-        /// Write raw bytes to the console (ignores a disconnected host).
+        #[cfg(feature = "esp32c2")]
+        fn new(
+            uart: esp_hal::peripherals::UART0<'d>,
+            tx: esp_hal::peripherals::GPIO20<'d>,
+            rx: esp_hal::peripherals::GPIO19<'d>,
+        ) -> Result<Self, BoardInitError> {
+            Ok(Self { uart: Self::new_uart(uart, tx, rx)? })
+        }
+
+        #[cfg(feature = "esp32c3")]
+        fn new(
+            usb: esp_hal::peripherals::USB_DEVICE<'d>,
+            dp: esp_hal::peripherals::GPIO19<'d>,
+            dm: esp_hal::peripherals::GPIO18<'d>,
+            uart: esp_hal::peripherals::UART0<'d>,
+            tx: esp_hal::peripherals::GPIO21<'d>,
+            rx: esp_hal::peripherals::GPIO20<'d>,
+        ) -> Result<Self, BoardInitError> {
+            Ok(Self {
+                usb: Self::new_usb(usb, dp, dm)?,
+                uart: Self::new_uart(uart, tx, rx)?,
+            })
+        }
+
+        #[cfg(not(any(feature = "esp32c2", feature = "esp32c3")))]
+        fn new(
+            usb: esp_hal::peripherals::USB_DEVICE<'d>,
+            dp: impl esp_hal::usb::usb_serial_jtag::UsbSerialJtagPin + 'd,
+            dm: impl esp_hal::usb::usb_serial_jtag::UsbSerialJtagPin + 'd,
+        ) -> Result<Self, BoardInitError> {
+            Ok(Self { usb: Self::new_usb(usb, dp, dm)? })
+        }
+
+        /// Best-effort write to a USB Serial/JTAG console: sends every byte
+        /// and flushes (short lines stay in the 64-byte FIFO otherwise), but
+        /// never blocks the device loop for more than [`USB_WRITE_TIMEOUT`]
+        /// when no USB host is attached.
+        #[cfg(not(feature = "esp32c2"))]
+        async fn write_usb(usb: &mut esp_hal::usb::usb_serial_jtag::UsbSerialJtag<'d, Async>, msg: &[u8]) {
+            let send = async {
+                let mut offset = 0;
+                while offset < msg.len() {
+                    match usb.write_async(&msg[offset..]).await {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => offset += n,
+                    }
+                }
+                let _ = usb.flush_async().await;
+            };
+            let _ = select(Timer::after(USB_WRITE_TIMEOUT), send).await;
+        }
+
+        /// Write raw bytes to every console transport on this board. UART0
+        /// goes first so a board without a USB host (LuatOS) logs immediately.
         pub async fn write(&mut self, msg: &[u8]) {
-            let _ = self.serial.write_async(msg).await;
+            #[cfg(any(feature = "esp32c2", feature = "esp32c3"))]
+            let _ = self.uart.write_async(msg).await;
+            #[cfg(not(feature = "esp32c2"))]
+            Self::write_usb(&mut self.usb, msg).await;
+        }
+
+        /// Wait for one input byte from any console transport until `deadline`.
+        async fn read_byte(&mut self, deadline: Instant) -> ConsoleRead {
+            let now = Instant::now();
+            if now >= deadline {
+                return ConsoleRead::Timeout;
+            }
+            let timeout = Timer::after(deadline - now);
+
+            #[cfg(feature = "esp32c3")]
+            {
+                let mut usb_byte = [0u8; 1];
+                let mut uart_byte = [0u8; 1];
+                let usb = &mut self.usb;
+                let uart = &mut self.uart;
+                match select(
+                    select(
+                        usb.read_async(&mut usb_byte),
+                        uart.read_async(&mut uart_byte),
+                    ),
+                    timeout,
+                )
+                .await
+                {
+                    Either::First(Either::First(Ok(1))) => ConsoleRead::Byte(usb_byte[0]),
+                    Either::First(Either::Second(Ok(1))) => ConsoleRead::Byte(uart_byte[0]),
+                    Either::First(_) => ConsoleRead::Closed,
+                    Either::Second(_) => ConsoleRead::Timeout,
+                }
+            }
+            #[cfg(feature = "esp32c2")]
+            {
+                let mut byte = [0u8; 1];
+                match select(timeout, self.uart.read_async(&mut byte)).await {
+                    Either::Second(Ok(1)) => ConsoleRead::Byte(byte[0]),
+                    Either::Second(_) => ConsoleRead::Closed,
+                    Either::First(_) => ConsoleRead::Timeout,
+                }
+            }
+            #[cfg(not(any(feature = "esp32c2", feature = "esp32c3")))]
+            {
+                let mut byte = [0u8; 1];
+                match select(timeout, self.usb.read_async(&mut byte)).await {
+                    Either::Second(Ok(1)) => ConsoleRead::Byte(byte[0]),
+                    Either::Second(_) => ConsoleRead::Closed,
+                    Either::First(_) => ConsoleRead::Timeout,
+                }
+            }
         }
 
         /// Ask the user to type the 6-digit Passkey Entry code on the serial
         /// console. Returns `None` on timeout (30 s) or if the console input
         /// stops.
         pub async fn prompt_passkey(&mut self) -> Option<u32> {
-            let serial = &mut self.serial;
-            let _ = serial.write_async(b"\r\nLibreKey: enter 6-digit pairing passkey: ").await;
+            self.write(b"\r\nLibreKey: enter 6-digit pairing passkey: ").await;
             let mut digits: u32 = 0;
             let mut count = 0u8;
             let deadline = Instant::now() + Duration::from_secs(30);
-            let mut byte = [0u8; 1];
             loop {
-                let now = Instant::now();
-                if now >= deadline {
-                    let _ = serial
-                        .write_async(b"\r\nLibreKey: passkey entry timed out\r\n")
-                        .await;
-                    return None;
-                }
-                match select(Timer::after(deadline - now), serial.read_async(&mut byte)).await {
-                    Either::Second(Ok(1)) => match byte[0] {
+                match self.read_byte(deadline).await {
+                    ConsoleRead::Byte(byte) => match byte {
                         b'0'..=b'9' if count < 6 => {
-                            digits = digits * 10 + (byte[0] - b'0') as u32;
+                            digits = digits * 10 + (byte - b'0') as u32;
                             count += 1;
-                            let _ = serial.write_async(&[byte[0]]).await;
+                            self.write(&[byte]).await;
                         }
                         b'\r' | b'\n' => {
                             if count == 6 {
-                                let _ = serial.write_async(b"\r\n").await;
+                                self.write(b"\r\n").await;
                                 return Some(digits);
                             }
                             // Incomplete entry: restart on the next digit.
                             digits = 0;
                             count = 0;
-                            let _ = serial.write_async(b"\r\nLibreKey: enter 6 digits: ").await;
+                            self.write(b"\r\nLibreKey: enter 6 digits: ").await;
                         }
                         0x7f | 0x08 => {
                             // Backspace
                             digits /= 10;
                             count = count.saturating_sub(1);
-                            let _ = serial.write_async(b"\x08 \x08").await;
+                            self.write(b"\x08 \x08").await;
                         }
                         _ => {}
                     },
-                    Either::Second(Ok(_)) => {}
-                    _ => {
-                        let _ = serial
-                            .write_async(b"\r\nLibreKey: passkey entry cancelled\r\n")
-                            .await;
+                    ConsoleRead::Timeout => {
+                        self.write(b"\r\nLibreKey: passkey entry timed out\r\n").await;
+                        return None;
+                    }
+                    ConsoleRead::Closed => {
+                        self.write(b"\r\nLibreKey: passkey entry cancelled\r\n").await;
                         return None;
                     }
                 }
@@ -373,32 +486,39 @@ mod board {
             // --- per-chip console + BOOT pin ---------------------------------
             #[cfg(feature = "esp32c2")]
             let (console, boot_pin) = {
-                let console = Console::new_uart(peripherals.UART0, peripherals.GPIO20, peripherals.GPIO19)?;
+                let console = Console::new(peripherals.UART0, peripherals.GPIO20, peripherals.GPIO19)?;
                 (console, peripherals.GPIO9)
             };
             #[cfg(feature = "esp32c3")]
             let (console, boot_pin) = {
-                let console = Console::new_usb(peripherals.USB_DEVICE, peripherals.GPIO19, peripherals.GPIO18)?;
+                let console = Console::new(
+                    peripherals.USB_DEVICE,
+                    peripherals.GPIO19,
+                    peripherals.GPIO18,
+                    peripherals.UART0,
+                    peripherals.GPIO21,
+                    peripherals.GPIO20,
+                )?;
                 (console, peripherals.GPIO9)
             };
             #[cfg(feature = "esp32c5")]
             let (console, boot_pin) = {
-                let console = Console::new_usb(peripherals.USB_DEVICE, peripherals.GPIO14, peripherals.GPIO13)?;
+                let console = Console::new(peripherals.USB_DEVICE, peripherals.GPIO14, peripherals.GPIO13)?;
                 (console, peripherals.GPIO28)
             };
             #[cfg(feature = "esp32c6")]
             let (console, boot_pin) = {
-                let console = Console::new_usb(peripherals.USB_DEVICE, peripherals.GPIO13, peripherals.GPIO12)?;
+                let console = Console::new(peripherals.USB_DEVICE, peripherals.GPIO13, peripherals.GPIO12)?;
                 (console, peripherals.GPIO9)
             };
             #[cfg(feature = "esp32c61")]
             let (console, boot_pin) = {
-                let console = Console::new_usb(peripherals.USB_DEVICE, peripherals.GPIO13, peripherals.GPIO12)?;
+                let console = Console::new(peripherals.USB_DEVICE, peripherals.GPIO13, peripherals.GPIO12)?;
                 (console, peripherals.GPIO9)
             };
             #[cfg(feature = "esp32h2")]
             let (console, boot_pin) = {
-                let console = Console::new_usb(peripherals.USB_DEVICE, peripherals.GPIO27, peripherals.GPIO26)?;
+                let console = Console::new(peripherals.USB_DEVICE, peripherals.GPIO27, peripherals.GPIO26)?;
                 (console, peripherals.GPIO9)
             };
 

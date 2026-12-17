@@ -28,7 +28,8 @@
 //!
 //! Try it on a devkit (docs/esp32.md):
 //!   cargo build -p librekey-fw-esp32 --release --target riscv32imc-unknown-none-elf --features esp32c3
-//!   espflash flash --monitor --chip esp32c3 --partition-table firmware/esp32/partitions.csv \
+//!   espflash flash --monitor --chip esp32c3 --flash-mode dio \
+//!       --partition-table firmware/esp32/partitions.csv \
 //!       target/riscv32imc-unknown-none-elf/release/librekey-esp32
 //! Press BOOT once to open the 60 s discovery window.
 

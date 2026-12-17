@@ -328,3 +328,9 @@ just package            # 打包 9 个 ELF + 文档
 * **配对与解绑流程**：`PairingComplete` 保存新 bond（同 peer 替换、满 8 个淘汰最旧）、与栈内绑定表对齐并上报真实槽位；写盘失败发送 `BleControl::BondStoreFailed`（串口 `LibreKey: BLE bond save failed`）；`BondLost` 不再误报 `Disconnected`；`reset`/`unbind_all` 清空栈、策略位图和持久化扇区，空闲未广播时也会立即处理 `UNBIND`。策略新增 `restore_bonds` / `set_bond_slot` 并在启动时恢复绑定位图。
 * **上位机兼容**：保持 librepass `parse_ble_line` 已解析的全部串口行不变，新增两行（`BLE bonds restored`、`BLE bond save failed`）属于未识别行（忽略不影响现有事件流）。
 * **验证**：`cargo test --workspace --exclude librekey-fw-esp32` 共 169 项通过；ESP32-C3 release 固件构建通过。真机配对/重启重连/复位解绑仍待与 librepass 联调验收。
+
+## ESP32-C3 LuatOS 适配：DIO 烧录与 UART0 控制台（2026-12-17）
+
+* **DIO 烧录参数**：LuatOS CORE-ESP32-C3 的 GPIO12/13 未接 flash，QIO 会无限重启。`just flash-esp32` 增加 `--flash-mode dio`，`just flash-esp32-chip` 在 chip 为 `esp32c3` 时同样追加，`scripts/package.sh` 的 C3 merged 镜像使用 `--flash-mode dio`；`docs/esp32.md`、`README.md` 与 `firmware/esp32/src/main.rs` 顶部命令同步。
+* **C3 双控制台**：`boards/esp32-devkit` 的 C3 `Console` 同时驱动 USB Serial/JTAG（GPIO19/18，官方 devkit）与 UART0（TX GPIO21 / RX GPIO20，LuatOS 板载 CH343），日志双路输出，Passkey Entry 从任意一路接收；USB 写入补齐 `flush_async`（此前短行会卡在 64 字节 FIFO 中不显示），并用 50 ms 超时避免无 USB 主机时阻塞主循环。C5/C6/C61/H2 的 USB 日志也补上 flush；C2 仍为 UART0。
+* **验证**：ESP32-C3（以及 C2/其余芯片）release 构建通过，固件代码无警告。`librepass` 的 `crates/librepass-hardware/src/flash.rs` 内置烧录路径目前仍用默认 flash mode，联调前需同样指定 `FlashMode::Dio`（C3）。

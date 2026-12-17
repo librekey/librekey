@@ -111,7 +111,10 @@ if command -v espflash >/dev/null 2>&1; then
         chip="${esp32_chips[$i]}"
         elf="${esp32_elfs[$i]}"
         merged="$stage/librekey-$chip-merged.bin"
-        if espflash save-image --chip "$chip" --merge --partition-table "$partitions" \
+        flash_mode=()
+        # LuatOS CORE-ESP32-C3 leaves flash IO12/IO13 unconnected (DIO only).
+        if [[ "$chip" == "esp32c3" ]]; then flash_mode=(--flash-mode dio); fi
+        if espflash save-image --chip "$chip" "${flash_mode[@]}" --merge --partition-table "$partitions" \
             "$elf" "$merged"; then
             echo "$chip: wrote $(basename "$merged") via espflash"
         else

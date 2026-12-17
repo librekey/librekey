@@ -19,7 +19,7 @@ firmware crate (`firmware/esp32`); the chip is selected by a Cargo feature
 | Feature | Chip | Core / target | SRAM | BLE | Reference devkit flash | Console | BOOT | BLE name |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `esp32c2` | ESP32-C2 (ESP8684) | RV32IMC · `riscv32imc-unknown-none-elf` | 272 KiB | 5.0 | 4 MiB | UART0 TX GPIO20 / RX GPIO19 | GPIO9 | `LibreKey-C2` |
-| `esp32c3` (default) | ESP32-C3 | RV32IMC · `riscv32imc-unknown-none-elf` | 400 KiB | 5.0 | 4 MiB | USB Serial/JTAG D+ GPIO19 / D− GPIO18 | GPIO9 | `LibreKey-C3` |
+| `esp32c3` (default) | ESP32-C3 | RV32IMC · `riscv32imc-unknown-none-elf` | 400 KiB | 5.0 | 4 MiB | USB Serial/JTAG D+ GPIO19 / D− GPIO18 **and** UART0 TX GPIO21 / RX GPIO20 | GPIO9 | `LibreKey-C3` |
 | `esp32c5` | ESP32-C5 | RV32IMAC · `riscv32imac-unknown-none-elf` | 400 KiB | 5.0 | 4 MiB | USB Serial/JTAG D+ GPIO14 / D− GPIO13 | GPIO28 | `LibreKey-C5` |
 | `esp32c6` | ESP32-C6 | RV32IMAC · `riscv32imac-unknown-none-elf` | 512 KiB | 5.3 | 8 MiB | USB Serial/JTAG D+ GPIO13 / D− GPIO12 | GPIO9 | `LibreKey-C6` |
 | `esp32c61` | ESP32-C61 | RV32IMAC · `riscv32imac-unknown-none-elf` | 400 KiB | 5.0 | 4 MiB | USB Serial/JTAG D+ GPIO13 / D− GPIO12 | GPIO9 | `LibreKey-C61` |
@@ -33,6 +33,16 @@ Notes:
 * **ESP32-C5** is the only variant whose BOOT button is **GPIO28** (every
   other chip uses GPIO9). Its console is on GPIO14/13, so it cannot share a
   C3 devkit image.
+* **ESP32-C3** drives both its USB Serial/JTAG controller and UART0
+  (TX GPIO21 / RX GPIO20) at 115200 8N1: the official devkit uses USB, while
+  the LuatOS CORE-ESP32-C3 classic board routes a CH343 USB-UART bridge to
+  UART0. Output is mirrored to both and passkey digits are accepted from
+  either. USB writes are flushed after every line with a 50 ms timeout so the
+  64-byte FIFO never holds back short log lines and an absent USB host does
+  not stall the loop. LuatOS CORE-ESP32-C3 also has no flash wiring on
+  GPIO12/13, so C3 images **must** be built/flashed with flash mode `dio`
+  (`just flash-esp32` and `just package` pass `--flash-mode dio`; QIO
+  boot-loops on that board).
 * **ESP32-C2** has no USB Serial/JTAG; the console is UART0 on GPIO20 (TX) /
   GPIO19 (RX) at 115200 8N1 (an external USB-UART bridge is needed on a bare
   module; C2 devkits include one). `esp-println/jtag-serial` is therefore not
@@ -119,7 +129,8 @@ boards/
                      Esp32DevkitBoard::new(peripherals) owns FLASH, reads the
                      partition table, locates `storage`, builds the
                      ButtonPlatform (per-chip BOOT pin) and Console (USB
-                     Serial/JTAG, or UART0 on C2), and returns BoardHandles
+                     Serial/JTAG; C3 also mirrors to UART0 GPIO21/20; C2 is
+                     UART0 only), and returns BoardHandles
                      { bt, timg0 } so firmware main is chip-independent.
                      Exposes BOARD_INFO, BOARD_NAME, READY_BANNER,
                      BOARD_INIT errors, BootButton, Console.
@@ -235,8 +246,9 @@ On the BLE link the host speaks the FIDO CTAP2-over-BLE framing
   2. The BLE task sends `BleControl::PairingPasskeyInput` to the main loop;
      the policy answers `PairingIo::KeyboardOnly`.
   3. The firmware prints `LibreKey: enter 6-digit pairing passkey:` on the
-     serial console (USB Serial/JTAG on C3/C5/C6/C61/H2 at its default
-     115200 8N1; UART0 GPIO20/19 on C2) and reads 6 digits + Enter
+     serial console (USB Serial/JTAG on C5/C6/C61/H2 and on C3 together
+     with UART0 GPIO21/20, all 115200 8N1; UART0 GPIO20/19 on C2) and reads
+     6 digits + Enter
      (backspace supported). 30 s timeout → `PairingIo::Reject` →
      `pass_key_cancel()`.
   4. `ble.pairing_passkey(code)` delivers the code (`PairingIo`
@@ -308,14 +320,17 @@ except a USB-UART bridge on bare C2 modules):
 | Chip | Console | BOOT / confirm | BLE antenna | On-board RGB LED (unused) |
 | --- | --- | --- | --- | --- |
 | ESP32-C2 | UART0 TX GPIO20 / RX GPIO19 | GPIO9 (active low, pull-up) | on-chip | GPIO8 (WS2812) |
-| ESP32-C3 | USB Serial/JTAG D+ GPIO19 / D− GPIO18 | GPIO9 | on-chip | GPIO8 (WS2812) |
+| ESP32-C3 | USB Serial/JTAG D+ GPIO19 / D− GPIO18 **+** UART0 TX GPIO21 / RX GPIO20 | GPIO9 | on-chip | GPIO8 (WS2812) |
 | ESP32-C5 | USB Serial/JTAG D+ GPIO14 / D− GPIO13 | **GPIO28** | on-chip | GPIO27 (WS2812) |
 | ESP32-C6 | USB Serial/JTAG D+ GPIO13 / D− GPIO12 | GPIO9 | on-chip | GPIO8 (WS2812) |
 | ESP32-C61 | USB Serial/JTAG D+ GPIO13 / D− GPIO12 | GPIO9 | on-chip | GPIO8 (WS2812) |
 | ESP32-H2 | USB Serial/JTAG D+ GPIO27 / D− GPIO26 | GPIO9 | on-chip | GPIO8 (WS2812) |
 
 Console serial settings: 115200 8N1. USB Serial/JTAG also carries the ROM
-bootloader/espflash link; UART0 on C2 is a plain UART.
+bootloader/espflash link; UART0 (C2, and the C3 mirror for LuatOS boards) is
+a plain UART. Every console line is flushed on USB Serial/JTAG, and C3 output
+is mirrored to UART0, so `just flash-esp32` (monitor) or a CH343 serial tool
+on the LuatOS board both show the banner and pairing prompts.
 
 ## Flash layout (`firmware/esp32/partitions.csv`)
 
@@ -356,7 +371,7 @@ Per-chip build commands (from the workspace root):
 # ESP32-C2 (RV32IMC, UART0 console)
 cargo build -p librekey-fw-esp32 --release --target riscv32imc-unknown-none-elf \
     --no-default-features --features esp32c2
-# ESP32-C3 (RV32IMC, USB Serial/JTAG) — default feature
+# ESP32-C3 (RV32IMC, USB Serial/JTAG + UART0 mirror; LuatOS needs DIO flash) — default feature
 cargo build -p librekey-fw-esp32 --release --target riscv32imc-unknown-none-elf \
     --no-default-features --features esp32c3
 # ESP32-C5 / C6 / C61 / H2 (RV32IMAC, USB Serial/JTAG)
@@ -388,7 +403,12 @@ just flash-esp32 /dev/tty.usbmodem1101
 just flash-esp32-chip esp32c6
 just flash-esp32-chip esp32c5 /dev/tty.usbmodem1101
 
-# Plain espflash equivalent
+# Plain espflash equivalent (ESP32-C3: --flash-mode dio is required for LuatOS)
+espflash flash --monitor --chip esp32c3 --flash-mode dio \
+    --partition-table firmware/esp32/partitions.csv \
+    target/riscv32imc-unknown-none-elf/release/librekey-esp32c3
+
+# Other chips (default flash mode)
 espflash flash --monitor --chip esp32c6 --partition-table firmware/esp32/partitions.csv \
     target/riscv32imac-unknown-none-elf/release/librekey-esp32c6
 ```
@@ -450,8 +470,11 @@ overflow at build time.
 
 For each chip (replace `<chip>` and the BOOT GPIO from the table above):
 
-1. Flash with the command above; confirm the console banner appears
-   (USB Serial/JTAG on C3/C5/C6/C61/H2, UART0 GPIO20/19 on C2; 115200 8N1).
+1. Flash with the command above; C3 always uses `--flash-mode dio` (LuatOS
+   CORE-ESP32-C3 boot-loops in QIO). Confirm the console banner appears
+   (USB Serial/JTAG on C5/C6/C61/H2; both USB Serial/JTAG and UART0
+   GPIO21/20 on C3, so the LuatOS CH343 port shows it too; UART0 GPIO20/19 on
+   C2; 115200 8N1).
 2. Press BOOT; a BLE scanner should see the chip's name (`LibreKey-C3`,
    `LibreKey-C2`, `LibreKey-C5`, `LibreKey-C6`, `LibreKey-C61`,
    `LibreKey-H2`) advertising service `0xFFFD`.

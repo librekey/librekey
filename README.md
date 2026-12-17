@@ -14,7 +14,8 @@ families:
   1.3 + `esp-radio`'s BLE controller + `trouble-host` — native FIDO2-over-BLE
   GATT authenticator, BOOT button + serial console. One chip/board/firmware
   stack parameterized by chip feature: **ESP32-C2** (RV32IMC, UART0 console,
-  GPIO9), **ESP32-C3** (RV32IMC, USB Serial/JTAG, GPIO9), **ESP32-C5**
+  GPIO9), **ESP32-C3** (RV32IMC, USB Serial/JTAG + UART0 GPIO21/20 mirror,
+  GPIO9), **ESP32-C5**
   (RV32IMAC, USB Serial/JTAG, BOOT GPIO28), **ESP32-C6** (RV32IMAC, USB
   Serial/JTAG, GPIO9), **ESP32-C61** (RV32IMAC, USB Serial/JTAG, GPIO9) and
   **ESP32-H2** (RV32IMAC, USB Serial/JTAG, GPIO9). See `docs/esp32.md`.
@@ -82,7 +83,9 @@ boards/
                      partition lookup + 12 KiB `storage` FlashStore (16 KiB partition),
                      BOARD_INFO/READY_BANNER per chip, per-chip BOOT pin
                      ButtonPlatform (GPIO9, C5 GPIO28) and Console (USB
-                     Serial/JTAG C3/C5/C6/C61/H2; UART0 GPIO20/19 on C2)
+                     Serial/JTAG on C5/C6/C61/H2; C3 USB Serial/JTAG + UART0
+                     GPIO21/20 mirror for LuatOS CH343 boards; UART0
+                     GPIO20/19 on C2)
   stm32f411-blackpill/ STM32F411CEU6 Black Pill: FlashStore in sectors 5–7,
                      UID+jitter DRBG, KEY button PA0, LED PC13, ButtonPlatform
   rp2040-pico/       Raspberry Pi Pico: FlashStore in top 12 KiB, flash-UID
@@ -189,8 +192,8 @@ Everyday build / test / package / flash tasks are wrapped in a
 | `just package` | Build all firmwares and bundle `dist/librekey-<version>-<rev>.tar.gz` |
 | `just flash-ch32` | Flash CH32V203 with `probe-rs` (`--chip CH32V203RBT6`), then reset |
 | `just flash-ch32-wlink` | Flash CH32V203 with the ch32-rs `wlink` CLI (WCH-LinkE) |
-| `just flash-esp32 [port]` | Flash ESP32-C3 with `espflash` (`--chip esp32c3`) using `firmware/esp32/partitions.csv`, then monitor |
-| `just flash-esp32-chip <chip> [port]` | Flash + monitor another ESP32 RISC-V chip (`esp32c2/c5/c6/c61/h2`) with the matching `--chip` |
+| `just flash-esp32 [port]` | Flash ESP32-C3 with `espflash` (`--chip esp32c3 --flash-mode dio`, required by LuatOS CORE-ESP32-C3) using `firmware/esp32/partitions.csv`, then monitor |
+| `just flash-esp32-chip <chip> [port]` | Flash + monitor another ESP32 RISC-V chip (`esp32c2/c5/c6/c61/h2`) with the matching `--chip` (also applies `--flash-mode dio` when `<chip>` is `esp32c3`) |
 | `just flash-stm32` | Flash STM32F411 with `probe-rs` over ST-Link/SWD (`--chip STM32F411CEUx`), then reset |
 | `just flash-rp` | Flash RP2040 with `probe-rs` over SWD (`--chip RP2040`), then reset |
 | `just monitor-esp32 [port]` | Attach the ESP32 serial monitor |
@@ -254,7 +257,10 @@ yet, and the placeholder USB VID/PID and AAGUID) are in `docs/ch32v203.md`.
 The ESP32 RISC-V family has BLE 5.x but no USB-OTG: the host transport is
 FIDO2 over BLE, exposed as a native GATT service (`0xFFFD`) by `esp-radio`'s
 BLE controller + `trouble-host`; USB Serial/JTAG (C3/C5/C6/C61/H2) or UART0
-(C2) is only a console for logs and the 6-digit Passkey Entry pairing code.
+(C2, and mirrored on C3 TX GPIO21 / RX GPIO20 for the LuatOS CORE-ESP32-C3
+CH343 USB-UART bridge) is only a console for logs and the 6-digit Passkey
+Entry pairing code. ESP32-C3 images require `--flash-mode dio` on LuatOS
+boards (GPIO12/13 are not wired to flash).
 BOOT confirms touch prompts and opens the 60 s BLE discovery window when idle
 (GPIO9; GPIO28 on ESP32-C5).
 
@@ -277,7 +283,7 @@ cargo build -p librekey-fw-esp32 --release --target riscv32imac-unknown-none-elf
 
 # Or use the justfile (copies each build to a chip-named ELF)
 just build-esp32-all
-just flash-esp32                         # C3
+just flash-esp32                         # C3, passes --flash-mode dio
 just flash-esp32-chip esp32c6            # any other ESP32 RISC-V chip
 ```
 

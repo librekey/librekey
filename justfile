@@ -18,6 +18,10 @@
 # Optional environment:
 #   CARGO_FLAGS="--offline"   extra flags appended to every cargo invocation
 #   BAUD=921600               ESP32 flashing baud rate
+#
+# ESP32-C3 flashes with --flash-mode dio (required by LuatOS CORE-ESP32-C3:
+# GPIO12/13 are not wired to the flash, so QIO boot-loops). C3 console output
+# is mirrored to both USB Serial/JTAG and UART0 GPIO21/20 (CH343 bridge).
 
 set shell := ["bash", "-euo", "pipefail", "-c"]
 
@@ -230,7 +234,7 @@ flash-esp32 port='': build-esp32
         echo "espflash not found. Install with: cargo install espflash" >&2
         exit 1
     fi
-    args=(flash --monitor --chip esp32c3 --partition-table "{{partitions}}")
+    args=(flash --monitor --chip esp32c3 --flash-mode dio --partition-table "{{partitions}}")
     if [[ -n "{{port}}" ]]; then args+=(-p "{{port}}"); fi
     if [[ -n "{{baud}}" ]]; then args+=(--baud "{{baud}}"); fi
     exec espflash "${args[@]}" "{{esp32_elf}}"
@@ -253,6 +257,8 @@ flash-esp32-chip chip port='': build-esp32-all
         *) echo "unknown chip {{chip}} (expected esp32c2/c3/c5/c6/c61/h2)" >&2; exit 2 ;;
     esac
     args=(flash --monitor --chip "{{chip}}" --partition-table "{{partitions}}")
+    # LuatOS CORE-ESP32-C3 does not wire GPIO12/13 to flash: it must boot in DIO.
+    if [[ "{{chip}}" == "esp32c3" ]]; then args+=(--flash-mode dio); fi
     if [[ -n "{{port}}" ]]; then args+=(-p "{{port}}"); fi
     if [[ -n "{{baud}}" ]]; then args+=(--baud "{{baud}}"); fi
     exec espflash "${args[@]}" "$elf"
