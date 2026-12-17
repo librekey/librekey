@@ -9,34 +9,70 @@ env:
 
 jobs:
   host-tests:
-    name: Host tests
+    name: Host tests, fmt, clippy
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+      - name: Clippy (host crates)
+        run: >
+          cargo clippy
+          -p librekey-core -p librekey-host -p librekey-ble -p librekey-ui
+          -p librekey-store -p librekey-board -p librekey-schematic -p librekey-board-config
+          --all-targets -- -D warnings
+      - name: Validate KDL board profiles
+        run: cargo run --quiet -p librekey-board-config -- check
       - name: Run workspace tests (exclude ESP32 firmware)
         run: cargo test --workspace --exclude librekey-fw-esp32
 
   firmware-builds:
-    name: Firmware ${{ matrix.pkg }}
+    name: Firmware ${{ matrix.name }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
         include:
-          - pkg: librekey-fw-ch32v203
+          - name: ch32v203
+            pkg: librekey-fw-ch32v203
             target: riscv32imc-unknown-none-elf
             args: ""
-          - pkg: librekey-fw-stm32f411
+          - name: stm32f411
+            pkg: librekey-fw-stm32f411
             target: thumbv7em-none-eabihf
             args: ""
-          - pkg: librekey-fw-rp2040
+          - name: rp2040
+            pkg: librekey-fw-rp2040
             target: thumbv6m-none-eabi
             args: ""
-          - pkg: librekey-fw-esp32
+          - name: esp32c2
+            pkg: librekey-fw-esp32
+            target: riscv32imc-unknown-none-elf
+            args: "--no-default-features --features esp32c2"
+          - name: esp32c3
+            pkg: librekey-fw-esp32
             target: riscv32imc-unknown-none-elf
             args: "--no-default-features --features esp32c3"
+          - name: esp32c5
+            pkg: librekey-fw-esp32
+            target: riscv32imac-unknown-none-elf
+            args: "--no-default-features --features esp32c5"
+          - name: esp32c6
+            pkg: librekey-fw-esp32
+            target: riscv32imac-unknown-none-elf
+            args: "--no-default-features --features esp32c6"
+          - name: esp32c61
+            pkg: librekey-fw-esp32
+            target: riscv32imac-unknown-none-elf
+            args: "--no-default-features --features esp32c61"
+          - name: esp32h2
+            pkg: librekey-fw-esp32
+            target: riscv32imac-unknown-none-elf
+            args: "--no-default-features --features esp32h2"
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -45,3 +81,6 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Build release firmware
         run: cargo build -p ${{ matrix.pkg }} --release --target ${{ matrix.target }} ${{ matrix.args }}
+      - name: Check CH32V203 size budget
+        if: matrix.name == 'ch32v203'
+        run: python3 scripts/check_ch32_size.py target/${{ matrix.target }}/release/librekey-ch32v203 123392

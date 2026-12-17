@@ -48,8 +48,9 @@ rewrite the counter. Meaningful protection needs one of:
   number in the MAC coverage.
 * Encrypt the credential table and PIN hash at rest with a key derived from the
   device secret.
-* Replace silent `State::load` fallback with a tamper flag surfaced to the user
-  (keep credentials locked until explicit reset).
+* Done: `State::load` failures no longer fall back silently — a corrupt
+  snapshot locks the authenticator to `getInfo`/`reset` until explicitly
+  cleared (surface the tamper state to the user UI as a follow-up).
 
 ## 2. Entropy source on non-ESP32 chips
 
@@ -93,14 +94,15 @@ rewrite the counter. Meaningful protection needs one of:
 
 ## 4. Transport and pairing
 
-* ESP32 BLE bonds live in RAM only (lost on reboot) and cannot be listed or
-  removed from the device menu; the device uses a per-boot static random
-  address instead of RPA.
-* **Done**: the GATT write path now requires `encrypted && is_bonded_peer()`,
-  matching `BleSecurityPolicy::allows_ctaphid()`; pairing completion
-  allocates real bond slots; bonds and the local IRK persist in the flash
-  bond log; `authenticatorReset` triggers `policy.on_reset()` to clear bonds
-  and advertising.
+* **Done**: the GATT write path requires `encrypted && is_bonded_peer()`,
+  matching `BleSecurityPolicy::allows_ctaphid()`; pairing completion allocates
+  real bond slots; bonds and the local IRK persist in the flash bond log
+  (4 KiB sector, 11-slot append log with torn/CRC fallback); advertising uses
+  RPA with a 15-minute rotation; `authenticatorReset` triggers
+  `policy.on_reset()` to clear bonds and advertising.
+* Remaining: headless ESP32 boards cannot list or remove individual bonds
+  from a local menu (only reset / `UNBIND` clears them); bond log wear is
+  concentrated in one erase sector.
 * **Accepted trade-off**: ESP32 boards are headless, so SMP uses
   `NoInputNoOutput` / Just Works. The link is encrypted and bonded but not
   MITM-authenticated (no PIN/passkey prompt); an active attacker during

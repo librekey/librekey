@@ -359,3 +359,13 @@ just package            # 打包 9 个 ELF + 文档
 * **Cargo / 脚本**：根 workspace 注册 `librekey-board-config`；`boards/esp32-devkit` 与 `firmware/esp32` 新增 `board-*` features；`justfile` 新增 `boards`/`board-check`/`board-field`，ESP32 构建经 `_esp32-build` 从 KDL 读取 target/feature，`flash-esp32`/`flash-esp32-chip` 从 KDL 读取 `flash.mode`（不再按 chip 硬编码 DIO），支持 `ESP32C3_BOARD=esp32c3-devkit` 等覆盖；`scripts/package.sh` 合并镜像同样从 KDL 查询 flash mode。
 * **验证**：`librekey-board-config` 6 项单测 + 板级 crate 2 项单测通过（含 devkit profile）；`just board-check`、`just boards`、`just board-field` 通过；`just build-esp32-all` 六个芯片 release 构建通过，C3 默认与 `ESP32C3_BOARD=esp32c3-devkit` 均构建通过。
 * **待联调**：`librepass` 尚未改为读取 `boards/*.kdl`；ESP32-C3 Just Works 主机配对与 LibrePass 端到端联调仍待验证。
+
+## 代码清理与测试拆分（2026-12-17）
+
+* **测试代码独立**：24 个 crate/board 源文件里的内联 `#[cfg(test)] mod tests { ... }` 迁出为同目录独立 `tests.rs`（如 `src/state/tests.rs`、`src/platform/keypad_oled_platform/tests.rs`），源文件只保留 `#[cfg(test)] mod tests;`；私有项仍通过 `use super::*` 访问，测试计数不变。
+* **格式化与 lint**：全仓库 `cargo fmt --all`（82 个文件）；修复宿主 8 个 crate 的全部 clippy 警告（0 warning / 0 error），删除死代码 `get_assertion::count_for_rp`、`kdl_tree` 未使用方法；`State::add_credential` 改为返回 `Option<usize>`；`Display::flush` 的 `Result<(), ()>` 保留并加说明性 allow。
+* **核心 panic 面收敛**：移除 `authenticator.rs` / `ctap2/client_pin.rs` / `ctap2/large_blobs.rs` 非测试路径的 `unwrap`/`expect`（`handle_confirm` 直接 `take()` pending；`session_keys` 返回已验证的 `(u8, SessionKeys)`；`PinBuffer` 实现 `Clone` 替代重建）。
+* **体积与复用**：`crypto::verify_der` 改为 `#[cfg(any(test, feature = "verify"))]`，由 `librekey-host` 显式开启 `verify` feature；新增 `librekey-core::usb` 共享 VID / MAX_POWER_MA / HID report descriptor，三个 USB 芯片层只保留各自 PID、产品名与 `re-export`；新增 `crypto::fold_drbg_seed` 统一 CH32V203 / STM32F411 / RP2040 的 DRBG 种子折叠。
+* **体积预算**：CH32V203 release 代码区 123242 B / 123392 B（余量 150 B；清理前基线 123384 B，净减 142 B）；新增 `scripts/check_ch32_size.py`、`just check-size`，CI 在 CH32 固件任务中校验。
+* **CI 门禁**：host job 增加 `cargo fmt --all -- --check`、宿主 crate `cargo clippy ... -- -D warnings`、`librekey-board-config check`；固件矩阵从 4 个扩展到 9 个（CH32V203、STM32F411、RP2040、ESP32-C2/C3/C5/C6/C61/H2）；`README.md`、`docs/roadmap.md`、`docs/security-limitations.md` 同步 BLE 绑定持久化 / RPA / Just Works、C3 烧录进展与签名计数现状。
+* **验证**：`cargo test --workspace --offline --exclude librekey-fw-esp32`（177 项通过）；CH32V203、STM32F411、RP2040 与 ESP32 六款 release 固件构建通过。

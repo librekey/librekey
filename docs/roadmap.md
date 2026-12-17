@@ -56,8 +56,9 @@
   CH32V203 store; BOOT (GPIO9) opens the 60 s discovery window / confirms
   touch. Firmware builds and links (`librekey-esp32`, ~936 KiB total incl.
   radio blobs, 2 MiB app partition). 15 new host tests (total 93). Known
-  limits: RAM-only bonds, static random address (no RPA), no keypad/OLED/LED,
-  hardware bring-up still to do. See [`esp32c3.md`](esp32c3.md).
+  limits: no keypad/OLED; hardware bring-up still to do. (Later milestones
+  added the persistent flash bond log, local IRK/RPA advertising, Just Works
+  pairing and C3 status LEDs; see `development-progress.md`.)
 * P1–P3 + P4a common layer (commits `ce782c2`, `96cb74c`, `91e3597`): prompt/event
   UI seam + `UiModel`, onboard PIN (LKS2 `uv_mode`, SetFirst/Verify/Change,
   blocking, `uv=true`/`clientPin=false` getInfo), per-transport `CtapHidLink`
@@ -95,17 +96,17 @@
 > P1–P3, the P4a BLE common layer and the board UI (keypad + OLED + menu) are
 > implemented, see [`development-progress.md`](development-progress.md).
 > Remaining: companion BLE MCU firmware + CH32V203 UART backend, ESP32-C3
-> hardware bring-up + bond persistence/RPA, other ESP32-C chips / CH32V208,
-> WYSIWYS menus/unpair action (P5), and real-hardware bring-up of CH32V203
-> USB + board UI.
+> host pairing end-to-end validation, other ESP32-C chips hardware bring-up /
+> CH32V208, WYSIWYS menus/unpair action (P5), and real-hardware bring-up of
+> CH32V203 USB + board UI.
 
 ### Hardware bring-up (ESP32-C3)
-* Flash with `espflash --partition-table firmware/esp32/partitions.csv` and
-  verify the console banner, BOOT discovery window, `LibreKey-C3` advertising,
-  Passkey Entry over the serial console, and a FIDO2-over-BLE
-  makeCredential/getAssertion from a host.
-* Persist trouble-host bonds (flash-backed bond store / partition) and add
-  RPA (resolvable private address with IRK) to match the privacy design.
+* Done: C3 release firmware flashed on a LuatOS CORE-ESP32-C3 (DIO flash
+  mode, console banner verified). Remaining: verify BOOT discovery window,
+  `LibreKey-C3` advertising, Just Works pairing (no passkey prompt), and a
+  FIDO2-over-BLE makeCredential/getAssertion from a host.
+* Done: persistent flash bond log + local IRK / RPA advertising (15 min
+  rotation). Verify bonds survive a reboot and `reset` unbinds.
 * Optional: wire the DevKitM-1 WS2812 LED / add OLED+keypad board for
   Numeric Comparison and local UI.
 
@@ -124,9 +125,11 @@
 * Add a real entropy source (external TRNG) or a chip with hardware RNG;
   reseed the DRBG from it. Document threat model.
 * Enable flash read-out protection (RDP) and consider secure boot.
-* Constant-time review of PIN verification and signature paths; zeroize
-  sensitive buffers (PIN token, ECDH shared secret) after use.
-* Sign-counter handling for resident credentials per CTAP2 requirements.
+* Done: constant-time PIN/token comparison (`crypto::ct_eq`) and volatile
+  zeroization of PIN tokens, ECDH shared secrets, session keys and DRBG state;
+  fault-injection hardening (verify-after-sign, redundant retry writes) remains.
+* Signature counter uses the CTAP2-permitted authenticator-global counter for
+  resident credentials; stateless credential IDs carry per-credential counters.
 
 ### Protocol features
 * Attestation: basic/packed attestation with a device-unique attestation

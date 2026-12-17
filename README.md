@@ -29,11 +29,14 @@ families:
   GPIO15 button + GPIO25 LED (`ButtonPlatform`, see `docs/rp2040.md`).
 
 > Status: working prototype. The protocol core passes the host end-to-end
-> test suite; all nine firmwares build and link, but none have been validated
-> on physical hardware in this repository yet (see `docs/ch32v203.md`,
+> test suite; all nine firmwares build and link. ESP32-C3 on the LuatOS
+> CORE-ESP32-C3 board has been flashed and its console boot log verified, but
+> end-to-end host pairing/WebAuthn and the CH32V203 / STM32F411 / RP2040
+> boards still await real-hardware validation (see `docs/ch32v203.md`,
 > `docs/esp32.md`, `docs/stm32f411.md` and `docs/rp2040.md` →
-> *Bring-up checklist*). The STM32F411 and RP2040 lack a hardware TRNG; their
-> entropy is UID/jitter-seeded DRBG and should be upgraded for production.
+> *Bring-up checklist*). CH32V203, STM32F411 and RP2040 lack a hardware TRNG;
+> their entropy is UID/jitter-seeded DRBG and should be upgraded for
+> production.
 
 ## Repository layout
 
@@ -314,8 +317,9 @@ Stack: `esp-hal` 1.3 + `esp-radio` 1.0.0-rc.0 (`ble`) + `esp-rtos` 0.5 +
 `embassy-executor` 0.10 + `trouble-host` 0.8 (`security`). Chip matrix,
 per-chip wiring and console pins, GATT table, FIDO frame bridge, shared
 partition layout (fits 2/4/8 MiB flash), resource usage for all six chips,
-known limitations (RAM-only bonds, no RPA yet, no keypad/OLED) and the
-bring-up checklist are in [`docs/esp32.md`](docs/esp32.md).
+known limitations (headless Just Works pairing, no keypad/OLED) and the
+bring-up checklist are in [`docs/esp32.md`](docs/esp32.md). BLE bonds and the
+local IRK persist in the flash bond log and advertise via RPA.
 The input-confirmation, on-device PIN, BLE transport and multi-transport
 routing design is in `docs/design-input-pin-ble.md`; implementation status,
 test counts, firmware sizes and next steps are tracked in

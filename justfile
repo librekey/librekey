@@ -222,6 +222,10 @@ size: build-all
         "$size_bin" -A "$elf"
     done
 
+# Check the CH32V203 release image fits the 123392-byte code region.
+check-size: build-ch32
+    python3 scripts/check_ch32_size.py {{ch32_elf}} 123392
+
 # Build and package all firmwares into dist/librekey-<version>-<rev>.tar.gz.
 package: build-all
     scripts/package.sh "{{dist}}" "{{pkg_name}}" "{{ch32_elf}}" "{{esp32_elf}}" "{{partitions}}" "{{stm32_elf}}" "{{rp_elf}}" \
