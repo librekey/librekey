@@ -53,8 +53,8 @@ use librekey_ble::{
 };
 use librekey_board::Board;
 use librekey_board_esp32_devkit::{
-    BoardHandles, BoardParts, Esp32Console, Esp32DevkitBoard, Esp32Platform, Esp32Storage,
-    READY_BANNER,
+    BoardHandles, BoardParts, Esp32Console, Esp32DevkitBoard, Esp32Leds, Esp32Platform,
+    Esp32Storage, READY_BANNER,
 };
 use librekey_core::platform::TransportId;
 use librekey_core::router::Router;
@@ -105,11 +105,30 @@ fn describe_control(ctrl: BleControl) -> &'static [u8] {
     }
 }
 
+/// Update the LuatOS CORE-ESP32-C3 status LEDs:
+/// * D4 (GPIO12): 1 Hz heartbeat — firmware is alive;
+/// * D5 (GPIO13): off = idle, 2 Hz blink = advertising/discovery window,
+///   solid = connected, 5 Hz blink = pairing prompt in progress.
+fn update_leds(leds: &mut Esp32Leds<'_>, policy: &BleSecurityPolicy, now_ms: u64) {
+    let heartbeat = (now_ms / 500) % 2 == 0;
+    let ble = if policy.is_pairing() {
+        (now_ms / 100) % 2 == 0
+    } else if policy.is_connected() {
+        true
+    } else if policy.is_discoverable(now_ms) {
+        (now_ms / 250) % 2 == 0
+    } else {
+        false
+    };
+    leds.set(heartbeat, ble);
+}
+
 /// Main device loop: drives `Router` over `TransportId::Ble`.
 async fn device_loop(
     storage: Esp32Storage,
     platform: Esp32Platform<'static>,
     mut console: Esp32Console<'static>,
+    mut leds: Esp32Leds<'static>,
 ) {
     let mut router = Router::new(storage, platform);
     let mut ble = NativeBle::new();
@@ -193,6 +212,9 @@ async fn device_loop(
                 }
             }
         }
+
+        // 6. Status LEDs: D4 heartbeat + D5 BLE state.
+        update_leds(&mut leds, &policy, now);
     }
 }
 
@@ -221,7 +243,7 @@ async fn main(_spawner: Spawner) {
     esp_rtos::start(timg0.timer0);
 
     let _ = board.info();
-    let BoardParts { storage, platform, console, bond_flash } = board.into_parts();
+    let BoardParts { storage, platform, console, leds, bond_flash } = board.into_parts();
 
     // --- BLE controller (native backend) ------------------------------------
     let connector = BleConnector::new(
@@ -244,7 +266,7 @@ async fn main(_spawner: Spawner) {
         async {
             let _ = ble::run(controller, resources, address, bond_flash).await;
         },
-        device_loop(storage, platform, console),
+        device_loop(storage, platform, console, leds),
     )
     .await;
 }

@@ -130,7 +130,9 @@ boards/
                      partition table, locates `storage`, builds the
                      ButtonPlatform (per-chip BOOT pin) and Console (USB
                      Serial/JTAG; C3 also mirrors to UART0 GPIO21/20; C2 is
-                     UART0 only), and returns BoardHandles
+                     UART0 only), StatusLeds (C3 LuatOS board: D4 GPIO12 /
+                     D5 GPIO13 active high; no-op on other chips), and
+                     returns BoardHandles
                      { bt, timg0 } so firmware main is chip-independent.
                      Exposes BOARD_INFO, BOARD_NAME, READY_BANNER,
                      BOARD_INIT errors, BootButton, Console.
@@ -303,9 +305,11 @@ On the BLE link the host speaks the FIDO CTAP2-over-BLE framing
 3. **No local PIN keypad / display.** The boards run in `clientPIN` mode
    (`uv_mode = false`, default): user verification is the host-entered PIN
    over CTAP2, user presence is the BOOT button, internal-PIN prompts get no
-   answer. Pairing codes are typed on the serial console. Numeric Comparison,
-   OLED/keypad UI (`librekey-ui`) and a status LED (the DevKit RGB LEDs are
-   WS2812 parts needing an RMT driver) are not wired.
+   answer. Pairing codes are typed on the serial console. Numeric Comparison
+   and OLED/keypad UI (`librekey-ui`) are not wired. C3 drives the two LuatOS
+   active-high status LEDs (D4 GPIO12 heartbeat, D5 GPIO13 BLE state); the
+   ESP32-C3/C6/C61/H2/C5 DevKit RGB LEDs are WS2812 parts needing an RMT
+   driver and remain unused.
 4. **No on-hardware validation in this repo yet.** All six firmwares compile
    and link; flashing/scan/pair/WebAuthn flows still need to be verified on
    real devkits (see checklist below).
@@ -317,14 +321,21 @@ On the BLE link the host speaks the FIDO CTAP2-over-BLE framing
 Reference devkits (only these pins are used; no external parts required
 except a USB-UART bridge on bare C2 modules):
 
-| Chip | Console | BOOT / confirm | BLE antenna | On-board RGB LED (unused) |
+| Chip | Console | BOOT / confirm | BLE antenna | Status LED / RGB |
 | --- | --- | --- | --- | --- |
-| ESP32-C2 | UART0 TX GPIO20 / RX GPIO19 | GPIO9 (active low, pull-up) | on-chip | GPIO8 (WS2812) |
-| ESP32-C3 | USB Serial/JTAG D+ GPIO19 / D− GPIO18 **+** UART0 TX GPIO21 / RX GPIO20 | GPIO9 | on-chip | GPIO8 (WS2812) |
-| ESP32-C5 | USB Serial/JTAG D+ GPIO14 / D− GPIO13 | **GPIO28** | on-chip | GPIO27 (WS2812) |
-| ESP32-C6 | USB Serial/JTAG D+ GPIO13 / D− GPIO12 | GPIO9 | on-chip | GPIO8 (WS2812) |
-| ESP32-C61 | USB Serial/JTAG D+ GPIO13 / D− GPIO12 | GPIO9 | on-chip | GPIO8 (WS2812) |
-| ESP32-H2 | USB Serial/JTAG D+ GPIO27 / D− GPIO26 | GPIO9 | on-chip | GPIO8 (WS2812) |
+| ESP32-C2 | UART0 TX GPIO20 / RX GPIO19 | GPIO9 (active low, pull-up) | on-chip | none (RGB GPIO8 WS2812 unused) |
+| ESP32-C3 | USB Serial/JTAG D+ GPIO19 / D− GPIO18 **+** UART0 TX GPIO21 / RX GPIO20 | GPIO9 | on-chip | **D4 GPIO12 + D5 GPIO13, active high** (LuatOS CORE-ESP32-C3); RGB GPIO8 unused |
+| ESP32-C5 | USB Serial/JTAG D+ GPIO14 / D− GPIO13 | **GPIO28** | on-chip | none (RGB GPIO27 WS2812 unused) |
+| ESP32-C6 | USB Serial/JTAG D+ GPIO13 / D− GPIO12 | GPIO9 | on-chip | none (RGB GPIO8 WS2812 unused) |
+| ESP32-C61 | USB Serial/JTAG D+ GPIO13 / D− GPIO12 | GPIO9 | on-chip | none (RGB GPIO8 WS2812 unused) |
+| ESP32-H2 | USB Serial/JTAG D+ GPIO27 / D− GPIO26 | GPIO9 | on-chip | none (RGB GPIO8 WS2812 unused) |
+
+ESP32-C3 status LEDs (LuatOS CORE-ESP32-C3, both active high):
+
+| LED | GPIO | Meaning |
+| --- | --- | --- |
+| D4 | GPIO12 | 1 Hz heartbeat: firmware is running |
+| D5 | GPIO13 | off = idle; 2 Hz blink = advertising / 60 s discovery window; solid = BLE host connected; 5 Hz blink = pairing prompt in progress |
 
 Console serial settings: 115200 8N1. USB Serial/JTAG also carries the ROM
 bootloader/espflash link; UART0 (C2, and the C3 mirror for LuatOS boards) is
@@ -476,10 +487,11 @@ For each chip (replace `<chip>` and the BOOT GPIO from the table above):
    CORE-ESP32-C3 boot-loops in QIO). Confirm the console banner appears
    (USB Serial/JTAG on C5/C6/C61/H2; both USB Serial/JTAG and UART0
    GPIO21/20 on C3, so the LuatOS CH343 port shows it too; UART0 GPIO20/19 on
-   C2; 115200 8N1).
-2. Press BOOT; a BLE scanner should see the chip's name (`LibreKey-C3`,
-   `LibreKey-C2`, `LibreKey-C5`, `LibreKey-C6`, `LibreKey-C61`,
-   `LibreKey-H2`) advertising service `0xFFFD`.
+   C2; 115200 8N1). On the LuatOS C3 board confirm D4 blinks at 1 Hz
+   (heartbeat) and D5 stays off until the discovery window is opened.
+2. Press BOOT; D5 starts blinking at 2 Hz and a BLE scanner should see the
+   chip's name (`LibreKey-C3`, `LibreKey-C2`, `LibreKey-C5`, `LibreKey-C6`,
+   `LibreKey-C61`, `LibreKey-H2`) advertising service `0xFFFD`.
 3. Pair from a host: confirm the console asks for the 6-digit passkey, enter
    the code shown on the host, and that the link reaches encrypted +
    authenticated (`BLE host connected (bonded, encrypted)`).

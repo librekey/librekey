@@ -260,7 +260,10 @@ BLE controller + `trouble-host`; USB Serial/JTAG (C3/C5/C6/C61/H2) or UART0
 (C2, and mirrored on C3 TX GPIO21 / RX GPIO20 for the LuatOS CORE-ESP32-C3
 CH343 USB-UART bridge) is only a console for logs and the 6-digit Passkey
 Entry pairing code. ESP32-C3 images require `--flash-mode dio` on LuatOS
-boards (GPIO12/13 are not wired to flash).
+boards (GPIO12/13 are not wired to flash). On the LuatOS CORE-ESP32-C3 board
+those pins drive the active-high status LEDs: D4 (GPIO12) is a 1 Hz heartbeat,
+D5 (GPIO13) is off when idle, blinks at 2 Hz while advertising, is solid when
+a BLE host is connected, and blinks at 5 Hz during a pairing prompt.
 BOOT confirms touch prompts and opens the 60 s BLE discovery window when idle
 (GPIO9; GPIO28 on ESP32-C5).
 

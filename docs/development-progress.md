@@ -334,3 +334,10 @@ just package            # 打包 9 个 ELF + 文档
 * **DIO 烧录参数**：LuatOS CORE-ESP32-C3 的 GPIO12/13 未接 flash，QIO 会无限重启。`just flash-esp32` 增加 `--flash-mode dio`，`just flash-esp32-chip` 在 chip 为 `esp32c3` 时同样追加，`scripts/package.sh` 的 C3 merged 镜像使用 `--flash-mode dio`；`docs/esp32.md`、`README.md` 与 `firmware/esp32/src/main.rs` 顶部命令同步。
 * **C3 双控制台**：`boards/esp32-devkit` 的 C3 `Console` 同时驱动 USB Serial/JTAG（GPIO19/18，官方 devkit）与 UART0（TX GPIO21 / RX GPIO20，LuatOS 板载 CH343），日志双路输出，Passkey Entry 从任意一路接收；USB 写入补齐 `flush_async`（此前短行会卡在 64 字节 FIFO 中不显示），并用 50 ms 超时避免无 USB 主机时阻塞主循环。C5/C6/C61/H2 的 USB 日志也补上 flush；C2 仍为 UART0。
 * **验证**：ESP32-C3（以及 C2/其余芯片）release 构建通过，固件代码无警告。`librepass` 的 `crates/librepass-hardware/src/flash.rs` 内置烧录路径目前仍用默认 flash mode，联调前需同样指定 `FlashMode::Dio`（C3）。
+
+
+## ESP32-C3 LuatOS 状态 LED（2026-12-17）
+
+* **板级驱动**：`boards/esp32-devkit` 新增 `StatusLeds`/`Esp32Leds`：C3 使用 LuatOS CORE-ESP32-C3 的 D4 = GPIO12、D5 = GPIO13（均高电平点亮，初始低电平关闭）；其他芯片为空操作。`BOARD_INFO.peripherals.led` 在 C3 为 `true`，`BoardParts` 新增 `leds`。
+* **指示语义**：`firmware/esp32` 每 10 ms 主循环更新：D4 为 1 Hz 心跳（固件运行中）；D5 在空闲时熄灭、发现窗口/广播时 2 Hz 闪烁、BLE 主机连接后常亮、配对提示期间 5 Hz 快闪。策略层新增 `BleSecurityPolicy::is_connected()`（含单测）。
+* **验证**：宿主测试全部通过；ESP32-C3/C2/C6 release 构建通过；C3 实机烧录后串口启动日志正常（D4/D5 视觉状态待用户确认）。

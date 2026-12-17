@@ -100,7 +100,7 @@ pub const BOARD_INFO: BoardInfo = BoardInfo {
         display: DisplayKind::None,
         keypad: false,
         buttons: true,
-        led: false,
+        led: cfg!(feature = "esp32c3"),
         fingerprint: false,
         console: true,
     },
@@ -131,6 +131,8 @@ mod board {
     use esp_hal::Blocking;
     use esp_hal::flash::Flash;
     use esp_hal::gpio::{Input, InputConfig, InputPin, Pull};
+    #[cfg(feature = "esp32c3")]
+    use esp_hal::gpio::{Level, Output, OutputConfig, OutputPin};
     use esp_hal::peripherals::Peripherals;
     use embassy_futures::select::{select, Either};
     use embassy_time::{Duration, Instant, Timer};
@@ -427,6 +429,46 @@ mod board {
         }
     }
 
+    /// Status LEDs of the LuatOS CORE-ESP32-C3 board: D4 = GPIO12 and
+    /// D5 = GPIO13, both active high (lit when driven high). Other chip
+    /// variants have no board LED and compile to no-ops.
+    pub struct StatusLeds<'d> {
+        #[cfg(feature = "esp32c3")]
+        d4: Output<'d>,
+        #[cfg(feature = "esp32c3")]
+        d5: Output<'d>,
+        #[cfg(not(feature = "esp32c3"))]
+        _marker: core::marker::PhantomData<&'d ()>,
+    }
+
+    impl<'d> StatusLeds<'d> {
+        #[cfg(feature = "esp32c3")]
+        pub fn new(d4: impl OutputPin + 'd, d5: impl OutputPin + 'd) -> Self {
+            Self {
+                d4: Output::new(d4, Level::Low, OutputConfig::default()),
+                d5: Output::new(d5, Level::Low, OutputConfig::default()),
+            }
+        }
+
+        #[cfg(not(feature = "esp32c3"))]
+        pub fn new() -> Self {
+            Self { _marker: core::marker::PhantomData }
+        }
+
+        /// Set D4 (heartbeat) and D5 (BLE status) on/off.
+        pub fn set(&mut self, d4: bool, d5: bool) {
+            #[cfg(feature = "esp32c3")]
+            {
+                self.d4.set_level(if d4 { Level::High } else { Level::Low });
+                self.d5.set_level(if d5 { Level::High } else { Level::Low });
+            }
+            #[cfg(not(feature = "esp32c3"))]
+            {
+                let _ = (d4, d5);
+            }
+        }
+    }
+
     /// Peripherals the firmware still needs after board bring-up.
     pub struct BoardHandles {
         pub bt: esp_hal::peripherals::BT<'static>,
@@ -439,12 +481,15 @@ mod board {
     pub type Esp32Platform<'d> = ButtonPlatform<BoardEntropy, BootButton<'d>, NoFingerprint>;
     /// Console type used by the ESP32 devkit board.
     pub type Esp32Console<'d> = Console<'d>;
+    /// Status LED type (D4/D5 on C3 LuatOS boards, no-op elsewhere).
+    pub type Esp32Leds<'d> = StatusLeds<'d>;
 
     /// Concrete board: credential store, BOOT-button platform and console.
     pub struct Esp32DevkitBoard<'d> {
         storage: Esp32Storage,
         platform: Esp32Platform<'d>,
         console: Console<'d>,
+        leds: StatusLeds<'d>,
         bond_flash: HwFlash,
     }
 
@@ -453,6 +498,8 @@ mod board {
         pub storage: Esp32Storage,
         pub platform: Esp32Platform<'d>,
         pub console: Console<'d>,
+        /// D4/D5 status LEDs (C3 LuatOS board; no-op on other chips).
+        pub leds: StatusLeds<'d>,
         /// Flash view of the 4 KiB BLE bond sector (spare tail of `storage`).
         pub bond_flash: HwFlash,
     }
@@ -522,10 +569,15 @@ mod board {
                 (console, peripherals.GPIO9)
             };
 
+            #[cfg(feature = "esp32c3")]
+            let leds = StatusLeds::new(peripherals.GPIO12, peripherals.GPIO13);
+            #[cfg(not(feature = "esp32c3"))]
+            let leds = StatusLeds::new();
+
             let platform = ButtonPlatform::new(BoardEntropy::new(), BootButton::new(boot_pin), NoFingerprint)
                 .with_transports(librekey_core::platform::TRANSPORT_BLE);
             let handles = BoardHandles { bt: peripherals.BT, timg0: peripherals.TIMG0 };
-            Ok((Self { storage, platform, console, bond_flash }, handles))
+            Ok((Self { storage, platform, console, leds, bond_flash }, handles))
         }
     }
 
@@ -550,6 +602,7 @@ mod board {
                 storage: self.storage,
                 platform: self.platform,
                 console: self.console,
+                leds: self.leds,
                 bond_flash: self.bond_flash,
             }
         }
@@ -558,8 +611,8 @@ mod board {
 
 #[cfg(target_arch = "riscv32")]
 pub use board::{
-    BoardHandles, BoardParts, BootButton, Console, Esp32Console, Esp32DevkitBoard, Esp32Platform,
-    Esp32Storage,
+    BoardHandles, BoardParts, BootButton, Console, Esp32Console, Esp32DevkitBoard, Esp32Leds,
+    Esp32Platform, Esp32Storage, StatusLeds,
 };
 
 #[cfg(test)]
@@ -575,7 +628,7 @@ mod tests {
         assert_eq!(BOARD_INFO.peripherals.display, DisplayKind::None);
         assert!(!BOARD_INFO.peripherals.keypad);
         assert!(BOARD_INFO.peripherals.buttons);
-        assert!(!BOARD_INFO.peripherals.led);
+        assert_eq!(BOARD_INFO.peripherals.led, cfg!(feature = "esp32c3"));
         assert!(BOARD_INFO.peripherals.console);
         assert_eq!(BOARD_INFO.storage.kind, StorageKind::InternalFlash);
         assert_eq!(BOARD_INFO.storage.capacity, 12 * 1024);
