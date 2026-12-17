@@ -36,12 +36,14 @@ pub const AAGUID: [u8; 16] = *b"librekey passkey";
 pub const FIRMWARE_VERSION: u32 = 0x0001_0000;
 
 /// Maximum number of credentials a platform should send in allowList/excludeList.
-pub const MAX_CREDENTIAL_COUNT_IN_LIST: u32 = 8;
+/// Single source for both the getInfo field and the parser limits.
+pub const MAX_CREDENTIAL_COUNT_IN_LIST: u32 = 16;
 
-/// Minimum PIN length in Unicode code points.
-pub const MIN_PIN_LENGTH: usize = 4;
+/// Minimum PIN length in Unicode code points (canonical value lives beside the
+/// PIN entry checks in `authenticator`).
+pub const MIN_PIN_LENGTH: usize = crate::authenticator::MIN_PIN_LEN as usize;
 /// Maximum PIN length in bytes (CTAP2 limit).
-pub const MAX_PIN_BYTES: usize = 63;
+pub const MAX_PIN_BYTES: usize = crate::authenticator::MAX_PIN_LEN as usize;
 
 /// Extension trait to convert CBOR writer results with `?`.
 pub(crate) trait CborExt<T> {
@@ -237,38 +239,21 @@ impl<S: Storage, P: Platform> Authenticator<S, P> {
         // Handlers write the CBOR response at out[1..]; out[0] is the status byte.
         let body = &mut out[1..];
         let outcome = match cmd {
-            CMD_GET_INFO => {
-                self.last_assertion = None;
-                Outcome::Done(get_info::handle(self, data, body)?)
-            }
-            CMD_MAKE_CREDENTIAL => {
-                self.last_assertion = None;
-                make_credential::start(self, origin, data, body, now_ms)?
-            }
-            CMD_GET_ASSERTION => {
-                self.last_assertion = None;
-                get_assertion::start(self, origin, data, body, now_ms)?
-            }
-            CMD_GET_NEXT_ASSERTION => {
-                Outcome::Done(get_assertion::next_assertion(self, data, body)?)
-            }
-            CMD_CLIENT_PIN => {
-                self.last_assertion = None;
-                Outcome::Done(client_pin::handle(self, data, body, now_ms)?)
-            }
+            CMD_GET_INFO => Outcome::Done(get_info::handle(self, data, body)?),
+            CMD_MAKE_CREDENTIAL => make_credential::start(self, origin, data, body, now_ms)?,
+            CMD_GET_ASSERTION => get_assertion::start(self, origin, data, body, now_ms)?,
+            CMD_GET_NEXT_ASSERTION => Outcome::Done(get_assertion::next_assertion(
+                self, origin, now_ms, data, body,
+            )?),
+            CMD_CLIENT_PIN => Outcome::Done(client_pin::handle(self, data, body, now_ms)?),
             CMD_RESET => {
-                self.last_assertion = None;
                 self.start_reset(origin, now_ms);
                 Outcome::Pending
             }
             CMD_LARGE_BLOBS => {
-                self.last_assertion = None;
-                Outcome::Done(large_blobs::handle(self, data, body, now_ms)?)
+                Outcome::Done(large_blobs::handle(self, origin, data, body, now_ms)?)
             }
-            CMD_CONFIG => {
-                self.last_assertion = None;
-                Outcome::Done(config::handle(self, data, body, now_ms)?)
-            }
+            CMD_CONFIG => Outcome::Done(config::handle(self, data, body, now_ms)?),
             _ => return Err(CtapError::InvalidCommand),
         };
         match outcome {

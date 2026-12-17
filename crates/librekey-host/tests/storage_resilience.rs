@@ -5,6 +5,7 @@ use librekey_core::authenticator::{Authenticator, hid_cmd};
 use librekey_core::error::{CtapError, StorageError};
 use librekey_core::platform::TransportId;
 use librekey_core::router::Router;
+use librekey_core::state::MAX_PIN_RETRIES;
 use librekey_core::storage::{HOT_DATA_LEN, MemoryStorage, Storage};
 use librekey_host::{HostError, HostPlatform, VirtualAuthenticator, encode};
 
@@ -179,8 +180,8 @@ impl Storage for BoundedHot {
     }
 }
 
-fn send_cbor(
-    engine: &mut Authenticator<BoundedHot, HostPlatform>,
+fn send_cbor<S: Storage>(
+    engine: &mut Authenticator<S, HostPlatform>,
     payload: &[u8],
     now: &mut u64,
 ) -> Vec<u8> {
@@ -257,4 +258,117 @@ fn output_for_transport_without_link_is_dropped() {
     let mut pkt = [0u8; 64];
     assert!(!router.next_packet(TransportId::Usb, &mut pkt));
     assert!(!router.next_packet(TransportId::Ble, &mut pkt));
+}
+
+/// Storage whose hot-region writes can be made to fail, to exercise the
+/// fail-closed PIN retry path.
+struct FailingHot {
+    inner: MemoryStorage,
+    fail_hot: bool,
+}
+
+impl Storage for FailingHot {
+    fn capacity(&self) -> usize {
+        self.inner.capacity()
+    }
+    fn state_len(&mut self) -> usize {
+        self.inner.state_len()
+    }
+    fn begin_commit(&mut self, total_len: usize) -> Result<(), StorageError> {
+        self.inner.begin_commit(total_len)
+    }
+    fn write_page(&mut self, index: usize, page: &[u8; 256]) -> Result<(), StorageError> {
+        self.inner.write_page(index, page)
+    }
+    fn finish_commit(&mut self) -> Result<(), StorageError> {
+        self.inner.finish_commit()
+    }
+    fn abort_commit(&mut self) {
+        self.inner.abort_commit()
+    }
+    fn read_state(&mut self, offset: usize, out: &mut [u8]) -> Result<usize, StorageError> {
+        self.inner.read_state(offset, out)
+    }
+    fn wipe(&mut self) -> Result<(), StorageError> {
+        self.inner.wipe()
+    }
+    fn supports_hot(&self) -> bool {
+        true
+    }
+    fn write_hot(&mut self, data: &[u8; HOT_DATA_LEN]) -> Result<(), StorageError> {
+        if self.fail_hot {
+            return Err(StorageError::Io);
+        }
+        self.inner.write_hot(data)
+    }
+    fn read_hot(&mut self, out: &mut [u8; HOT_DATA_LEN]) -> bool {
+        self.inner.read_hot(out)
+    }
+    fn clear_hot(&mut self) -> Result<(), StorageError> {
+        self.inner.clear_hot()
+    }
+}
+
+fn mc_uv_payload(rp: &str) -> Vec<u8> {
+    let body = encode(|w| {
+        w.map(5)?;
+        w.uint(1)?;
+        w.bytes(&[0x33; 32])?;
+        w.uint(2)?;
+        w.map(1)?;
+        w.text("id")?;
+        w.text(rp)?;
+        w.uint(3)?;
+        w.map(1)?;
+        w.text("id")?;
+        w.bytes(b"pin-user")?;
+        w.uint(4)?;
+        w.array(1)?;
+        w.map(2)?;
+        w.text("type")?;
+        w.text("public-key")?;
+        w.text("alg")?;
+        w.int(-7)?;
+        w.uint(7)?;
+        w.map(2)?;
+        w.text("rk")?;
+        w.bool(false)?;
+        w.text("uv")?;
+        w.bool(true)?;
+        Ok(())
+    });
+    let mut p = vec![0x01];
+    p.extend_from_slice(&body);
+    p
+}
+
+#[test]
+fn pin_fail_closed_when_retry_decrement_cannot_be_persisted() {
+    let storage = FailingHot {
+        inner: MemoryStorage::new(4096),
+        fail_hot: false,
+    };
+    let mut engine = Authenticator::new(storage, HostPlatform::new(b"pin-fault-seed"));
+    engine.set_uv_mode(true).unwrap();
+    let mut now = 0u64;
+
+    // Onboard PIN enrollment: enter + confirm.
+    engine.platform_mut().push_pin("1234");
+    engine.platform_mut().push_pin("1234");
+    let r = send_cbor(&mut engine, &mc_uv_payload("pin-fault.example"), &mut now);
+    assert_eq!(r[0], 0x00);
+    assert_eq!(engine.state().pin_retries, MAX_PIN_RETRIES);
+
+    // Wrong PIN while the hot log rejects writes: report Processing and lock
+    // the PIN in RAM instead of allowing unlimited guesses.
+    engine.storage_mut().fail_hot = true;
+    engine.platform_mut().push_pin("0000");
+    let r = send_cbor(&mut engine, &mc_uv_payload("pin-fault.example"), &mut now);
+    assert_eq!(r[0], CtapError::Processing.code());
+    assert_eq!(engine.state().pin_retries, 0);
+
+    // The next attempt is refused before any PIN prompt.
+    engine.platform_mut().push_pin("1234");
+    let r = send_cbor(&mut engine, &mc_uv_payload("pin-fault.example"), &mut now);
+    assert_eq!(r[0], CtapError::PinBlocked.code());
 }

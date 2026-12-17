@@ -8,7 +8,9 @@
 //! 5 pinUvAuthParam, 6 pinUvAuthProtocol.
 
 use super::*;
-use crate::authenticator::{Authenticator, MAX_FRAGMENT_LENGTH, perm};
+use crate::authenticator::{
+    ASSERTION_SEQUENCE_TIMEOUT_MS, Authenticator, MAX_FRAGMENT_LENGTH, Origin, perm,
+};
 use crate::crypto;
 use crate::error::{CtapError, CtapResult};
 use crate::platform::Platform;
@@ -27,6 +29,7 @@ fn auth_prefix(cmd: u8, out: &mut [u8; 34]) {
 #[inline(never)]
 pub(crate) fn handle<S: Storage, P: Platform>(
     auth: &mut Authenticator<S, P>,
+    origin: Origin,
     data: &[u8],
     out: &mut [u8],
     now_ms: u64,
@@ -133,8 +136,15 @@ pub(crate) fn handle<S: Storage, P: Platform>(
     if offset == 0 {
         auth.large_blob_next_offset = 0;
         auth.large_blob_expected_len = length as u16;
+        auth.large_blob_origin = origin;
+        auth.large_blob_deadline_ms = now_ms + ASSERTION_SEQUENCE_TIMEOUT_MS;
     } else {
         if auth.large_blob_expected_len == 0 {
+            return Err(CtapError::InvalidParameter);
+        }
+        // A staged set belongs to the transport/channel that started it and
+        // expires if the host goes away mid-transfer.
+        if auth.large_blob_origin != origin || now_ms >= auth.large_blob_deadline_ms {
             return Err(CtapError::InvalidParameter);
         }
         if offset != auth.large_blob_next_offset as u64 {
@@ -143,6 +153,7 @@ pub(crate) fn handle<S: Storage, P: Platform>(
         if length != auth.large_blob_expected_len as u64 {
             return Err(CtapError::InvalidParameter);
         }
+        auth.large_blob_deadline_ms = now_ms + ASSERTION_SEQUENCE_TIMEOUT_MS;
     }
     let start = offset as usize;
     let end = start + set.len();
@@ -156,6 +167,8 @@ pub(crate) fn handle<S: Storage, P: Platform>(
         let ok = crypto::ct_eq(&computed[..16], &auth.large_blob_pending[body..total]);
         auth.large_blob_next_offset = 0;
         auth.large_blob_expected_len = 0;
+        auth.large_blob_origin = Origin::Local;
+        auth.large_blob_deadline_ms = 0;
         if !ok {
             return Err(CtapError::IntegrityFailure);
         }

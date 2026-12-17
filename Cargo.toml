@@ -16,6 +16,7 @@ members = [
     "chips/stm32f4",
     "chips/rp",
     "chips/rp2350",
+    "chips/rp-common",
     "boards/ch32v203-ref",
     "boards/esp32-devkit",
     "boards/esp32p4-devkit",
@@ -52,6 +53,7 @@ librekey-ui = { path = "crates/librekey-ui" }
 librekey-ch32v203 = { path = "chips/ch32v203" }
 librekey-stm32f4 = { path = "chips/stm32f4" }
 librekey-rp = { path = "chips/rp" }
+librekey-rp-common = { path = "chips/rp-common" }
 librekey-rp2350 = { path = "chips/rp2350" }
 librekey-board-rp2040-pico = { path = "boards/rp2040-pico" }
 librekey-board-rp2350-pico = { path = "boards/rp2350-pico" }

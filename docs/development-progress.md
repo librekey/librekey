@@ -27,8 +27,9 @@
 | 文档主图切换 8-bit 像素风 | ✅ 已完成（三张文档主图已按 pixel 重渲染检查） | `2a69a21` | 三份 `docs/schematics/*.kdl` 根节点写入 `style="pixel"`；`just schematics` 产出 pixel 版 `ch32v203-ref-schematic` / `esp32c3-devkit-schematic` / `architecture-overview` 主图；渲染器未写 style 时默认主题仍为 `paper`，其余样式对照仍在 `docs/schematics/styles/` |
 | CTAP 2.1 协议能力补全：权限令牌、扩展、largeBlobs、config、attestation | ✅ 已完成（host 测试全过；两固件编译链接通过） | 未提交（工作区） | `PinUvAuthToken` 权限模型（0x09 权限位/绑定/30 s 超时/UP 后降为 lbw）；hmac-secret / credBlob / largeBlobKey / minPinLength 扩展；`authenticatorLargeBlobs`（0x0C）；`authenticatorConfig`（0x0D：toggleAlwaysUv、setMinPINLength）；packed 自证明；常驻凭据全局签名计数；状态快照 LKS3；存储缩到 8 KiB、凭据槽 8 个、代码区 120 KiB 以容纳功能；新增 4 项 flows 集成测试 |
 | 架构优化：冷热存储分离、损坏锁定与接口收敛 | ✅ 已完成（160 项 host 测试通过；四芯片固件 release 构建通过，未提交） | 工作区改动 | LKS5（epoch）+ 12 KiB 默认存储（两 4 KiB bank + 4 KiB 热区日志；CH32V203 紧凑 7.5 KiB 布局）；`MAX_STATE_LEN = 3314`；损坏快照显式锁定（仅 getInfo/reset）；`Origin` 枚举、`Rng`/`UiPlatform` 拆分、Router 未知传输丢弃；事务式提交、CI、随机化往返测试与文档同步 |
+| 安全与传输架构收敛（评审整改） | ✅ 已完成（188 项 host 测试通过；12 个固件目标 release 构建通过，未提交） | 工作区改动 | 密钥 Drop 清零；`getNextAssertion`/largeBlobs 分片绑定 Origin + 30 s 超时；PIN 重试持久化失败 fail-closed；outbox 公平排空（跳过忙链路）/keepalive 槽回收；Router 按 `transport_mask` 只建所需链路；状态快照 `LKS` v6（兼容读取旧 `LKS5` 并在下次提交重写）；PIN/列表上限常量单源；板级 build.rs 共享 driver；抽出 `chips/rp-common`；getInfo 静态 CBOR 预编码与 `Router::tick` 非内联回收 CH32 体积；文档同步 |
 
-最新测试计数：core 18、host 48（flows 20 + ui_pin 13 + router 5 + ble_frames 6 + storage_resilience 4）、librekey-store 15、librekey-ble 29、librekey-ui 21、librekey-board 18、四个板级 crate 各 1（共 4）、librekey-schematic 16，共 **169** 项，全部通过（`cargo test --workspace --exclude librekey-fw-esp32`；ESP32-C3 固件为 RISC-V `no_main` 且 `esp-hal` 与 `ch32-hal` 的 `critical-section` restore-state feature 冲突，host 测试需排除）。
+最新测试计数：core 20、host 53（flows 21 + ui_pin 13 + router 8 + ble_frames 6 + storage_resilience 5）、librekey-store 15、librekey-ble 30、librekey-ui 21、librekey-board 18、librekey-board-config 9、板级 crate 共 6（CH32V203/STM32F411/RP2040/RP2350 各 1，ESP32 devkit 2，ESP32-P4 0）、librekey-schematic 16，共 **188** 项，全部通过（`cargo test --workspace --exclude librekey-fw-esp32`；ESP32 固件为 RISC-V `no_main` 且 `esp-hal` 与 `ch32-hal` 的 `critical-section` restore-state feature 冲突，host 测试需排除）。
 
 ## 各阶段完成内容
 
@@ -123,11 +124,11 @@
 | 区段 | 大小 (B) |
 | --- | --- |
 | `.vector_table` | 1356 |
-| `.text` | 114772 |
-| `.rodata` | 2864 |
+| `.text` | 118582 |
+| `.rodata` | 3144 |
 | `.data` | 32 |
-| 代码区合计 | **119 024**（上限 122880，余量 ~3.8 KiB） |
-| `.bss` | 23072 |
+| 代码区合计 | **123 114**（上限 123392，余量 278 B） |
+| `.bss` | 21104 |
 
 > 本轮 CTAP 2.1 补全后：代码区从 112 KiB 上限改为 120 KiB、固化存储从 16 KiB 缩到 8 KiB（2 bank × 16 页，容量 3840 B ≥ `MAX_STATE_LEN` 3328），常驻凭据表 16 → 8 槽；`sign_der` 改为手写 DER 编码（省掉 `der` 编解码约 4.5 KiB 代码），`.bss` 因凭据表减半反而从 25256 降到 23072。
 板抽象重构后代码 +560 B（板级 crate 拆层与泛型平台 bring-up），`.bss` +4976 B（板对象/平台帧缓冲随 `Board` 移入主 future 布局变化）。相比板级 UI 前（98342 B / .bss 13400 B）：代码 +13.4 KiB（键盘/PIN/菜单状态机、字体与渲染器、SSD1306 驱动、I/O 映射），RAM +7.4 KiB。字体/渲染器若需进一步压缩，可把 `glyph` 改为更小的分段查表或去掉部分符号。C8T6（64 KiB flash）仍放不下。

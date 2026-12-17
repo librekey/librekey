@@ -8,7 +8,8 @@ trust model. Items marked "Done" are already implemented in code.
 
 **Current state**
 
-* The snapshot (`state.rs`, magic `LKS5`) is stored in plaintext. Resident
+* The snapshot (`state.rs`, header `LKS` + format version byte, currently v6;
+  legacy `LKS5` is accepted and migrated on the next commit) is stored in plaintext. Resident
   credential private keys, the device key (which wraps non-discoverable
   credential IDs), the PIN hash (`SHA-256(pin)[..16]`) and all metadata are
   directly readable from flash. Non-discoverable credentials are not in the
@@ -20,6 +21,10 @@ trust model. Items marked "Done" are already implemented in code.
 * There is no anti-rollback counter. Replaying an older snapshot (copied from
   the other bank or from a backup) can restore consumed PIN retries, resurrect
   deleted credentials or undo `authenticatorReset`.
+* **Done**: a failed durable PIN-retry decrement fails closed (`pin_retries`
+  is forced to 0 in RAM, command returns `PROCESSING`) instead of letting a
+  reboot restore the old retry budget; pending registrations and assertion sets
+  wipe their key material on every drop path (`Drop` impls).
 * **Done**: `State::load` failures no longer silently fall back to a fresh
   state. `Authenticator::new` sets `state_corrupt`, only `getInfo` and
   `authenticatorReset` (plus the local factory reset) are accepted, and all

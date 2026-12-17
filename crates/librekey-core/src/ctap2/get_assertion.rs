@@ -2,8 +2,8 @@
 
 use super::*;
 use crate::authenticator::{
-    AssertionSet, Authenticator, Operation, Origin, Outcome, Pending, PinStage, STATELESS_MARKER,
-    UP_TIMEOUT_MS, UvResume, perm,
+    ASSERTION_SEQUENCE_TIMEOUT_MS, AssertionSet, Authenticator, Operation, Origin, Outcome,
+    Pending, PinStage, STATELESS_MARKER, UP_TIMEOUT_MS, UvResume, perm,
 };
 use crate::cred_id;
 use crate::crypto;
@@ -15,7 +15,7 @@ use crate::state::{
 };
 use crate::storage::Storage;
 
-const MAX_ALLOW_LIST: usize = 16;
+const MAX_ALLOW_LIST: usize = super::MAX_CREDENTIAL_COUNT_IN_LIST as usize;
 
 /// hmac-secret extension input (CTAP 2.1 §12.5).
 #[derive(Clone, Copy)]
@@ -389,6 +389,8 @@ pub(crate) fn start<S: Storage, P: Platform>(
         count: fcount as u8,
         next: 0,
         ext,
+        origin,
+        deadline_ms: now_ms + ASSERTION_SEQUENCE_TIMEOUT_MS,
     };
 
     if local_uv {
@@ -438,8 +440,12 @@ pub(crate) fn finish_first<S: Storage, P: Platform>(
     auth: &mut Authenticator<S, P>,
     mut pg: PendingGetAssertion,
     out: &mut [u8],
+    now_ms: u64,
 ) -> CtapResult<usize> {
     let n = build_next(auth, &mut pg.set, out)?;
+    // A pending assertion may have waited up to UP_TIMEOUT_MS for the user;
+    // start (or restart) the sequence clock once the first result is emitted.
+    pg.set.deadline_ms = now_ms + ASSERTION_SEQUENCE_TIMEOUT_MS;
     auth.last_assertion = Some(pg.set);
     Ok(n)
 }
@@ -448,6 +454,8 @@ pub(crate) fn finish_first<S: Storage, P: Platform>(
 #[inline(never)]
 pub(crate) fn next_assertion<S: Storage, P: Platform>(
     auth: &mut Authenticator<S, P>,
+    origin: Origin,
+    now_ms: u64,
     data: &[u8],
     out: &mut [u8],
 ) -> CtapResult<usize> {
@@ -456,13 +464,27 @@ pub(crate) fn next_assertion<S: Storage, P: Platform>(
         it.finish()?;
     }
     let mut set = auth.last_assertion.take().ok_or(CtapError::NotAllowed)?;
-    if set.next >= set.count {
-        // Nothing left; getNextAssertion is no longer valid.
+    // The assertion sequence belongs to the transport/channel that started
+    // it, expires after an idle period, and ends once all results are sent.
+    // Any failure drops `set` (its Drop wipes the stateless key material).
+    let same_origin = match origin {
+        Origin::Host { transport, cid } => set.origin.matches_host(transport, cid),
+        Origin::Local => false,
+    };
+    if !same_origin {
+        // Another transport/channel must not consume (or DoS) the sequence:
+        // reject the request and keep the set for its real owner.
+        auth.last_assertion = Some(set);
         return Err(CtapError::NotAllowed);
     }
-    let r = build_next(auth, &mut set, out);
+    if now_ms >= set.deadline_ms || set.next >= set.count {
+        // Expired or exhausted: drop it (Drop wipes stateless key material).
+        return Err(CtapError::NotAllowed);
+    }
+    let r = build_next(auth, &mut set, out)?;
+    set.deadline_ms = now_ms + ASSERTION_SEQUENCE_TIMEOUT_MS;
     auth.last_assertion = Some(set);
-    r
+    Ok(r)
 }
 
 fn build_next<S: Storage, P: Platform>(
@@ -485,7 +507,7 @@ fn build_next<S: Storage, P: Platform>(
     } else {
         None
     };
-    let cred: StoredCredential = if let Some(s) = stateless {
+    let mut cred: StoredCredential = if let Some(s) = stateless {
         StoredCredential {
             rp_id_hash: s.rp_id_hash,
             private_key: s.private_key,
@@ -497,7 +519,6 @@ fn build_next<S: Storage, P: Platform>(
     } else {
         auth.state.creds[idx]
     };
-    let resident = cred.is_resident();
     let mut id_out = [0u8; MAX_CRED_ID_LEN];
     let id_len = if let Some(s) = stateless {
         let n = s.cred_id_len as usize;
@@ -532,35 +553,19 @@ fn build_next<S: Storage, P: Platform>(
     }
 
     // Signature counters (CTAP 2.1 §6.2): discoverable and stateless
-    // credentials report the authenticator's global counter, other stored
-    // credentials a per-credential one.
-    let old_cred_count = if is_stateless {
-        0
-    } else {
-        auth.state.creds[idx].sign_count
-    };
+    // credentials both report the authenticator-global counter. There are no
+    // stored non-resident credentials in this design (they are stateless), so
+    // every assertion is a hot-field update persisted as a small append.
     let old_global = auth.state.global_sign_count;
-    let bump = |c: u32| match c.wrapping_add(1) {
+    let new_count = match old_global.wrapping_add(1) {
         0 => 1,
         v => v,
     };
-    let new_count = if is_stateless || resident {
-        // Global counter: only a hot-field change, persisted as a small append.
-        let v = bump(old_global);
-        auth.state.global_sign_count = v;
-        if let Err(e) = auth.persist_hot() {
-            auth.state.global_sign_count = old_global;
-            return Err(e);
-        }
-        v
-    } else {
-        let v = bump(old_cred_count);
-        if let Err(e) = auth.commit_state_changes(&mut |s| s.creds[idx].sign_count = v) {
-            auth.state.creds[idx].sign_count = old_cred_count;
-            return Err(e);
-        }
-        v
-    };
+    auth.state.global_sign_count = new_count;
+    if let Err(e) = auth.persist_hot() {
+        auth.state.global_sign_count = old_global;
+        return Err(e);
+    }
     if fresh && set.ext.token_used && set.up {
         auth.pin_token_after_up();
     }
@@ -675,6 +680,12 @@ fn build_next<S: Storage, P: Platform>(
         }
     }
 
+    crypto::zeroize(&mut cred.private_key);
+    if let Some(mut s) = stateless {
+        crypto::zeroize(&mut s.private_key);
+        crypto::zeroize(&mut s.cred_blob);
+        crypto::zeroize(&mut s.cred_id);
+    }
     set.next += 1;
     Ok(w.len())
 }

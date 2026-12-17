@@ -1,0 +1,11 @@
+[package]
+name = "librekey-rp-common"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Shared RP2040/RP2350 flash-store glue for the LibreKey authenticator (embassy-rp QSPI flash -> librekey_store::PageFlash)"
+
+[target.'cfg(target_arch = "arm")'.dependencies]
+librekey-core = { workspace = true }
+librekey-store = { workspace = true }
+embassy-rp = { version = "0.10.0", default-features = false, features = ["rt"] }

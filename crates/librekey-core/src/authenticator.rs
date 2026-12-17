@@ -31,6 +31,11 @@ pub const MAX_FRAGMENT_LENGTH: usize = MAX_MSG - 64;
 pub const MAX_CHANNELS: usize = 4;
 /// How long the authenticator waits for a touch or PIN entry before timing out.
 pub const UP_TIMEOUT_MS: u64 = 30_000;
+/// How long an assertion sequence (getAssertion -> getNextAssertion) stays
+/// usable, and how long largeBlobs fragment staging stays bound to its
+/// originating transport/channel. Also the idle extension on each
+/// getNextAssertion.
+pub const ASSERTION_SEQUENCE_TIMEOUT_MS: u64 = 30_000;
 /// CTAPHID keepalive (UPNEEDED) cadence while waiting for the user.
 pub const KEEPALIVE_INTERVAL_MS: u64 = 100;
 
@@ -145,12 +150,30 @@ pub(crate) struct AssertionSet {
     pub count: u8,
     pub next: u8,
     pub ext: crate::ctap2::get_assertion::AssertionExtensions,
+    /// Transport/channel that started the assertion sequence; only that
+    /// origin may call getNextAssertion.
+    pub origin: Origin,
+    /// Wall-clock deadline (ms) after which the sequence is no longer usable.
+    pub deadline_ms: u64,
+}
+
+impl Drop for AssertionSet {
+    fn drop(&mut self) {
+        // A stateless credential carries its private key inside the assertion
+        // set; wipe it on every path that drops the set (next command, reset,
+        // idle expiry, error, ...).
+        if let Some(s) = self.stateless.as_mut() {
+            crate::crypto::zeroize(&mut s.private_key);
+            crate::crypto::zeroize(&mut s.cred_blob);
+            crate::crypto::zeroize(&mut s.cred_id);
+        }
+    }
 }
 
 /// Where an operation came from so responses go back to the same transport /
 /// CTAPHID channel. Local board-menu workflows use `Local` instead of a
 /// sentinel channel ID.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Origin {
     Host { transport: TransportId, cid: u32 },
     Local,
@@ -219,6 +242,10 @@ pub(crate) enum PinStage {
 }
 
 /// What to do after the onboard PIN succeeded.
+///
+/// No heap in `no_std` firmware: this enum lives once inside `Authenticator`,
+/// and its inline credential buffers dominate the struct anyway.
+#[allow(clippy::large_enum_variant)]
 pub(crate) enum UvResume {
     /// Local menu workflow: nothing protocol-level to resume.
     None,
@@ -272,6 +299,11 @@ pub struct Authenticator<S: Storage, P: Platform> {
     pub(crate) pin_token: Option<PinToken>,
     pub(crate) pending: Option<Pending>,
     pub(crate) last_assertion: Option<AssertionSet>,
+    /// Origin that started the current largeBlobs `set` staging;
+    /// `Origin::Local` means no staging is active (largeBlobs is host-only).
+    pub(crate) large_blob_origin: Origin,
+    /// Deadline (ms) for continuing a staged largeBlobs `set`.
+    pub(crate) large_blob_deadline_ms: u64,
 
     // Volatile state of a multi-fragment largeBlobs write (CTAP 2.1 §6.10).
     pub(crate) large_blob_next_offset: u16,
@@ -318,7 +350,8 @@ impl<S: Storage, P: Platform> Authenticator<S, P> {
     pub fn new(mut storage: S, platform: P) -> Self {
         let (mut state, state_corrupt) = match State::load(&mut storage) {
             Ok(s) => (s, false),
-            Err(StorageError::Empty) => (State::fresh(), false),
+            // Empty medium (fresh device) is `Ok(State::fresh())`; anything
+            // else is a damaged snapshot and locks the engine.
             Err(_) => (State::fresh(), true),
         };
         if !state_corrupt {
@@ -336,6 +369,8 @@ impl<S: Storage, P: Platform> Authenticator<S, P> {
             pin_token: None,
             pending: None,
             last_assertion: None,
+            large_blob_origin: Origin::Local,
+            large_blob_deadline_ms: 0,
             large_blob_next_offset: 0,
             large_blob_expected_len: 0,
             large_blob_pending: [0; crate::state::LARGE_BLOB_MAX_LEN],
@@ -732,21 +767,36 @@ impl<S: Storage, P: Platform> Authenticator<S, P> {
         if payload.len() > MAX_TX {
             return false;
         }
-        for slot in self.outbox.iter_mut() {
+        let mut dst = None;
+        for (i, slot) in self.outbox.iter().enumerate() {
             if slot.is_none() {
-                let mut data = [0u8; MAX_TX];
-                data[..payload.len()].copy_from_slice(payload);
-                *slot = Some(OutMsg {
-                    transport,
-                    cid,
-                    cmd,
-                    len: payload.len(),
-                    data,
-                });
-                return true;
+                dst = Some(i);
+                break;
             }
         }
-        false
+        // A full outbox may only hold keepalives; a real response is more
+        // important than a keepalive, so reclaim the oldest keepalive slot.
+        if dst.is_none() && cmd != hid_cmd::KEEPALIVE {
+            for (i, slot) in self.outbox.iter().enumerate() {
+                if matches!(slot, Some(m) if m.cmd == hid_cmd::KEEPALIVE) {
+                    dst = Some(i);
+                    break;
+                }
+            }
+        }
+        let Some(i) = dst else {
+            return false;
+        };
+        let mut data = [0u8; MAX_TX];
+        data[..payload.len()].copy_from_slice(payload);
+        self.outbox[i] = Some(OutMsg {
+            transport,
+            cid,
+            cmd,
+            len: payload.len(),
+            data,
+        });
+        true
     }
 
     /// Transport-level CTAPHID error (e.g. `INVALID_CMD`, `MSG_CANCELED`).
@@ -774,12 +824,30 @@ impl<S: Storage, P: Platform> Authenticator<S, P> {
         None
     }
 
-    /// Put a message back at the front of the queue (link was busy).
-    pub fn requeue_out(&mut self, msg: OutMsg) {
-        for slot in self.outbox.iter_mut() {
-            if slot.is_none() {
-                *slot = Some(msg);
-                return;
+    /// Offer queued outgoing messages to `send` in FIFO order. `send` returns
+    /// `true` when the message was accepted (or should be dropped) and `false`
+    /// when the destination link is busy. Busy messages stay queued in order
+    /// while messages for ready links are still delivered, so one slow
+    /// transport cannot block another (and removal compacts the queue, keeping
+    /// FIFO order for each transport).
+    pub(crate) fn flush_outbox(
+        &mut self,
+        mut send: impl FnMut(TransportId, u32, u8, &[u8]) -> bool,
+    ) {
+        let mut i = 0;
+        while i < OUTBOX_LEN {
+            let Some(msg) = self.outbox[i].as_ref() else {
+                i += 1;
+                continue;
+            };
+            if send(msg.transport, msg.cid, msg.cmd, msg.payload()) {
+                for j in i..OUTBOX_LEN - 1 {
+                    self.outbox[j] = self.outbox[j + 1].take();
+                }
+                self.outbox[OUTBOX_LEN - 1] = None;
+                // Same index now holds the next message.
+            } else {
+                i += 1;
             }
         }
     }
@@ -944,7 +1012,7 @@ impl<S: Storage, P: Platform> Authenticator<S, P> {
         }
         self.deny_streak[idx] = 0;
         self.clear_prompt();
-        self.finish_pending(p);
+        self.finish_pending(p, now_ms);
     }
 
     fn handle_deny(&mut self, now_ms: u64) {
@@ -1140,12 +1208,13 @@ impl<S: Storage, P: Platform> Authenticator<S, P> {
 
     /// Decrement retries, persist, and return the CTAP error to report.
     ///
-    /// The in-memory counter is always decremented; a failed commit is
-    /// surfaced as `Processing` instead of silently pretending the attempt
-    /// was recorded.
+    /// If the decremented counter cannot be made durable, fail closed: lock
+    /// the PIN in RAM (`pin_retries = 0`) so the session cannot keep guessing
+    /// while a reboot would restore the old, larger retry budget.
     fn pin_fail_persist(&mut self) -> CtapError {
         self.state.pin_retries = self.state.pin_retries.saturating_sub(1);
         if self.persist_hot().is_err() {
+            self.state.pin_retries = 0;
             return CtapError::Processing;
         }
         if self.state.pin_retries == 0 {
@@ -1224,6 +1293,7 @@ impl<S: Storage, P: Platform> Authenticator<S, P> {
                         self,
                         PendingGetAssertion { set },
                         &mut out[1..],
+                        now_ms,
                     );
                     self.clear_prompt();
                     self.complete_cbor(origin, &mut out, r);
@@ -1232,7 +1302,7 @@ impl<S: Storage, P: Platform> Authenticator<S, P> {
         }
     }
 
-    fn finish_pending(&mut self, p: Pending) {
+    fn finish_pending(&mut self, p: Pending, now_ms: u64) {
         match p {
             Pending::MakeCredential { origin, inner, .. } => {
                 let mut out = [0u8; MAX_TX];
@@ -1241,7 +1311,7 @@ impl<S: Storage, P: Platform> Authenticator<S, P> {
             }
             Pending::GetAssertion { origin, inner, .. } => {
                 let mut out = [0u8; MAX_TX];
-                let r = ctap2::get_assertion::finish_first(self, inner, &mut out[1..]);
+                let r = ctap2::get_assertion::finish_first(self, inner, &mut out[1..], now_ms);
                 self.complete_cbor(origin, &mut out, r);
             }
             Pending::Reset { origin, .. } => {
@@ -1284,6 +1354,8 @@ impl<S: Storage, P: Platform> Authenticator<S, P> {
         self.last_assertion = None;
         self.large_blob_next_offset = 0;
         self.large_blob_expected_len = 0;
+        self.large_blob_origin = Origin::Local;
+        self.large_blob_deadline_ms = 0;
         self.deny_streak = [0; 3];
         self.state_corrupt = false;
         Ok(())
@@ -1298,27 +1370,12 @@ impl<S: Storage, P: Platform> Drop for Authenticator<S, P> {
             crate::crypto::zeroize(&mut k);
         }
         self.clear_pin_token();
-        if let Some(mut p) = self.pending.take() {
-            wipe_pending_secrets(&mut p);
-        }
+        // `pending` / `last_assertion` wipe their own key material on drop
+        // (see the `Drop` impls on `PendingMakeCredential` / `AssertionSet`).
+        self.pending = None;
+        self.last_assertion = None;
+        self.large_blob_origin = Origin::Local;
         self.state.wipe_secrets();
         crate::crypto::zeroize(&mut self.large_blob_pending);
-    }
-}
-
-fn wipe_pending_secrets(pending: &mut Pending) {
-    match pending {
-        Pending::MakeCredential { inner, .. } => {
-            crate::crypto::zeroize(&mut inner.private_key);
-            crate::crypto::zeroize(&mut inner.cred_id);
-        }
-        Pending::Uv {
-            resume: UvResume::MakeCredential(inner),
-            ..
-        } => {
-            crate::crypto::zeroize(&mut inner.private_key);
-            crate::crypto::zeroize(&mut inner.cred_id);
-        }
-        _ => {}
     }
 }

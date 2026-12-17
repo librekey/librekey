@@ -300,3 +300,50 @@ fn randomized_states_roundtrip_through_storage() {
         );
     }
 }
+
+#[test]
+fn legacy_lks5_snapshot_loads_and_rewrites_as_current_version() {
+    let mut st = State::fresh();
+    st.pin_set = true;
+    st.pin_hash = [0x5A; PIN_HASH_LEN];
+    st.global_sign_count = 9;
+    st.add_credential(StoredCredential {
+        cred_id: [0x33; 32],
+        rp_id_hash: [0x44; 32],
+        private_key: [0x66; 32],
+        flags: CRED_FLAG_RK,
+        ..Default::default()
+    })
+    .unwrap();
+
+    let mut s = storage();
+    st.commit(&mut s).unwrap();
+    assert_eq!(&s.committed[..4], &STATE_MAGIC);
+    // Rewrite the header to the legacy magic, as an old firmware wrote it.
+    s.committed[..4].copy_from_slice(&LEGACY_MAGIC_LKS5);
+
+    let loaded = State::load(&mut s).unwrap();
+    assert!(loaded.pin_set);
+    assert_eq!(loaded.global_sign_count, 9);
+    assert_eq!(loaded.cred_count, 1);
+    assert_eq!(loaded.creds[0].private_key, [0x66; 32]);
+
+    // The next full commit migrates the header to the current version.
+    loaded.commit(&mut s).unwrap();
+    assert_eq!(&s.committed[..4], &STATE_MAGIC);
+    assert_eq!(&s.committed[..3], b"LKS");
+    assert_eq!(s.committed[3], STATE_FORMAT_VERSION);
+    let again = State::load(&mut s).unwrap();
+    assert_eq!(again.creds[0].cred_id, [0x33; 32]);
+}
+
+#[test]
+fn unknown_snapshot_version_is_corrupt() {
+    let st = State::fresh();
+    let mut s = storage();
+    st.commit(&mut s).unwrap();
+    s.committed[3] = STATE_FORMAT_VERSION.wrapping_add(1);
+    assert_eq!(State::load(&mut s).err(), Some(StorageError::Corrupt));
+    s.committed[3] = b'X';
+    assert_eq!(State::load(&mut s).err(), Some(StorageError::Corrupt));
+}

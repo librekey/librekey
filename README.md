@@ -51,7 +51,7 @@ families:
 crates/
   librekey-core/     Portable no_std FIDO2/CTAP2 core (CBOR, P-256, AES, SHA-256,
                      CTAPHID link + Router, CTAP2 commands, PIN protocols 1 & 2
-                     and onboard PIN (LKS5 state snapshot + hot metadata log), resident credential table, stateless credential IDs)
+                     and onboard PIN (LKS v6 state snapshot + hot metadata log), resident credential table, stateless credential IDs)
   librekey-store/    Shared two-bank snapshot + hot-record log flash credential
                      store (no_std, host-tested with NOR-semantics fake flash)
   librekey-ble/      Backend-agnostic BLE building blocks (BleBackend seam,
@@ -167,7 +167,7 @@ docs/                Architecture, porting guide, CH32V203 / ESP32 BLE family /
 | PIN | 8 retries, `getPINRetries`, `getKeyAgreement`, `setPIN`, `changePIN`, `getPINToken`, `getPinUvAuthTokenUsingPinWithPermissions` (0x09; permission bits mc/ga/cm/be/lbw/acfg, RP-ID binding, 30 s idle timeout, permissions reduced to `lbw` after UP), protocol 1 (AES-256-CBC) and protocol 2 (HKDF + AES-256-CBC, `pinUvAuthProtocols = [2, 1]`) |
 | Attestation | `packed` self-attestation (ES256 signed by the credential key; no device-unique batch certificate yet) |
 | Large blobs | Serialized large-blob array persisted in state (max 1024 bytes, chunked get/set with integrity check), `getInfo` option `largeBlobs=true` in clientPIN mode (false in internal-PIN mode, where no `pinUvAuthToken` can be obtained) |
-| Storage | Atomic snapshot commits (power loss safe), LKS5 snapshot, 3314-byte max snapshot, two 4 KiB banks + 4 KiB hot-record log (CH32V203: 7.5 KiB compact geometry) |
+| Storage | Atomic snapshot commits (power loss safe), versioned LKS v6 snapshot (legacy LKS5 accepted), 3314-byte max snapshot, two 4 KiB banks + 4 KiB hot-record log (CH32V203: 7.5 KiB compact geometry) |
 | User presence | Non-blocking poll with CTAPHID keepalives every 100 ms and a 30 s timeout |
 
 Not implemented yet: device-unique attestation certificates (basic/packed

@@ -2,9 +2,8 @@
 //!
 //! All primitives are pure Rust (`p256`, `sha2`, `hmac`, `aes`) so the same
 //! code runs on every chip. A chip with a hardware accelerator can later
-//! replace this module through the `Crypto` seam documented in
-//! `docs/architecture.md`; for now the functions here are the only place that
-//! touches keys.
+//! replace this module behind a narrow trait seam; for now the functions here
+//! are the only place that touches keys.
 
 use aes::cipher::{BlockDecrypt, BlockEncrypt, KeyInit, generic_array::GenericArray};
 use hmac::{Hmac, Mac};

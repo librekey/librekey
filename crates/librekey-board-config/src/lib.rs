@@ -1922,5 +1922,127 @@ pub fn field_value(b: &BoardConfig, field: &str) -> Result<String, Error> {
     Ok(v)
 }
 
+// ---------------------------------------------------------------------------
+// Shared build-script driver (used by every `boards/*/build.rs`)
+// ---------------------------------------------------------------------------
+
+fn build_env_feature_enabled(feature: &str) -> bool {
+    let key = format!(
+        "CARGO_FEATURE_{}",
+        feature.to_ascii_uppercase().replace(['-', '.'], "_")
+    );
+    std::env::var_os(key).is_some()
+}
+
+fn announce_board_reruns(all: &[BoardConfig], boards_dir: &Path) {
+    println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rerun-if-changed={}", boards_dir.display());
+    for b in all {
+        println!("cargo:rerun-if-changed={}", b.source.display());
+        println!(
+            "cargo:rerun-if-env-changed=CARGO_FEATURE_{}",
+            b.feature().to_ascii_uppercase().replace(['-', '.'], "_")
+        );
+    }
+}
+
+fn enabled_board_features(all: &[BoardConfig]) -> Vec<String> {
+    let enabled: Vec<String> = all
+        .iter()
+        .map(|b| b.feature())
+        .filter(|f| build_env_feature_enabled(f))
+        .collect();
+    if enabled.len() > 1 {
+        panic!(
+            "enable at most one board-* feature, found: {}",
+            enabled.join(", ")
+        );
+    }
+    enabled
+}
+
+fn emit_board_config(boards_dir: &Path, chip: &str, enabled: &[String]) -> String {
+    let config = select_profile(boards_dir, chip, enabled)
+        .unwrap_or_else(|e| panic!("cannot select board profile for `{chip}`: {e}"));
+    let code = generate_rust(&config).unwrap_or_else(|e| panic!("cannot generate board code: {e}"));
+    let out_dir = PathBuf::from(
+        std::env::var("OUT_DIR").expect("OUT_DIR must be set by cargo for build scripts"),
+    );
+    std::fs::write(out_dir.join("board_gen.rs"), code).expect("write board_gen.rs");
+    println!("cargo:rustc-env=LIBREKEY_BOARD_ID={}", config.id);
+    // Fallback sanity check: default profile exists for every supported chip.
+    let _ = default_board_id(chip);
+    config.id
+}
+
+/// `build.rs` body for a crate that targets one fixed chip (CH32V203, STM32F411,
+/// RP2040, RP2350, ESP32-P4). A `board-*` Cargo feature may narrow the KDL
+/// profile; it must belong to `chip`.
+pub fn build_script_for_chip(chip: &str) {
+    let manifest_dir =
+        PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
+    let boards_dir = manifest_dir.join("../../boards");
+    let all = load_all(&boards_dir).unwrap_or_else(|e| panic!("invalid KDL board profiles: {e}"));
+    announce_board_reruns(&all, &boards_dir);
+    let enabled = enabled_board_features(&all);
+    if let Some(feature) = enabled.first() {
+        let profile = all
+            .iter()
+            .find(|b| &b.feature() == feature)
+            .expect("enabled board feature came from boards/*.kdl");
+        if profile.chip != chip {
+            panic!(
+                "board feature `{feature}` is for chip `{}`, but this crate targets `{chip}`",
+                profile.chip
+            );
+        }
+    }
+    emit_board_config(&boards_dir, chip, &enabled);
+}
+
+/// `build.rs` body for a multi-chip board crate: exactly one of
+/// `chip_features` selects the MCU, and at most one `board-*` feature selects
+/// the KDL profile for that chip (default profile when none is enabled).
+pub fn build_script_for_chip_features(chip_features: &[&str]) {
+    let manifest_dir =
+        PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
+    let boards_dir = manifest_dir.join("../../boards");
+    let all = load_all(&boards_dir).unwrap_or_else(|e| panic!("invalid KDL board profiles: {e}"));
+    announce_board_reruns(&all, &boards_dir);
+    for chip in chip_features {
+        println!(
+            "cargo:rerun-if-env-changed=CARGO_FEATURE_{}",
+            chip.to_ascii_uppercase()
+        );
+    }
+    let selected_chips: Vec<&str> = chip_features
+        .iter()
+        .copied()
+        .filter(|chip| build_env_feature_enabled(chip))
+        .collect();
+    if selected_chips.len() != 1 {
+        panic!(
+            "enable exactly one chip feature ({}), found: [{}]",
+            chip_features.join("/"),
+            selected_chips.join(", ")
+        );
+    }
+    let chip = selected_chips[0];
+    let enabled = enabled_board_features(&all);
+    if let Some(feature) = enabled.first() {
+        let profile = all
+            .iter()
+            .find(|b| &b.feature() == feature)
+            .expect("enabled board feature came from boards/*.kdl");
+        if profile.chip != chip {
+            panic!(
+                "board feature `{feature}` is for chip `{}`, but chip feature `{chip}` is selected",
+                profile.chip
+            );
+        }
+    }
+    emit_board_config(&boards_dir, chip, &enabled);
+}
+
 #[cfg(test)]
 mod tests;

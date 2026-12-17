@@ -74,8 +74,6 @@ pub enum StorageError {
     Full,
     /// The flash (or other medium) rejected a program/erase operation.
     Io,
-    /// No committed state found (fresh device).
-    Empty,
     /// Committed state is corrupt beyond recovery.
     Corrupt,
 }

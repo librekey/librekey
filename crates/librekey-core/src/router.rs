@@ -16,7 +16,7 @@ use crate::authenticator::{
     DEVICE_VERSION_MAJOR, DEVICE_VERSION_MINOR, HID_PACKET_SIZE, MAX_CHANNELS, MAX_MSG, MAX_TX,
     hid_cmd, hid_err,
 };
-use crate::platform::{Platform, TransportId};
+use crate::platform::{Platform, TRANSPORT_BLE, TRANSPORT_USB, TransportId};
 use crate::storage::Storage;
 
 #[derive(Clone, Copy)]
@@ -91,6 +91,7 @@ impl CtapHidLink {
     }
 
     /// Queue a response message (`CBOR`, `WINK`, `ERROR`, ...) for this link.
+    #[inline(never)]
     pub fn queue_tx(&mut self, cid: u32, cmd: u8, payload: &[u8]) -> bool {
         if self.tx.active || payload.len() > MAX_TX {
             return false;
@@ -308,29 +309,39 @@ fn link_index(t: TransportId) -> Option<usize> {
     }
 }
 
-/// Multi-transport router: one CTAP2 engine, one CTAPHID link per transport.
+/// Multi-transport router: one CTAP2 engine, and a CTAPHID link only for the
+/// transports the platform advertises (USB-only boards do not allocate the
+/// BLE link's buffers, and vice versa).
 pub struct Router<S: Storage, P: Platform> {
     engine: Authenticator<S, P>,
-    links: [CtapHidLink; LINK_COUNT],
+    links: [Option<CtapHidLink>; LINK_COUNT],
 }
 
 impl<S: Storage, P: Platform> Router<S, P> {
     pub fn new(storage: S, platform: P) -> Self {
         let mut engine = Authenticator::new(storage, platform);
+        let mut mask = engine.platform_ref().transport_mask();
+        if mask & (TRANSPORT_USB | TRANSPORT_BLE) == 0 {
+            // Platforms that predate masks or report only unknown transports
+            // default to USB, matching getInfo's fallback.
+            mask |= TRANSPORT_USB;
+        }
         let mut seeds = [0u8; 8];
         engine.platform_mut().fill_random(&mut seeds);
-        let usb = CtapHidLink::new(
-            TransportId::Usb,
-            u32::from_le_bytes([seeds[0], seeds[1], seeds[2], seeds[3]]),
-        );
-        let ble = CtapHidLink::new(
-            TransportId::Ble,
-            u32::from_le_bytes([seeds[4], seeds[5], seeds[6], seeds[7]]),
-        );
-        Self {
-            engine,
-            links: [usb, ble],
+        let mut links: [Option<CtapHidLink>; LINK_COUNT] = [const { None }; LINK_COUNT];
+        if mask & TRANSPORT_USB != 0 {
+            links[0] = Some(CtapHidLink::new(
+                TransportId::Usb,
+                u32::from_le_bytes([seeds[0], seeds[1], seeds[2], seeds[3]]),
+            ));
         }
+        if mask & TRANSPORT_BLE != 0 {
+            links[1] = Some(CtapHidLink::new(
+                TransportId::Ble,
+                u32::from_le_bytes([seeds[4], seeds[5], seeds[6], seeds[7]]),
+            ));
+        }
+        Self { engine, links }
     }
 
     pub fn engine(&self) -> &Authenticator<S, P> {
@@ -342,16 +353,15 @@ impl<S: Storage, P: Platform> Router<S, P> {
     }
 
     pub fn link_mut(&mut self, transport: TransportId) -> Option<&mut CtapHidLink> {
-        link_index(transport).map(|i| &mut self.links[i])
+        link_index(transport).and_then(|i| self.links[i].as_mut())
     }
 
     /// Feed one 64-byte report from `transport`.
     pub fn on_report(&mut self, transport: TransportId, report: &[u8], now_ms: u64) {
-        let Some(idx) = link_index(transport) else {
+        let Self { engine, links } = self;
+        let Some(link) = link_index(transport).and_then(|i| links[i].as_mut()) else {
             return;
         };
-        let Self { engine, links } = self;
-        let link = &mut links[idx];
         if let Some(inbound) = link.handle_packet(report, now_ms) {
             engine.handle_message(
                 transport,
@@ -366,8 +376,8 @@ impl<S: Storage, P: Platform> Router<S, P> {
 
     /// Pop the next 64-byte report to send on `transport`, if any.
     pub fn next_packet(&mut self, transport: TransportId, out: &mut [u8; HID_PACKET_SIZE]) -> bool {
-        match link_index(transport) {
-            Some(idx) => self.links[idx].next_packet(out),
+        match link_index(transport).and_then(|i| self.links[i].as_mut()) {
+            Some(link) => link.next_packet(out),
             None => false,
         }
     }
@@ -379,6 +389,7 @@ impl<S: Storage, P: Platform> Router<S, P> {
     /// platform, so the router polls it here: boards use this to service
     /// local UI (settings menu, keypad scanning, toast expiry). Any event
     /// returned in the idle state is ignored.
+    #[inline(never)]
     pub fn tick(&mut self, now_ms: u64) {
         if self.engine.is_waiting_for_user() {
             self.engine.tick(now_ms);
@@ -389,19 +400,14 @@ impl<S: Storage, P: Platform> Router<S, P> {
         Self::drain(engine, links);
     }
 
-    fn drain(engine: &mut Authenticator<S, P>, links: &mut [CtapHidLink; LINK_COUNT]) {
-        while let Some(msg) = engine.pop_out() {
-            // Messages for transports without a link (e.g. `Other`) are dropped
-            // instead of being misrouted onto USB.
-            let Some(idx) = link_index(msg.transport) else {
-                continue;
-            };
-            let link = &mut links[idx];
-            if !link.queue_tx(msg.cid, msg.cmd, msg.payload()) {
-                // Link is still transmitting a previous message; keep it.
-                engine.requeue_out(msg);
-                break;
+    fn drain(engine: &mut Authenticator<S, P>, links: &mut [Option<CtapHidLink>; LINK_COUNT]) {
+        engine.flush_outbox(|transport, cid, cmd, payload| {
+            match link_index(transport).and_then(|i| links[i].as_mut()) {
+                // No link for this transport (e.g. `Other`, or a transport the
+                // platform does not advertise): drop instead of misrouting.
+                None => true,
+                Some(link) => link.queue_tx(cid, cmd, payload),
             }
-        }
+        });
     }
 }

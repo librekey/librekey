@@ -15,7 +15,8 @@ use librekey_core::authenticator::{
 };
 use librekey_core::crypto::Drbg;
 use librekey_core::platform::{
-    Operation, PinBuffer, PinInput, PinPurpose, Prompt, Rng, TransportId, UiPlatform, UserEvent,
+    Operation, PinBuffer, PinInput, PinPurpose, Prompt, Rng, TRANSPORT_BLE, TRANSPORT_USB,
+    TransportId, UiPlatform, UserEvent,
 };
 use librekey_core::router::Router;
 use librekey_core::storage::MemoryStorage;
@@ -64,6 +65,7 @@ pub struct HostPlatform {
     pub prompt: RecordedPrompt,
     pub prompt_history: Vec<RecordedPrompt>,
     events: VecDeque<UserEvent>,
+    transport_mask: u8,
 }
 
 impl HostPlatform {
@@ -74,7 +76,16 @@ impl HostPlatform {
             prompt: RecordedPrompt::None,
             prompt_history: Vec::new(),
             events: VecDeque::new(),
+            // The virtual authenticator exposes both links unless a test
+            // narrows the mask (mirroring USB-only / BLE-only boards).
+            transport_mask: TRANSPORT_USB | TRANSPORT_BLE,
         }
+    }
+
+    /// Restrict which transports the router allocates links for.
+    pub fn with_transports(mut self, mask: u8) -> Self {
+        self.transport_mask = mask;
+        self
     }
 
     pub fn push_event(&mut self, event: UserEvent) {
@@ -115,6 +126,10 @@ impl Rng for HostPlatform {
 }
 
 impl UiPlatform for HostPlatform {
+    fn transport_mask(&self) -> u8 {
+        self.transport_mask
+    }
+
     fn set_prompt(&mut self, prompt: Prompt<'_>) {
         let recorded = match prompt {
             Prompt::None => RecordedPrompt::None,

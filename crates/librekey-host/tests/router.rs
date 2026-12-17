@@ -182,3 +182,155 @@ fn idle_tick_polls_platform_and_keeps_scripted_events() {
         librekey_host::RecordedPrompt::None
     ));
 }
+
+fn mc_resident(rp: &str, user: &[u8]) -> Vec<u8> {
+    encode(|w| {
+        w.map(5)?;
+        w.uint(1)?;
+        w.bytes(&[0x5a; 32])?;
+        w.uint(2)?;
+        w.map(1)?;
+        w.text("id")?;
+        w.text(rp)?;
+        w.uint(3)?;
+        w.map(1)?;
+        w.text("id")?;
+        w.bytes(user)?;
+        w.uint(4)?;
+        w.array(1)?;
+        w.map(2)?;
+        w.text("type")?;
+        w.text("public-key")?;
+        w.text("alg")?;
+        w.int(-7)?;
+        w.uint(7)?;
+        w.map(2)?;
+        w.text("rk")?;
+        w.bool(true)?;
+        w.text("uv")?;
+        w.bool(false)?;
+        Ok(())
+    })
+}
+
+fn ga_resident(rp: &str, cdh: u8) -> Vec<u8> {
+    encode(|w| {
+        w.map(3)?;
+        w.uint(1)?;
+        w.text(rp)?;
+        w.uint(2)?;
+        w.bytes(&[cdh; 32])?;
+        w.uint(5)?;
+        w.map(2)?;
+        w.text("up")?;
+        w.bool(true)?;
+        w.text("uv")?;
+        w.bool(false)?;
+        Ok(())
+    })
+}
+
+#[test]
+fn get_next_assertion_is_bound_to_its_channel_and_expires() {
+    let mut va = VirtualAuthenticator::new(b"assertion-origin-seed", 4096);
+    let _usb = va.init().unwrap();
+    let ble = va.init_on(TransportId::Ble).unwrap();
+
+    va.ctap2(0x01, &mc_resident("assert.example", b"user-1"))
+        .unwrap();
+    va.ctap2(0x01, &mc_resident("assert.example", b"user-2"))
+        .unwrap();
+
+    // Start an assertion sequence on USB (two resident credentials).
+    va.ctap2(0x02, &ga_resident("assert.example", 0x30))
+        .unwrap();
+
+    // A getNextAssertion from another channel is rejected AND leaves the
+    // sequence owned by USB intact.
+    match va.ctap2_on(TransportId::Ble, ble, 0x08, &[0xa0]) {
+        Err(HostError::Device(code)) => assert_eq!(code, CtapError::NotAllowed.code()),
+        other => panic!("expected NOT_ALLOWED on foreign channel, got {other:?}"),
+    }
+    va.ctap2(0x08, &[0xa0]).unwrap();
+    // Exhausted: the set is dropped.
+    match va.ctap2(0x08, &[0xa0]) {
+        Err(HostError::Device(code)) => assert_eq!(code, CtapError::NotAllowed.code()),
+        other => panic!("expected NOT_ALLOWED when exhausted, got {other:?}"),
+    }
+
+    // Idle expiry: after ASSERTION_SEQUENCE_TIMEOUT_MS the sequence is gone.
+    va.ctap2(0x02, &ga_resident("assert.example", 0x31))
+        .unwrap();
+    va.now_ms += 31_000;
+    match va.ctap2(0x08, &[0xa0]) {
+        Err(HostError::Device(code)) => assert_eq!(code, CtapError::NotAllowed.code()),
+        other => panic!("expected NOT_ALLOWED after expiry, got {other:?}"),
+    }
+}
+
+#[test]
+fn router_only_allocates_links_advertised_by_the_platform() {
+    use librekey_core::platform::{TRANSPORT_BLE, TRANSPORT_USB};
+    use librekey_core::storage::MemoryStorage;
+    use librekey_host::HostPlatform;
+
+    let platform = HostPlatform::new(b"usb-only-seed").with_transports(TRANSPORT_USB);
+    let mut va = VirtualAuthenticator::with_parts(MemoryStorage::new(4096), platform);
+    let usb = va.init().unwrap();
+    assert_eq!(
+        va.transact(usb, hid_cmd::PING, b"usb-only").unwrap(),
+        b"usb-only"
+    );
+    // No BLE link was allocated, so BLE reports are ignored.
+    assert!(matches!(
+        va.init_on(TransportId::Ble),
+        Err(HostError::HostTimeout)
+    ));
+
+    let platform = HostPlatform::new(b"ble-only-seed").with_transports(TRANSPORT_BLE);
+    let mut va = VirtualAuthenticator::with_parts(MemoryStorage::new(4096), platform);
+    let ble = va.init_on(TransportId::Ble).unwrap();
+    assert_eq!(
+        va.transact_on(TransportId::Ble, ble, hid_cmd::PING, b"ble-only")
+            .unwrap(),
+        b"ble-only"
+    );
+    assert!(matches!(va.init(), Err(HostError::HostTimeout)));
+}
+
+#[test]
+fn busy_link_does_not_block_other_transport_or_reorder_its_own_queue() {
+    let mut va = VirtualAuthenticator::new(b"fair-outbox-seed", 4096);
+    let usb = va.init().unwrap();
+    let ble = va.init_on(TransportId::Ble).unwrap();
+
+    // First BLE response stays in the BLE link tx buffer (host not reading).
+    va.send_message_on(TransportId::Ble, ble, hid_cmd::CBOR, &[0x04, 0xa0]);
+    // Second BLE request: its response waits in the engine outbox (link busy).
+    va.send_message_on(TransportId::Ble, ble, hid_cmd::CBOR, &[0x04, 0xa0]);
+
+    // A USB response must reach the USB link immediately even though the
+    // older BLE message is still waiting for its busy link.
+    va.send_message(usb, hid_cmd::CBOR, &[0x04, 0xa0]);
+    let mut pkt = [0u8; 64];
+    assert!(va.router_mut().next_packet(TransportId::Usb, &mut pkt));
+    assert_eq!(u32::from_be_bytes([pkt[0], pkt[1], pkt[2], pkt[3]]), usb);
+    assert_eq!(pkt[4], 0x80 | hid_cmd::CBOR);
+
+    // Drain BLE: both queued BLE responses eventually arrive, in order.
+    let mut cbor_responses = 0usize;
+    for _ in 0..64 {
+        while va.router_mut().next_packet(TransportId::Ble, &mut pkt) {
+            if pkt[4] == (0x80 | hid_cmd::CBOR) {
+                assert_eq!(u32::from_be_bytes([pkt[0], pkt[1], pkt[2], pkt[3]]), ble);
+                cbor_responses += 1;
+            }
+        }
+        let now = va.now_ms;
+        va.router_mut().tick(now);
+        if cbor_responses == 2 {
+            break;
+        }
+    }
+    assert_eq!(cbor_responses, 2);
+}

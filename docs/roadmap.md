@@ -16,20 +16,22 @@
   whitelist and `forceChangePin`; `enableEnterpriseAttestation` rejected);
   packed self-attestation (`fmt: "packed"`, ES256 signature by the credential
   key over authData‖clientDataHash); resident credentials share the global
-  signature counter while non-resident ones keep per-credential counters;
+  signature counter (all assertions use the authenticator-global counter);
   `getInfo` reports FIDO_2_1 first, the new extensions/options (`alwaysUv`,
   `authnrCfg`, `largeBlobs`) and fields `maxSerializedLargeBlobArray`,
   `minPINLength`, `firmwareVersion`, `forcePINChange`, `maxCredBlobLength`,
   `maxRPIDsForSetMinPINLength`, `remainingDiscoverableCredentials`.
-  State snapshot is now `LKS5` (`MAX_STATE_LEN` 3314) with a hot metadata log
+  State snapshot is now `LKS` v6 (legacy `LKS5` accepted and migrated on next
+  commit, `MAX_STATE_LEN` 3314) with a hot metadata log
   for the signature counter and PIN retries; the credential table is 8
   resident slots, the default flash store is 12 KiB (two 4 KiB banks + 4 KiB
   hot log; CH32V203 uses a compact 7.5 KiB geometry with 14-page banks and 2
   hot pages) and `sign_der` encodes ASN.1 DER manually. CTAPHID framing
   follows the spec (initial packet `cmd|0x80`, continuation 7-bit seq, `INIT`
   8-byte nonce). Host tests now cover CBOR/state randomized roundtrips,
-  corrupt-snapshot lockout, hot-log persistence/compaction and multi-transport
-  output filtering — see `docs/development-progress.md`.
+  corrupt-snapshot lockout, legacy-snapshot migration, hot-log
+  persistence/compaction, channel-scoped assertion/largeBlobs staging and
+  multi-transport output filtering — see `docs/development-progress.md`.
   Not done: device-unique attestation certificates (`x5c`), enterprise
   attestation, built-in-UV PIN token subcommands (0x06/0x07 →
   `UNSUPPORTED_OPTION`), individually-attested credential IDs (optional).

@@ -2,9 +2,9 @@
 
 LibreKey is split into three layers so the protocol code is written once and
 each chip port only supplies the hardware seams. The core and the board layer
-are ISA-agnostic (`no_std`, bare-metal `target_os = "none"`); nine firmwares
-exist across two architectures: RISC-V (CH32V203 and the Espressif ESP32
-family: C2, C3, C5, C6, C61, H2) and ARM Cortex-M (STM32F411, RP2040).
+are ISA-agnostic (`no_std`, bare-metal `target_os = "none"`); twelve firmware
+targets exist across three ISAs: RISC-V (CH32V203, ESP32 C2/C3/C5/C6/C61/H2 and
+ESP32-P4), Xtensa (ESP32-S3) and ARM Cortex-M (STM32F411, RP2040, RP2350).
 
 ```
 +--------------------------------------------------------------+
@@ -26,7 +26,7 @@ family: C2, C3, C5, C6, C61, H2) and ARM Cortex-M (STM32F411, RP2040).
 |  cbor.rs            CBOR writer/reader                       |
 |  crypto.rs          SHA-256, HMAC, HKDF, AES-256-CBC,        |
 |                     P-256 ECDSA/ECDH, DRBG                   |
-|  state.rs           persisted state snapshot [LKS1]          |
+|  state.rs           persisted state snapshot (LKS + version) |
 |  storage.rs         Storage trait + MemoryStorage (host)     |
 |  platform.rs        Platform trait (RNG + presence)          |
 +--------------------------------------------------------------+
@@ -54,7 +54,9 @@ Snapshot semantics:
 The core serializes the whole state (epoch, device key, PIN hash/retries, up to
 `MAX_CREDENTIALS` = 8 stored discoverable credentials, sequence counter,
 large-blob array) into a single snapshot of at most `MAX_STATE_LEN = 3314`
-bytes. Cold state changes go through `State::commit` via
+bytes. The header is `LKS` + a format version byte (currently 6); the loader
+also accepts the legacy `LKS5` header (identical body layout) and the next
+full commit rewrites it as the current version. Cold state changes go through `State::commit` via
 `Authenticator::commit_state_changes` (transactional: on commit failure the
 in-memory state reloads from flash). Frequent small changes (global sign
 counter, PIN retries) append a 12-byte hot record through `persist_hot()`
@@ -136,9 +138,10 @@ decouples chip and board with KDL v2 profiles (`boards/*.kdl`) parsed by
 `crates/librekey-board-config`: a chip feature selects the MCU, an optional
 `board-*` feature selects the profile (defaults: `luatos-core-esp32c3` for C3,
 `<chip>-devkit` otherwise for ESP32 — including `esp32s3-devkit`, `ch32v203-ref` / `stm32f411-blackpill` /
-`rp2040-pico` / `rp2350-pico` / `esp32p4-devkit` for the USB boards), each board's `build.rs` generates
-`board_gen.rs` (`BOARD_INFO`, flash/pairing/storage constants, banner, pin-wiring
-macros), and the `justfile`/`scripts/package.sh`/host tools query the same
+`rp2040-pico` / `rp2350-pico` / `esp32p4-devkit` for the USB boards), the shared driver in
+`librekey-board-config` (`build_script_for_chip` / `build_script_for_chip_features`, called by each
+board's one-line `build.rs`) generates `board_gen.rs` (`BOARD_INFO`, flash/pairing/storage constants,
+banner, pin-wiring macros), and the `justfile`/`scripts/package.sh`/host tools query the same
 files via the CLI. USB boards also share `crates/librekey-usb`
 (`UsbIdentity`, `TransportBuffers`, `run_ctaphid`), so the five firmwares only
 supply pins, drivers and the post-init hook. ESP32-P4's `esp-hal` 1.3 USB OTG
@@ -158,12 +161,16 @@ driver implements `embassy-usb-driver` 0.3, so `librekey-usb` also exposes
 
 | Crate | Chip | Transport | Notes |
 | --- | --- | --- | --- |
-| `chips/ch32v203` + `boards/ch32v203-ref` + `firmware/ch32v203` | WCH CH32V203RBT6 (RV32IMAC, 128 KiB flash) | USB HID (`embassy-usb` + `ch32-hal`) | board crate owns store + keypad/OLED/LED platform; firmware only adds USB HID; onboard PIN (`librekey-ui`), 7.5 KiB compact credential store (2 banks × 14 pages + 2 hot pages, LKS5 state) |
+| `chips/ch32v203` + `boards/ch32v203-ref` + `firmware/ch32v203` | WCH CH32V203RBT6 (RV32IMAC, 128 KiB flash) | USB HID (`embassy-usb` + `ch32-hal`) | board crate owns store + keypad/OLED/LED platform; firmware only adds USB HID; onboard PIN (`librekey-ui`), 7.5 KiB compact credential store (2 banks × 14 pages + 2 hot pages, LKS v6 state) |
 | `chips/esp32` + `boards/esp32-devkit` + `firmware/esp32` | Espressif ESP32 BLE family: RISC-V C2 (RV32IMC, UART0 console), C3 (RV32IMC), C5/C6/C61/H2 (RV32IMAC), Xtensa LX7 S3 (`xtensa-esp32s3-none-elf`, USB Serial/JTAG GPIO20/19, BOOT GPIO0), BLE 5.x | BLE FIDO CTAP2 GATT service (`0xFFFD`) via `esp-radio` BLE controller + `trouble-host` 0.8; USB Serial/JTAG console (UART0 on C2; USB Serial/JTAG + UART0 mirror on C3) | one chip feature selects the HAL/bootloader/DMA/radio features and pin map; board crate owns partition lookup + store + per-chip BOOT platform + console and hands `BT`/`TIMG0` back to the chip-independent firmware; `NativeBle: BleBackend` + `BleSecurityPolicy`; shared `librekey-store`, hardware RNG; see `docs/esp32.md` |
 | `chips/stm32f4` + `boards/stm32f411-blackpill` + `firmware/stm32f411` | ST STM32F411CE (ARM Cortex-M4F, 512 KiB flash, 128 KiB SRAM, USB OTG FS) | USB HID (`embassy-usb` + `embassy-stm32` OTG FS driver, PA11/PA12) | first ARM port; store banks in separate 128 KiB sectors 5/6 plus hot log in sector 7 (`bank_offset` + `erase_size`), UID+jitter DRBG (no hardware TRNG on F411), `ButtonPlatform`; see `docs/stm32f411.md` |
 | `chips/rp` + `boards/rp2040-pico` + `firmware/rp2040` | Raspberry Pi RP2040 (ARM Cortex-M0+, 264 KiB SRAM, 2 MiB QSPI flash, USB device) | USB HID (`embassy-usb` + `embassy-rp` USB driver) | store in top 12 KiB of QSPI flash (4 KiB sectors: two banks + hot log), flash-UID+JEDEC+jitter DRBG (no hardware TRNG on RP2040), `ButtonPlatform`; see `docs/rp2040.md` |
 | `chips/rp2350` + `boards/rp2350-pico` + `firmware/rp2350` | Raspberry Pi RP2350A (ARM Cortex-M33, 520 KiB SRAM, 4 MiB QSPI flash, USB device, hardware TRNG) | USB HID (`librekey-usb` + `embassy-usb` + `embassy-rp` USB driver) | store in top 12 KiB of 4 MiB QSPI flash, hardware TRNG (`embassy-rp::trng`), 512-byte-aligned vector table after the bootrom IMAGE_DEF `.start_block`, `ButtonPlatform`; Pico 2 profile selected from KDL |
 | `chips/esp32p4` + `boards/esp32p4-devkit` + `firmware/esp32p4` | Espressif ESP32-P4 (dual-core RV32IMAFC, 768 KiB SRAM, USB 2.0 OTG, hardware RNG, no BLE radio) | USB HID (`librekey-usb::next` + `embassy-usb` 0.7 + `esp-hal` 1.3 USB OTG driver, GPIO26/27) | store in the 16 KiB `storage` flash partition (4 KiB sectors, 12 KiB + spare), hardware RNG (`esp-hal::rng::Rng`), `ButtonPlatform`, KDL-generated `BOARD_INFO`/pins; see `docs/esp32.md` |
+
+RP2040 and RP2350 share their `embassy-rp` QSPI flash-to-`PageFlash` glue in
+`chips/rp-common` (`HwFlash<FLASH_BYTES, STORE_OFFSET, SECTOR_SIZE>`); only the
+entropy source and USB identity differ per chip.
 
 ARM ports share the same `embassy-usb` git revision as CH32V203. The
 crates.io `embassy-stm32` 0.6.0 / `embassy-rp` 0.10.0 releases predate the
@@ -209,6 +216,20 @@ esp-hal's `.rwtext.checked` flash path linkable; see `docs/esp32.md`.
 * Responses are serialized in `tx_buf` and popped as 64-byte reports with
   `next_packet()`; the caller must drain them before feeding another host
   packet.
+* `Router` allocates a `CtapHidLink` only for the transports in
+  `platform.transport_mask()` (USB-only boards no longer reserve the BLE
+  link's buffers, and BLE-only boards no longer reserve USB's). Outputs for a
+  transport without a link are dropped.
+* The engine outbox is a small FIFO (3 × 1 KiB). `flush_outbox` walks it in
+  order but skips messages whose link is currently busy, so a slow transport
+  cannot block another transport's responses or reorder its own queue. A real
+  response may reclaim a queued keepalive slot when the outbox is full; pure
+  keepalives are dropped instead of displacing responses.
+* Cross-channel state is owned: `getNextAssertion` only accepts the
+  transport/channel that started the assertion sequence (a foreign request is
+  rejected without consuming the set), and largeBlobs `set` fragments are
+  bound to their originating channel. Both sequences expire after
+  `ASSERTION_SEQUENCE_TIMEOUT_MS` (30 s idle).
 * Pending CTAP2 operations (waiting for UP) are finished from `tick()`.
 
 ## CTAP2 layer (`ctap2/`)
@@ -259,10 +280,11 @@ Credential model (current implementation):
 
 ### State snapshot format (`state.rs`)
 
-Magic `"LKS5"`, all integers big-endian; every full commit bumps `epoch`:
+Header `"LKS"` + format version byte (currently `6`), all integers big-endian;
+every full commit bumps `epoch`:
 
 ```
-"LKS5" | epoch u32 | device_key 32 | pin_set u8 | pin_retries u8 | uv_mode u8 | next_seq u32 | cred_count u8
+"LKS" + version 6 | epoch u32 | device_key 32 | pin_set u8 | pin_retries u8 | uv_mode u8 | next_seq u32 | cred_count u8
 | min_pin_length u8 | pin_len_codepoints u8 | flags u8 | global_sign_count u32
 | rp_count u8 | rp_hashes[32 x rp_count]
 [pin_hash 16 B if pin_set]
@@ -282,7 +304,12 @@ Hot record (12 bytes, little-endian):
 when no erased page remains `write_hot` returns `StorageError::Full` and the
 core performs a full commit, then clears the hot region.
 
-Changing the layout bumps the magic and discards old state.
+Format changes bump the version byte. The loader keeps an explicit path for
+older headers: the legacy `LKS5` snapshot (same body layout as v6) is accepted
+and rewritten as v6 on the next full commit, so a firmware update does not
+lock or wipe credentials/PIN merely because the header changed. A future layout
+change must add its own decode/migration arm instead of reusing the new parser;
+unknown headers remain `Corrupt` and lock the device until reset.
 
 ## Crypto choices
 
@@ -298,7 +325,15 @@ Changing the layout bumps the magic and discards old state.
   resistance; `reseed()` mixes in fresh input; `Drop` wipes key/block.
 * Sensitive buffers (credential private keys, PIN hash, PIN tokens, key
   agreement scalar, session keys, decrypted PINs, DRBG state) are wiped with
-  volatile writes via `crypto::zeroize` when dropped or replaced.
+  volatile writes via `crypto::zeroize` when dropped or replaced. Pending
+  registration (`PendingMakeCredential`) and assertion sets (`AssertionSet`,
+  which may hold a stateless credential's private key) implement `Drop`, so
+  touch-cancel/deny/timeout/PIN-cancel/exhausted-sequence paths wipe them
+  automatically instead of relying on manual cleanup at each call site.
+* A failed durable PIN retry decrement (`write_hot` error) fails closed: the
+  in-memory counter is forced to 0 (PIN blocked until reset) and the command
+  reports `PROCESSING`, rather than leaving the old retry budget restorable by
+  a reboot.
 * `sign_der` uses RFC 6979 deterministic ECDSA via `p256::ecdsa::SigningKey`.
 
 ## Host test harness (`librekey-host`)
@@ -306,8 +341,10 @@ Changing the layout bumps the magic and discards old state.
 * `HostPlatform`: seeded DRBG + scripted user presence (`auto_present` or
   queued events pushed by tests). The user-facing desktop simulator is the
   sibling project `librepass`, which uses `librekey-core` directly.
-* `tests/router.rs`: 5 tests for multi-transport routing (channel isolation,
-  busy, cancelled origins, delayed responses, WINK) plus idle platform poll.
+* `tests/router.rs`: 8 tests for multi-transport routing (channel isolation,
+  busy, cancelled origins, delayed responses, WINK, channel-scoped assertion
+  sequences with expiry, link allocation from the transport mask, fair outbox
+  draining under a busy link) plus idle platform poll.
 * `tests/ui_pin.rs`: 10 tests for prompt/event UI behaviour and onboard PIN.
 * `VirtualAuthenticator`: speaks CTAPHID over an in-memory 64-byte-report
   "USB cable" (`init`, `transact`, `send_message`/`pump`, `ctap2`,

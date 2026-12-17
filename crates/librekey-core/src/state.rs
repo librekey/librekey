@@ -3,7 +3,7 @@
 //! Serialized as a versioned snapshot with a small explicit layout (no serde):
 //!
 //! ```text
-//! magic "LKS5" | epoch u32 | device_key 32 | pin_set u8 | pin_retries u8 | uv_mode u8 | next_seq u32 | cred_count u8
+//! magic "LKS" + version u8 (currently 6) | epoch u32 | device_key 32 | pin_set u8 | pin_retries u8 | uv_mode u8 | next_seq u32 | cred_count u8
 //! | min_pin_length u8 | pin_len_codepoints u8 | flags u8 | global_sign_count u32
 //! | rp_count u8 | rp_hashes[32 x rp_count]
 //! [pin_hash 16 bytes if pin_set]
@@ -18,8 +18,12 @@
 //! `flags` bit 0 = forcePINChange, bit 1 = alwaysUv. `large_blob` holds the
 //! serialized large-blob array (magic byte + entries + 16-byte SHA-256 prefix).
 //!
-//! All integers are big-endian. The layout is internal to the firmware; a
-//! format change bumps the magic/version and wipes old state.
+//! All integers are big-endian. The layout is internal to the firmware.
+//! Format changes bump the version byte in the header; the loader keeps an
+//! explicit path for the older layout so an upgrade can migrate the state
+//! instead of silently locking/erasing it. The previous header `"LKS5"` has a
+//! body layout identical to v6 and is therefore accepted and rewritten as v6
+//! on the next full commit.
 //!
 //! `epoch` is bumped by every full snapshot commit. It is mirrored in the
 //! separate hot-metadata record (sign counter + PIN retries) so a hot record
@@ -65,7 +69,12 @@ pub const MAX_STATE_LEN: usize = STATE_HEADER_LEN
     + 2
     + LARGE_BLOB_MAX_LEN;
 
-pub const STATE_MAGIC: [u8; 4] = *b"LKS5";
+/// Current snapshot format version (4th byte of the header).
+pub const STATE_FORMAT_VERSION: u8 = 6;
+/// Snapshot header: `LKS` + version byte.
+pub const STATE_MAGIC: [u8; 4] = [b'L', b'K', b'S', STATE_FORMAT_VERSION];
+/// Legacy v5 header, accepted on load (identical body layout to v6).
+pub const LEGACY_MAGIC_LKS5: [u8; 4] = *b"LKS5";
 
 /// Maximum size of the credBlob extension value stored with a credential.
 pub const MAX_CRED_BLOB_LEN: usize = 32;
@@ -79,7 +88,7 @@ pub const MAX_MIN_PIN_LENGTH_RP_IDS: usize = 2;
 /// Default minimum PIN length before `setMinPINLength` raises it.
 pub const INITIAL_MIN_PIN_LENGTH: u8 = 4;
 /// Maximum PIN length in Unicode code points.
-pub const MAX_PIN_LENGTH: u8 = 63;
+pub const MAX_PIN_LENGTH: u8 = crate::authenticator::MAX_PIN_LEN;
 
 /// UV entry mode (persisted configuration).
 pub const UV_MODE_CLIENT_PIN: u8 = 0;
@@ -429,7 +438,10 @@ impl State {
         let mut rd = StateReader::new(storage, total);
         let mut magic = [0u8; 4];
         rd.read_exact(&mut magic)?;
-        if magic != STATE_MAGIC {
+        // v6 and legacy v5 share the same body layout. When a future version
+        // changes the layout, add a dedicated decode path here for each older
+        // header instead of reusing the new parser.
+        if magic != STATE_MAGIC && magic != LEGACY_MAGIC_LKS5 {
             return Err(StorageError::Corrupt);
         }
         let mut tmp4 = [0u8; 4];

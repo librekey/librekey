@@ -6,9 +6,10 @@ RP2040 ports for ARM examples) needs four things:
 
 1. a `Storage` implementation (power-loss safe snapshot storage),
 2. a `Platform` implementation (random bytes + non-blocking user presence),
-3. a USB HID transport feeding 64-byte CTAPHID reports to
-   `Authenticator::handle_packet()` and sending `next_packet()` reports,
-4. a tiny main loop that calls `tick()` periodically.
+3. a `Router` (or equivalent) transport feeding 64-byte CTAPHID reports to
+   `Router::on_report(TransportId::Usb, &report, now_ms)` and sending
+   `Router::next_packet(TransportId::Usb, &mut out)` reports,
+4. a tiny main loop that calls `Router::tick(now_ms)` periodically.
 
 ## 1. Storage
 
@@ -16,7 +17,7 @@ Implement `librekey_core::storage::Storage`:
 
 ```rust
 trait Storage {
-    fn capacity(&self) -> usize;            // >= 4096 (MAX_STATE_LEN)
+    fn capacity(&self) -> usize;            // >= MAX_STATE_LEN (3314)
     fn state_len(&mut self) -> usize;
     fn begin_commit(&mut self, total_len: usize) -> Result<(), StorageError>;
     fn write_page(&mut self, index: usize, page: &[u8; 256]) -> Result<(), StorageError>;
@@ -32,7 +33,13 @@ Requirements:
 * After any power loss, `read_state` must return either the previous complete
   snapshot or the new complete snapshot — never a mixture.
 * Pages are 256 bytes; the last page is zero padded. The core's snapshots are
-  at most 4096 bytes.
+  at most `MAX_STATE_LEN = 3314` bytes.
+* Optional hot-metadata log: override `supports_hot() -> true` and implement
+  `write_hot(&[u8; 12])`, `read_hot(&mut [u8; 12])`, `clear_hot()` to append
+  epoch-tagged sign-counter / PIN-retry records without rewriting the snapshot
+  (see `librekey-store::FlashStore`; the 12-byte record layout is in
+  `librekey-core::storage`). Stores that only support full snapshots keep the
+  defaults (no hot support).
 
 Reuse on NOR flashes: depend on `crates/librekey-store`
 (`FlashStore<F: PageFlash>`, already used by CH32V203 with 256-byte pages,
@@ -123,14 +130,17 @@ thin `boards/<name>` crate that wires pins and drivers:
   input and output reports (descriptor in `chips/ch32v203/src/hw.rs::usb`).
 * Endpoints: one interrupt IN and one interrupt OUT, 64-byte max packet,
   interval 1–10 ms.
-* Feed each received 64-byte report to `auth.handle_packet(&report, now_ms)`
+* Feed each received 64-byte report to `router.on_report(TransportId::Usb, &report, now_ms)`
   and immediately drain responses:
 
 ```rust
-while auth.next_packet(&mut out) {
+while router.next_packet(TransportId::Usb, &mut out) {
     hid_writer.write(&out).await; // 64-byte report
 }
 ```
+
+`Router::new(storage, platform)` allocates only the CTAPHID links advertised by
+`platform.transport_mask()` (USB-only boards skip the BLE link buffers).
 
 If your USB stack's read future is not cancel-safe, read in a dedicated task
 and pass packets through a small channel (as the CH32V203 firmware does with
@@ -141,15 +151,19 @@ and pass packets through a small channel (as the CH32V203 firmware does with
 ```rust
 loop {
     select(recv_packet(), ticker_5ms.next()).await;
-    match packet { Some(p) => auth.handle_packet(&p, now_ms()), None => auth.tick(now_ms()) }
+    match packet {
+        Some(p) => router.on_report(TransportId::Usb, &p, now_ms()),
+        None => router.tick(now_ms()),
+    }
     drain_tx().await;
 }
 ```
 
-* `tick()` polls user presence, sends `KEEPALIVE(UP_NEEDED)` every 100 ms
+* `Router::tick()` polls user presence, sends `KEEPALIVE(UP_NEEDED)` every 100 ms
   and times out after 30 s. Use a millisecond timestamp from boot.
-* LED feedback: `auth.activity(now_ms)` returns `Idle`, `WaitingForUser` or
-  `Wink`; `auth.is_waiting_for_user()` is also available.
+* LED feedback: `router.engine().activity(now_ms)` returns `Idle`,
+  `WaitingForUser` or `Wink`; `router.engine().is_waiting_for_user()` is also
+  available.
 
 ## 5. Firmware size and linker layout
 

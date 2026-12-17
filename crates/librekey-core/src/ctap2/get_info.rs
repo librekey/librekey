@@ -1,7 +1,7 @@
 //! authenticatorGetInfo (0x04).
 
 use super::*;
-use crate::authenticator::{Authenticator, MAX_MSG};
+use crate::authenticator::Authenticator;
 use crate::cbor::Writer;
 use crate::error::CtapResult;
 use crate::platform::{Platform, TRANSPORT_BLE, TRANSPORT_USB};
@@ -41,114 +41,102 @@ pub(crate) fn handle<S: Storage, P: Platform>(
     }
 
     let mut w = Writer::new(out);
-    w.map(17).cbor()?;
-
+    // Static parts of the fixed-shape response are pre-encoded CBOR chunks.
+    // This keeps the firmware-side encoder small (getInfo is answered over
+    // every transport); the dynamic fields below are still encoded with the
+    // typed writer. Tests decode the whole map, so drift in these bytes fails.
+    w.raw(&[0xB1]).cbor()?; // map(17)
     // 1: versions
-    w.uint(1).cbor()?;
-    w.array(2).cbor()?;
-    w.text("FIDO_2_1").cbor()?;
-    w.text("FIDO_2_0").cbor()?;
-
+    w.raw(&[
+        0x01, 0x82, 0x68, 0x46, 0x49, 0x44, 0x4F, 0x5F, 0x32, 0x5F, 0x31, 0x68, 0x46, 0x49, 0x44,
+        0x4F, 0x5F, 0x32, 0x5F, 0x30,
+    ])
+    .cbor()?;
     // 2: extensions
-    w.uint(2).cbor()?;
-    w.array(5).cbor()?;
-    w.text("credProtect").cbor()?;
-    w.text("hmac-secret").cbor()?;
-    w.text("credBlob").cbor()?;
-    w.text("largeBlobKey").cbor()?;
-    w.text("minPinLength").cbor()?;
-
+    w.raw(&[
+        0x02, 0x85, 0x6B, 0x63, 0x72, 0x65, 0x64, 0x50, 0x72, 0x6F, 0x74, 0x65, 0x63, 0x74, 0x6B,
+        0x68, 0x6D, 0x61, 0x63, 0x2D, 0x73, 0x65, 0x63, 0x72, 0x65, 0x74, 0x68, 0x63, 0x72, 0x65,
+        0x64, 0x42, 0x6C, 0x6F, 0x62, 0x6C, 0x6C, 0x61, 0x72, 0x67, 0x65, 0x42, 0x6C, 0x6F, 0x62,
+        0x4B, 0x65, 0x79, 0x6C, 0x6D, 0x69, 0x6E, 0x50, 0x69, 0x6E, 0x4C, 0x65, 0x6E, 0x67, 0x74,
+        0x68,
+    ])
+    .cbor()?;
     // 3: aaguid
-    w.uint(3).cbor()?;
-    w.bytes(&AAGUID).cbor()?;
+    w.raw(&[
+        0x03, 0x50, 0x6C, 0x69, 0x62, 0x72, 0x65, 0x6B, 0x65, 0x79, 0x20, 0x70, 0x61, 0x73, 0x73,
+        0x6B, 0x65, 0x79,
+    ])
+    .cbor()?;
 
     // 4: options. Internal-PIN mode advertises uv=true and clientPin=false;
     // clientPIN mode advertises clientPin reflecting whether a PIN is set.
     let internal = auth.state.uv_internal();
     w.uint(4).cbor()?;
     w.map(if internal { 8 } else { 7 }).cbor()?;
-    w.text("rk").cbor()?;
-    w.bool(true).cbor()?;
-    w.text("up").cbor()?;
-    w.bool(true).cbor()?;
-    w.text("plat").cbor()?;
-    w.bool(false).cbor()?;
-    w.text("clientPin").cbor()?;
+    // Static option pairs are pre-encoded slices (no stack temporary).
+    const RK_TRUE: &[u8] = &[0x62, b'r', b'k', 0xf5];
+    const UP_TRUE: &[u8] = &[0x62, b'u', b'p', 0xf5];
+    const PLAT_FALSE: &[u8] = &[0x64, b'p', b'l', b'a', b't', 0xf4];
+    const K_CLIENT_PIN: &[u8] = &[0x69, b'c', b'l', b'i', b'e', b'n', b't', b'P', b'i', b'n'];
+    const K_ALWAYS_UV: &[u8] = &[0x68, b'a', b'l', b'w', b'a', b'y', b's', b'U', b'v'];
+    const K_AUTHNR_CFG: &[u8] = &[0x69, b'a', b'u', b't', b'h', b'n', b'r', b'C', b'f', b'g'];
+    const K_LARGE_BLOBS: &[u8] = &[
+        0x6A, b'l', b'a', b'r', b'g', b'e', b'B', b'l', b'o', b'b', b's',
+    ];
+    const UV_TRUE: &[u8] = &[0x62, b'u', b'v', 0xf5];
+    w.raw(RK_TRUE).cbor()?;
+    w.raw(UP_TRUE).cbor()?;
+    w.raw(PLAT_FALSE).cbor()?;
+    w.raw(K_CLIENT_PIN).cbor()?;
     w.bool(if internal { false } else { auth.state.pin_set })
         .cbor()?;
-    w.text("alwaysUv").cbor()?;
+    w.raw(K_ALWAYS_UV).cbor()?;
     w.bool(auth.state.always_uv).cbor()?;
     // authenticatorConfig and largeBlobs need a pinUvAuthToken, which the host
     // cannot obtain in internal-PIN mode (clientPIN is not offered there), so
     // do not advertise them as usable.
-    w.text("authnrCfg").cbor()?;
+    w.raw(K_AUTHNR_CFG).cbor()?;
     w.bool(!internal).cbor()?;
-    w.text("largeBlobs").cbor()?;
+    w.raw(K_LARGE_BLOBS).cbor()?;
     w.bool(!internal).cbor()?;
     if internal {
-        w.text("uv").cbor()?;
-        w.bool(true).cbor()?;
+        w.raw(UV_TRUE).cbor()?;
     }
 
     // 5: maxMsgSize
-    w.uint(5).cbor()?;
-    w.uint(MAX_MSG as u64).cbor()?;
-
+    w.raw(&[0x05, 0x19, 0x04, 0x00]).cbor()?;
     // 6: pinUvAuthProtocols (prefer protocol 2)
-    w.uint(6).cbor()?;
-    w.array(2).cbor()?;
-    w.uint(2).cbor()?;
-    w.uint(1).cbor()?;
-
+    w.raw(&[0x06, 0x82, 0x02, 0x01]).cbor()?;
     // 7: maxCredentialCountInList
-    w.uint(7).cbor()?;
-    w.uint(MAX_CREDENTIAL_COUNT_IN_LIST as u64).cbor()?;
-
+    w.raw(&[0x07, 16]).cbor()?;
     // 8: maxCredentialIdLength
-    w.uint(8).cbor()?;
-    w.uint(crate::state::MAX_CRED_ID_LEN as u64).cbor()?;
-
+    w.raw(&[0x08, 0x18, 0x91]).cbor()?;
     // 9: transports (from the board's actual transport mask)
     w.uint(9).cbor()?;
     w.array(transport_count).cbor()?;
     for t in &transports[..transport_count] {
         w.text(t).cbor()?;
     }
-
-    // 10: algorithms
-    w.uint(10).cbor()?;
-    w.array(1).cbor()?;
-    w.map(2).cbor()?;
-    w.text("type").cbor()?;
-    w.text("public-key").cbor()?;
-    w.text("alg").cbor()?;
-    w.int(-7).cbor()?;
-
+    // 10: algorithms (ES256)
+    w.raw(&[
+        0x0A, 0x81, 0xA2, 0x64, 0x74, 0x79, 0x70, 0x65, 0x6A, 0x70, 0x75, 0x62, 0x6C, 0x69, 0x63,
+        0x2D, 0x6B, 0x65, 0x79, 0x63, 0x61, 0x6C, 0x67, 0x26,
+    ])
+    .cbor()?;
     // 0x0B: maxSerializedLargeBlobArray
-    w.uint(0x0B).cbor()?;
-    w.uint(crate::state::LARGE_BLOB_MAX_LEN as u64).cbor()?;
-
+    w.raw(&[0x0B, 0x19, 0x04, 0x00]).cbor()?;
     // 0x0C: minPINLength (current minimum set by authenticatorConfig)
     w.uint(0x0C).cbor()?;
     w.uint(auth.state.min_pin_length as u64).cbor()?;
-
     // 0x0D: firmwareVersion
-    w.uint(0x0D).cbor()?;
-    w.uint(FIRMWARE_VERSION as u64).cbor()?;
-
+    w.raw(&[0x0D, 0x1A, 0x00, 0x01, 0x00, 0x00]).cbor()?;
     // 0x0E: forcePINChange
     w.uint(0x0E).cbor()?;
     w.bool(auth.state.force_pin_change).cbor()?;
-
     // 0x0F: maxCredBlobLength
-    w.uint(0x0F).cbor()?;
-    w.uint(crate::state::MAX_CRED_BLOB_LEN as u64).cbor()?;
-
+    w.raw(&[0x0F, 0x18, 0x20]).cbor()?;
     // 0x10: maxRPIDsForSetMinPINLength
-    w.uint(0x10).cbor()?;
-    w.uint(crate::state::MAX_MIN_PIN_LENGTH_RP_IDS as u64)
-        .cbor()?;
-
+    w.raw(&[0x10, 0x02]).cbor()?;
     // 0x13: remainingDiscoverableCredentials
     w.uint(0x13).cbor()?;
     w.uint(remaining as u64).cbor()?;

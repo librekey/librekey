@@ -272,9 +272,11 @@ pub(crate) fn pin_hash(pin: &[u8]) -> [u8; PIN_HASH_LEN] {
 /// Record a failed PIN attempt in flash and return the CTAP error to report.
 fn pin_failure<S: Storage, P: Platform>(auth: &mut Authenticator<S, P>) -> CtapError {
     auth.state.pin_retries = auth.state.pin_retries.saturating_sub(1);
-    // Keep the decremented in-memory counter even if persisting fails, but
-    // never hide the storage error behind PinInvalid.
+    // If the attempt cannot be recorded durably, fail closed: lock the PIN
+    // in RAM instead of allowing more guesses until the next boot restores
+    // the previous retry budget.
     if auth.persist_hot().is_err() {
+        auth.state.pin_retries = 0;
         return CtapError::Processing;
     }
     if auth.state.pin_retries == 0 {

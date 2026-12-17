@@ -1659,6 +1659,52 @@ fn large_blobs_storage_flow() {
     );
 }
 
+#[test]
+fn large_blob_fragments_are_bound_to_their_channel_and_expire() {
+    // No PIN configured: largeBlobs is not uv-protected, which isolates the
+    // channel-binding and expiry rules from PIN-token lifetimes.
+    let mut va = VirtualAuthenticator::new(b"lb-origin-seed", 5000);
+    let usb = va.init().unwrap();
+    let ble = va.init_on(TransportId::Ble).unwrap();
+
+    let body: Vec<u8> = (0..1000u32).map(|i| (i % 251) as u8).collect();
+    let mut array = body.clone();
+    array.extend_from_slice(&crypto::sha256(&body)[..16]);
+    let frag_req = |offset: u32, fragment: &[u8]| {
+        encode(|w| {
+            w.map(3)?;
+            w.uint(2)?;
+            w.bytes(fragment)?;
+            w.uint(3)?;
+            w.uint(offset as u64)?;
+            w.uint(4)?;
+            w.uint(1016)?;
+            Ok(())
+        })
+    };
+
+    // First fragment over USB, continuation attempted over BLE: rejected.
+    va.ctap2_on(TransportId::Usb, usb, 0x0c, &frag_req(0, &array[..960]))
+        .unwrap();
+    expect_err(
+        va.ctap2_on(TransportId::Ble, ble, 0x0c, &frag_req(960, &array[960..])),
+        CtapError::InvalidParameter,
+    );
+    // The original channel can still complete the transfer.
+    va.ctap2_on(TransportId::Usb, usb, 0x0c, &frag_req(960, &array[960..]))
+        .unwrap();
+    assert_eq!(va.inner().state().large_blob(), array.as_slice());
+
+    // An abandoned partial set expires after the idle timeout.
+    va.ctap2_on(TransportId::Usb, usb, 0x0c, &frag_req(0, &array[..960]))
+        .unwrap();
+    va.now_ms += 31_000;
+    expect_err(
+        va.ctap2_on(TransportId::Usb, usb, 0x0c, &frag_req(960, &array[960..])),
+        CtapError::InvalidParameter,
+    );
+}
+
 fn config_cmd(client: &PinClient, sub: u64, params: Option<&[u8]>) -> Vec<u8> {
     let mut msg = vec![0xffu8; 32];
     msg.extend_from_slice(&[0x0d, sub as u8]);

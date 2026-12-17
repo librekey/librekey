@@ -15,7 +15,7 @@ use crate::state::{
 };
 use crate::storage::Storage;
 
-const MAX_EXCLUDE_ENTRIES: usize = 16;
+const MAX_EXCLUDE_ENTRIES: usize = super::MAX_CREDENTIAL_COUNT_IN_LIST as usize;
 
 /// State captured while waiting for the user to touch the device.
 #[derive(Clone)]
@@ -49,6 +49,17 @@ pub(crate) struct PendingMakeCredential {
 impl PendingMakeCredential {
     pub(crate) fn user_name(&self) -> &[u8] {
         &self.user_name[..self.user_name_len as usize]
+    }
+}
+
+impl Drop for PendingMakeCredential {
+    fn drop(&mut self) {
+        // Whatever path drops a pending registration (touch-cancel, deny,
+        // timeout, PIN cancel, ...), the freshly generated key material must
+        // not stay in RAM.
+        crypto::zeroize(&mut self.private_key);
+        crypto::zeroize(&mut self.cred_id);
+        crypto::zeroize(&mut self.cred_blob);
     }
 }
 
@@ -545,7 +556,7 @@ pub(crate) fn finish<S: Storage, P: Platform>(
     if pm.rk {
         // Persist the discoverable credential before telling the platform
         // about it.
-        let cred = StoredCredential {
+        let mut cred = StoredCredential {
             cred_id: pm.cred_id,
             rp_id_hash: pm.rp_id_hash,
             private_key: pm.private_key,
@@ -565,6 +576,7 @@ pub(crate) fn finish<S: Storage, P: Platform>(
         auth.state
             .add_credential(cred)
             .ok_or(CtapError::KeyStoreFull)?;
+        crypto::zeroize(&mut cred.private_key);
         let next_seq = auth.state.next_seq.wrapping_add(1);
         auth.commit_state_changes(&mut |s| s.next_seq = next_seq)?;
     } else if key_new {
