@@ -1,0 +1,230 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="760" height="1056" viewBox="0 0 760 1056">
+
+<defs>
+  <pattern id="p-grid" width="32" height="32" patternUnits="userSpaceOnUse">
+    <path d="M 32 0 H 0 V 32" fill="none" stroke="#E6E0D3" stroke-width="1"/>
+  </pattern>
+  <filter id="soft" x="-40%" y="-40%" width="180%" height="180%">
+    <feDropShadow dx="0" dy="12" stdDeviation="11" flood-color="#1B2230" flood-opacity="0.20"/>
+  </filter>
+  <filter id="cardShadow" x="-15%" y="-15%" width="130%" height="140%">
+    <feDropShadow dx="0" dy="6" stdDeviation="9" flood-color="#1B2230" flood-opacity="0.09"/>
+  </filter>
+  <filter id="ledGlow" x="-300%" y="-300%" width="700%" height="700%">
+    <feGaussianBlur stdDeviation="2.6"/>
+  </filter>
+  <radialGradient id="stageGlow">
+    <stop offset="0" stop-color="#14B8A6" stop-opacity="0.15"/>
+    <stop offset="0.65" stop-color="#14B8A6" stop-opacity="0.05"/>
+    <stop offset="1" stop-color="#14B8A6" stop-opacity="0"/>
+  </radialGradient>
+</defs>
+
+<defs>
+  <linearGradient id="tm-body" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0" stop-color="#3D4756"/><stop offset="0.5" stop-color="#1E242E"/><stop offset="1" stop-color="#141920"/>
+  </linearGradient>
+  <radialGradient id="tm-screen" cx="0.5" cy="0.45" r="0.75">
+    <stop offset="0" stop-color="#0D2628"/><stop offset="1" stop-color="#04080B"/>
+  </radialGradient>
+  <linearGradient id="tm-key" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#374252"/><stop offset="1" stop-color="#242C38"/>
+  </linearGradient>
+  <linearGradient id="tm-ok" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#15A897"/><stop offset="1" stop-color="#0B7A6F"/>
+  </linearGradient>
+  <clipPath id="tm-clip"><rect x="8" y="10" width="160" height="312" rx="24"/></clipPath>
+</defs>
+<rect width="760" height="1056" fill="#F4F1EA"/>
+<rect width="760" height="1056" fill="url(#p-grid)"/>
+<rect x="48" y="36" width="4" height="40" rx="2" fill="#0D9488"/>
+<text x="64" y="55" font-family="'PingFang SC','Hiragino Sans GB','Noto Sans SC','Microsoft YaHei',sans-serif" font-size="21" font-weight="700" fill="#1B2230">LibreKey · 键盘屏终端</text>
+<text x="64" y="74" font-family="'SF Mono',Menlo,Consolas,'Courier New',monospace" font-size="9" letter-spacing="1.3" fill="#8C919E">04 / 05 · KEYPAD + OLED TERMINAL · VIEWS &amp; DIMENSIONS</text>
+<rect x="572" y="38" width="140" height="28" rx="14" fill="#E4F4F2" stroke="#8FD8CF" stroke-width="1.2"/>
+<text x="642" y="56" text-anchor="middle" font-family="'PingFang SC','Hiragino Sans GB','Noto Sans SC','Microsoft YaHei',sans-serif" font-size="10.5" letter-spacing="0.6" fill="#0B7268">正视图 · 侧视图 · 爆炸图</text>
+<rect x="48" y="94" width="664" height="472" rx="20" fill="#FCFBF8" stroke="#E3DDD1" stroke-width="1.2" filter="url(#cardShadow)"/>
+<text x="68" y="121" font-family="'PingFang SC','Hiragino Sans GB','Noto Sans SC','Microsoft YaHei',sans-serif" font-size="11.5" font-weight="600" fill="#55606F">A · 正视图 + 侧视图（尺寸标注，单位 mm，参考值；厚度方向示意放大）</text>
+<g transform="translate(154.00,224.00) scale(0.8182)">
+<g filter="url(#soft)">
+<rect x="8" y="10" width="160" height="312" rx="24" fill="url(#tm-body)" stroke="#090C11" stroke-width="1.2"/>
+<g clip-path="url(#tm-clip)">
+<path d="M 8 122 L 104 10 L 138 10 L 42 160 Z" fill="#FFFFFF" opacity="0.07"/>
+</g>
+<rect x="10.4" y="12.4" width="155.2" height="307.2" rx="22" fill="none" stroke="#8493A8" stroke-opacity="0.35" stroke-width="1"/>
+<rect x="68" y="3" width="40" height="15" rx="6" fill="#05070A" stroke="#4A5768" stroke-width="1.1"/>
+<rect x="76" y="8.5" width="24" height="4" rx="2" fill="#2B3441"/>
+<text x="88" y="39" text-anchor="middle" font-family="'SF Mono',Menlo,Consolas,'Courier New',monospace" font-size="8" letter-spacing="2.4" fill="#93A2B5">LIBREKEY</text>
+<rect x="20" y="46" width="136" height="66" rx="8" fill="#04070A" stroke="#33404F" stroke-width="1.5"/>
+<rect x="23" y="49" width="130" height="60" rx="6" fill="url(#tm-screen)"/>
+<text x="29" y="61" font-family="'SF Mono',Menlo,Consolas,'Courier New',monospace" font-size="7.5" letter-spacing="1" fill="#5EEAD4">LibreKey</text>
+<text x="147" y="61" text-anchor="end" font-family="'SF Mono',Menlo,Consolas,'Courier New',monospace" font-size="6.5" letter-spacing="1" fill="#3E9A90">FIDO2</text>
+<line x1="28" y1="66" x2="148" y2="66" stroke="#155E56" stroke-width="0.8"/>
+<text x="29" y="81" font-family="'SF Mono',Menlo,Consolas,'Courier New',monospace" font-size="9.5" fill="#D7FAF4">Enter PIN</text>
+<circle cx="32" cy="95" r="2.8" fill="#5EEAD4"/>
+<circle cx="43" cy="95" r="2.8" fill="#5EEAD4"/>
+<circle cx="54" cy="95" r="2.8" fill="#5EEAD4"/>
+<circle cx="65" cy="95" r="2.8" fill="none" stroke="#2F6F68" stroke-width="1.2"/>
+<circle cx="76" cy="95" r="2.8" fill="none" stroke="#2F6F68" stroke-width="1.2"/>
+<circle cx="87" cy="95" r="2.8" fill="none" stroke="#2F6F68" stroke-width="1.2"/>
+<text x="147" y="98" text-anchor="end" font-family="'SF Mono',Menlo,Consolas,'Courier New',monospace" font-size="6.5" fill="#3E9A90">3/8</text>
+<rect x="26" y="126" width="36" height="26" rx="7" fill="url(#tm-key)" stroke="#4E5C6F" stroke-width="1"/>
+<text x="44" y="143.6" text-anchor="middle" font-family="'PingFang SC','Hiragino Sans GB','Noto Sans SC','Microsoft YaHei',sans-serif" font-size="13" font-weight="600" fill="#E8EDF4">1</text>
+<rect x="70" y="126" width="36" height="26" rx="7" fill="url(#tm-key)" stroke="#4E5C6F" stroke-width="1"/>
+<text x="88" y="143.6" text-anchor="middle" font-family="'PingFang SC','Hiragino Sans GB','Noto Sans SC','Microsoft YaHei',sans-serif" font-size="13" font-weight="600" fill="#E8EDF4">2</text>
+<rect x="114" y="126" width="36" height="26" rx="7" fill="url(#tm-key)" stroke="#4E5C6F" stroke-width="1"/>
+<text x="132" y="143.6" text-anchor="middle" font-family="'PingFang SC','Hiragino Sans GB','Noto Sans SC','Microsoft YaHei',sans-serif" font-size="13" font-weight="600" fill="#E8EDF4">3</text>
+<rect x="26" y="159" width="36" height="26" rx="7" fill="url(#tm-key)" stroke="#4E5C6F" stroke-width="1"/>
+<text x="44" y="176.6" text-anchor="middle" font-family="'PingFang SC','Hiragino Sans GB','Noto Sans SC','Microsoft YaHei',sans-serif" font-size="13" font-weight="600" fill="#E8EDF4">4</text>
+<rect x="70" y="159" width="36" height="26" rx="7" fill="url(#tm-key)" stroke="#4E5C6F" stroke-width="1"/>
+<text x="88" y="176.6" text-anchor="middle" font-family="'PingFang SC','Hiragino Sans GB','Noto Sans SC','Microsoft YaHei',sans-serif" font-size="13" font-weight="600" fill="#E8EDF4">5</text>
+<rect x="114" y="159" width="36" height="26" rx="7" fill="url(#tm-key)" stroke="#4E5C6F" stroke-width="1"/>
+<text x="132" y="176.6" text-anchor="middle" font-family="'PingFang SC','Hiragino Sans GB','Noto Sans SC','Microsoft YaHei',sans-serif" font-size="13" font-weight="600" fill="#E8EDF4">6</text>
+<rect x="26" y="192" width="36" height="26" rx="7" fill="url(#tm-key)" stroke="#4E5C6F" stroke-width="1"/>
+<text x="44" y="209.6" text-anchor="middle" font-family="'PingFang SC','Hiragino Sans GB','Noto Sans SC','Microsoft YaHei',sans-serif" font-size="13" font-weight="600" fill="#E8EDF4">7</text>
+<rect x="70" y="192" width="36" height="26" rx="7" fill="url(#tm-key)" stroke="#4E5C6F" stroke-width="1"/>
+<text x="88" y="209.6" text-anchor="middle" font-family="'PingFang SC','Hiragino Sans GB','Noto Sans SC','Microsoft YaHei',sans-serif" font-size="13" font-weight="600" fill="#E8EDF4">8</text>
+<rect x="114" y="192" width="36" height="26" rx="7" fill="url(#tm-key)" stroke="#4E5C6F" stroke-width="1"/>
+<text x="132" y="209.6" text-anchor="middle" font-family="'PingFang SC','Hiragino Sans GB','Noto Sans SC','Microsoft YaHei',sans-serif" font-size="13" font-weight="600" fill="#E8EDF4">9</text>
+<rect x="26" y="225" width="36" height="26" rx="7" fill="#3B2A31" stroke="#6E464D" stroke-width="1"/>
+<text x="44" y="242.6" text-anchor="middle" font-family="'PingFang SC','Hiragino Sans GB','Noto Sans SC','Microsoft YaHei',sans-serif" font-size="13" font-weight="600" fill="#F39A8F">✕</text>
+<rect x="70" y="225" width="36" height="26" rx="7" fill="url(#tm-key)" stroke="#4E5C6F" stroke-width="1"/>
+<text x="88" y="242.6" text-anchor="middle" font-family="'PingFang SC','Hiragino Sans GB','Noto Sans SC','Microsoft YaHei',sans-serif" font-size="13" font-weight="600" fill="#E8EDF4">0</text>
+<rect x="114" y="225" width="36" height="26" rx="7" fill="url(#tm-ok)" stroke="#5EEAD4" stroke-width="0.9"/>
+<text x="132" y="242.6" text-anchor="middle" font-family="'PingFang SC','Hiragino Sans GB','Noto Sans SC','Microsoft YaHei',sans-serif" font-size="13" font-weight="700" fill="#F0FDFA">✓</text>
+<circle cx="88" cy="270" r="7.5" fill="#FFB020" opacity="0.32" filter="url(#ledGlow)"/>
+<circle cx="88" cy="270" r="3.4" fill="#FFB020"/>
+<circle cx="88" cy="270" r="5.8" fill="none" stroke="#56647A" stroke-width="0.9"/>
+<circle cx="88" cy="298" r="11.5" fill="none" stroke="#55647A" stroke-width="1.1" opacity="0.55"/>
+<circle cx="88" cy="298" r="8.5" fill="#FCFBF8" stroke="#0A0D12" stroke-width="1.6"/>
+</g>
+</g>
+<g transform="translate(544.00,224.00) scale(0.8182)">
+<rect x="7" y="10" width="30" height="312" rx="14" fill="url(#tm-body)" stroke="#090C11" stroke-width="1.2"/>
+<rect x="9.2" y="12.2" width="25.6" height="307.6" rx="12" fill="none" stroke="#7C8A9D" stroke-opacity="0.35" stroke-width="1"/>
+<rect x="15" y="6" width="14" height="8" rx="2.5" fill="#05070A" stroke="#4A5768" stroke-width="1"/>
+<line x1="7" y1="48" x2="7" y2="110" stroke="#5EEAD4" stroke-width="1.6" opacity="0.55"/>
+<rect x="3.2" y="130" width="5" height="18" rx="2.4" fill="url(#tm-key)" stroke="#4E5C6F" stroke-width="0.9"/>
+<rect x="3.2" y="163" width="5" height="18" rx="2.4" fill="url(#tm-key)" stroke="#4E5C6F" stroke-width="0.9"/>
+<rect x="3.2" y="196" width="5" height="18" rx="2.4" fill="url(#tm-key)" stroke="#4E5C6F" stroke-width="0.9"/>
+<rect x="3.2" y="229" width="5" height="18" rx="2.4" fill="url(#tm-key)" stroke="#4E5C6F" stroke-width="0.9"/>
+<path d="M 8 289.5 H 36 M 8 306.5 H 36" stroke="#4F5F70" stroke-width="0.9" stroke-dasharray="3 2.5" opacity="0.7" fill="none"/>
+</g>
+<text x="226.0" y="196.0" text-anchor="middle" font-family="'SF Mono',Menlo,Consolas,'Courier New',monospace" font-size="9" letter-spacing="1.2" fill="#8C919E">正视图 FRONT</text>
+<text x="562.0" y="196.0" text-anchor="middle" font-family="'SF Mono',Menlo,Consolas,'Courier New',monospace" font-size="9" letter-spacing="1.2" fill="#8C919E">侧视图 SIDE</text>
+<line x1="150.0" y1="224.0" x2="122.0" y2="224.0" stroke="#5E6C82" stroke-width="0.8" opacity="0.55"/>
+<line x1="150.0" y1="494.0" x2="122.0" y2="494.0" stroke="#5E6C82" stroke-width="0.8" opacity="0.55"/>
+<line x1="128.0" y1="224.0" x2="128.0" y2="494.0" stroke="#5E6C82" stroke-width="1"/>
+<polygon points="128.0,224.0 125.2,231.0 130.8,231.0" fill="#5E6C82"/>
+<polygon points="128.0,494.0 125.2,487.0 130.8,487.0" fill="#5E6C82"/>
+<text x="120.0" y="359.0" text-anchor="middle" transform="rotate(-90 120.0 359.0)" font-family="'SF Mono',Menlo,Consolas,'Courier New',monospace" font-size="10.5" fill="#4A5262" paint-order="stroke" stroke="#FCFBF8" stroke-width="4" stroke-linejoin="round">80 mm</text>
+<line x1="154.0" y1="498.0" x2="154.0" y2="526.0" stroke="#5E6C82" stroke-width="0.8" opacity="0.55"/>
+<line x1="298.0" y1="498.0" x2="298.0" y2="526.0" stroke="#5E6C82" stroke-width="0.8" opacity="0.55"/>
+<line x1="154.0" y1="520.0" x2="298.0" y2="520.0" stroke="#5E6C82" stroke-width="1"/>
+<polygon points="154.0,520.0 161.0,517.2 161.0,522.8" fill="#5E6C82"/>
+<polygon points="298.0,520.0 291.0,517.2 291.0,522.8" fill="#5E6C82"/>
+<text x="226.0" y="515.0" text-anchor="middle" font-family="'SF Mono',Menlo,Consolas,'Courier New',monospace" font-size="10.5" fill="#4A5262" paint-order="stroke" stroke="#FCFBF8" stroke-width="4" stroke-linejoin="round">44 mm</text>
+<line x1="544.0" y1="498.0" x2="544.0" y2="526.0" stroke="#5E6C82" stroke-width="0.8" opacity="0.55"/>
+<line x1="580.0" y1="498.0" x2="580.0" y2="526.0" stroke="#5E6C82" stroke-width="0.8" opacity="0.55"/>
+<line x1="536.0" y1="520.0" x2="588.0" y2="520.0" stroke="#5E6C82" stroke-width="1"/>
+<polygon points="544.0,520.0 537.0,517.2 537.0,522.8" fill="#5E6C82"/>
+<polygon points="580.0,520.0 587.0,517.2 587.0,522.8" fill="#5E6C82"/>
+<text x="593.0" y="523.6" font-family="'SF Mono',Menlo,Consolas,'Courier New',monospace" font-size="10" fill="#4A5262" paint-order="stroke" stroke="#FCFBF8" stroke-width="4" stroke-linejoin="round">12 mm</text>
+<rect x="48" y="582" width="664" height="428" rx="20" fill="#FCFBF8" stroke="#E3DDD1" stroke-width="1.2" filter="url(#cardShadow)"/>
+<text x="68" y="608" font-family="'PingFang SC','Hiragino Sans GB','Noto Sans SC','Microsoft YaHei',sans-serif" font-size="11.5" font-weight="600" fill="#55606F">B · 爆炸图（沿厚度方向分层，从左到右为外侧 → 内侧）</text>
+<g stroke="#D2CBBD" stroke-width="1" stroke-dasharray="4 4">
+<line x1="90.6" y1="667.2" x2="669.4" y2="667.2"/>
+<line x1="90.6" y1="904.8" x2="669.4" y2="904.8"/>
+<line x1="76.6" y1="786.0" x2="683.4" y2="786.0"/>
+</g>
+<g filter="url(#cardShadow)" transform="translate(90.56,667.20) scale(0.720)">
+<rect x="8" y="10" width="160" height="312" rx="24" fill="url(#tm-body)" fill-opacity="0.85" stroke="#090C11" stroke-width="1.2"/>
+<rect x="10.4" y="12.4" width="155.2" height="307.2" rx="22" fill="none" stroke="#8493A8" stroke-opacity="0.35" stroke-width="1"/>
+<rect x="68" y="5" width="40" height="11" rx="4.5" fill="#05070A" stroke="#4A5768" stroke-width="1"/>
+<rect x="20" y="46" width="136" height="66" rx="8" fill="#05090D" stroke="#33404F" stroke-width="1.5"/>
+<path d="M 28 104 L 86 52 L 104 52 L 46 108 Z" fill="#FFFFFF" opacity="0.06"/>
+<text x="88" y="39" text-anchor="middle" font-family="'SF Mono',Menlo,Consolas,'Courier New',monospace" font-size="8" letter-spacing="2.4" fill="#93A2B5">LIBREKEY</text>
+<rect x="26" y="126" width="36" height="26" rx="7" fill="#0D1117" stroke="#4E5C6F" stroke-width="1"/>
+<rect x="70" y="126" width="36" height="26" rx="7" fill="#0D1117" stroke="#4E5C6F" stroke-width="1"/>
+<rect x="114" y="126" width="36" height="26" rx="7" fill="#0D1117" stroke="#4E5C6F" stroke-width="1"/>
+<rect x="26" y="159" width="36" height="26" rx="7" fill="#0D1117" stroke="#4E5C6F" stroke-width="1"/>
+<rect x="70" y="159" width="36" height="26" rx="7" fill="#0D1117" stroke="#4E5C6F" stroke-width="1"/>
+<rect x="114" y="159" width="36" height="26" rx="7" fill="#0D1117" stroke="#4E5C6F" stroke-width="1"/>
+<rect x="26" y="192" width="36" height="26" rx="7" fill="#0D1117" stroke="#4E5C6F" stroke-width="1"/>
+<rect x="70" y="192" width="36" height="26" rx="7" fill="#0D1117" stroke="#4E5C6F" stroke-width="1"/>
+<rect x="114" y="192" width="36" height="26" rx="7" fill="#0D1117" stroke="#4E5C6F" stroke-width="1"/>
+<rect x="26" y="225" width="36" height="26" rx="7" fill="#0D1117" stroke="#4E5C6F" stroke-width="1"/>
+<rect x="70" y="225" width="36" height="26" rx="7" fill="#0D1117" stroke="#4E5C6F" stroke-width="1"/>
+<rect x="114" y="225" width="36" height="26" rx="7" fill="#0D1117" stroke="#4E5C6F" stroke-width="1"/>
+<circle cx="88" cy="270" r="5.8" fill="none" stroke="#56647A" stroke-width="1"/>
+<circle cx="88" cy="298" r="11.5" fill="none" stroke="#55647A" stroke-width="1.1" opacity="0.55"/>
+<circle cx="88" cy="298" r="8.5" fill="#FCFBF8" stroke="#0A0D12" stroke-width="1.6"/>
+</g>
+<text x="153.9" y="934.8" text-anchor="middle" font-family="'PingFang SC','Hiragino Sans GB','Noto Sans SC','Microsoft YaHei',sans-serif" font-size="11.5" font-weight="600" fill="#1B2230">① 前壳</text>
+<text x="153.9" y="950.8" text-anchor="middle" font-family="'PingFang SC','Hiragino Sans GB','Noto Sans SC','Microsoft YaHei',sans-serif" font-size="9.5" fill="#8C919E">PC+ABS · OLED 视窗</text>
+<g filter="url(#cardShadow)" transform="translate(241.28,667.20) scale(0.720)">
+<rect x="18" y="118" width="140" height="142" rx="10" fill="#1A2029" stroke="#2E3846" stroke-width="1"/>
+<rect x="26" y="126" width="36" height="26" rx="7" fill="url(#tm-key)" stroke="#4E5C6F" stroke-width="1"/>
+<text x="44" y="143.6" text-anchor="middle" font-family="'PingFang SC','Hiragino Sans GB','Noto Sans SC','Microsoft YaHei',sans-serif" font-size="13" font-weight="600" fill="#E8EDF4">1</text>
+<rect x="70" y="126" width="36" height="26" rx="7" fill="url(#tm-key)" stroke="#4E5C6F" stroke-width="1"/>
+<text x="88" y="143.6" text-anchor="middle" font-family="'PingFang SC','Hiragino Sans GB','Noto Sans SC','Microsoft YaHei',sans-serif" font-size="13" font-weight="600" fill="#E8EDF4">2</text>
+<rect x="114" y="126" width="36" height="26" rx="7" fill="url(#tm-key)" stroke="#4E5C6F" stroke-width="1"/>
+<text x="132" y="143.6" text-anchor="middle" font-family="'PingFang SC','Hiragino Sans GB','Noto Sans SC','Microsoft YaHei',sans-serif" font-size="13" font-weight="600" fill="#E8EDF4">3</text>
+<rect x="26" y="159" width="36" height="26" rx="7" fill="url(#tm-key)" stroke="#4E5C6F" stroke-width="1"/>
+<text x="44" y="176.6" text-anchor="middle" font-family="'PingFang SC','Hiragino Sans GB','Noto Sans SC','Microsoft YaHei',sans-serif" font-size="13" font-weight="600" fill="#E8EDF4">4</text>
+<rect x="70" y="159" width="36" height="26" rx="7" fill="url(#tm-key)" stroke="#4E5C6F" stroke-width="1"/>
+<text x="88" y="176.6" text-anchor="middle" font-family="'PingFang SC','Hiragino Sans GB','Noto Sans SC','Microsoft YaHei',sans-serif" font-size="13" font-weight="600" fill="#E8EDF4">5</text>
+<rect x="114" y="159" width="36" height="26" rx="7" fill="url(#tm-key)" stroke="#4E5C6F" stroke-width="1"/>
+<text x="132" y="176.6" text-anchor="middle" font-family="'PingFang SC','Hiragino Sans GB','Noto Sans SC','Microsoft YaHei',sans-serif" font-size="13" font-weight="600" fill="#E8EDF4">6</text>
+<rect x="26" y="192" width="36" height="26" rx="7" fill="url(#tm-key)" stroke="#4E5C6F" stroke-width="1"/>
+<text x="44" y="209.6" text-anchor="middle" font-family="'PingFang SC','Hiragino Sans GB','Noto Sans SC','Microsoft YaHei',sans-serif" font-size="13" font-weight="600" fill="#E8EDF4">7</text>
+<rect x="70" y="192" width="36" height="26" rx="7" fill="url(#tm-key)" stroke="#4E5C6F" stroke-width="1"/>
+<text x="88" y="209.6" text-anchor="middle" font-family="'PingFang SC','Hiragino Sans GB','Noto Sans SC','Microsoft YaHei',sans-serif" font-size="13" font-weight="600" fill="#E8EDF4">8</text>
+<rect x="114" y="192" width="36" height="26" rx="7" fill="url(#tm-key)" stroke="#4E5C6F" stroke-width="1"/>
+<text x="132" y="209.6" text-anchor="middle" font-family="'PingFang SC','Hiragino Sans GB','Noto Sans SC','Microsoft YaHei',sans-serif" font-size="13" font-weight="600" fill="#E8EDF4">9</text>
+<rect x="26" y="225" width="36" height="26" rx="7" fill="#3B2A31" stroke="#6E464D" stroke-width="1"/>
+<text x="44" y="242.6" text-anchor="middle" font-family="'PingFang SC','Hiragino Sans GB','Noto Sans SC','Microsoft YaHei',sans-serif" font-size="13" font-weight="600" fill="#F39A8F">✕</text>
+<rect x="70" y="225" width="36" height="26" rx="7" fill="url(#tm-key)" stroke="#4E5C6F" stroke-width="1"/>
+<text x="88" y="242.6" text-anchor="middle" font-family="'PingFang SC','Hiragino Sans GB','Noto Sans SC','Microsoft YaHei',sans-serif" font-size="13" font-weight="600" fill="#E8EDF4">0</text>
+<rect x="114" y="225" width="36" height="26" rx="7" fill="url(#tm-ok)" stroke="#5EEAD4" stroke-width="1"/>
+<text x="132" y="242.6" text-anchor="middle" font-family="'PingFang SC','Hiragino Sans GB','Noto Sans SC','Microsoft YaHei',sans-serif" font-size="13" font-weight="700" fill="#F0FDFA">✓</text>
+</g>
+<text x="304.6" y="934.8" text-anchor="middle" font-family="'PingFang SC','Hiragino Sans GB','Noto Sans SC','Microsoft YaHei',sans-serif" font-size="11.5" font-weight="600" fill="#1B2230">② 4×3 按键 + 硅胶垫</text>
+<text x="304.6" y="950.8" text-anchor="middle" font-family="'PingFang SC','Hiragino Sans GB','Noto Sans SC','Microsoft YaHei',sans-serif" font-size="9.5" fill="#8C919E">12 键 · 硅胶复位</text>
+<g filter="url(#cardShadow)" transform="translate(392.00,667.20) scale(0.720)">
+<defs><linearGradient id="tmp-pcb" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#127568"/><stop offset="1" stop-color="#0A4A43"/></linearGradient><linearGradient id="tmp-metal" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#EEF1F4"/><stop offset="1" stop-color="#9AA3AE"/></linearGradient></defs>
+<rect x="16" y="36" width="144" height="256" rx="10" fill="url(#tmp-pcb)" stroke="#0A443E" stroke-width="1"/>
+<rect x="68" y="2" width="40" height="28" rx="6" fill="url(#tmp-metal)" stroke="#69737F" stroke-width="1"/>
+<rect x="74" y="6" width="28" height="5" rx="2.5" fill="#5A6572" opacity="0.7"/>
+<rect x="22" y="50" width="132" height="58" rx="6" fill="#0A0F14" stroke="#2E3A48" stroke-width="1"/>
+<rect x="26" y="54" width="124" height="50" rx="4" fill="url(#tm-screen)"/>
+<text x="88" y="83" text-anchor="middle" font-family="'SF Mono',Menlo,Consolas,'Courier New',monospace" font-size="8" letter-spacing="0.8" fill="#5EEAD4">128×64 OLED</text>
+<rect x="58" y="138" width="60" height="40" rx="4" fill="#161B23" stroke="#2C3542" stroke-width="1"/>
+<text x="88" y="162" text-anchor="middle" font-family="'SF Mono',Menlo,Consolas,'Courier New',monospace" font-size="9" fill="#8B99AA">LK</text>
+<rect x="32" y="204" width="12" height="5" rx="1" fill="#D9B65C"/><rect x="50" y="204" width="12" height="5" rx="1" fill="#D9B65C"/>
+<rect x="74" y="204" width="12" height="5" rx="1" fill="#D9B65C"/><rect x="92" y="204" width="12" height="5" rx="1" fill="#D9B65C"/>
+<rect x="116" y="204" width="12" height="5" rx="1" fill="#D9B65C"/><rect x="134" y="204" width="12" height="5" rx="1" fill="#D9B65C"/>
+<rect x="32" y="222" width="12" height="5" rx="1" fill="#D9B65C"/><rect x="50" y="222" width="12" height="5" rx="1" fill="#D9B65C"/>
+<rect x="74" y="222" width="12" height="5" rx="1" fill="#D9B65C"/><rect x="92" y="222" width="12" height="5" rx="1" fill="#D9B65C"/>
+<rect x="116" y="222" width="12" height="5" rx="1" fill="#D9B65C"/><rect x="134" y="222" width="12" height="5" rx="1" fill="#D9B65C"/>
+<rect x="32" y="240" width="12" height="5" rx="1" fill="#D9B65C"/><rect x="50" y="240" width="12" height="5" rx="1" fill="#D9B65C"/>
+<rect x="74" y="240" width="12" height="5" rx="1" fill="#D9B65C"/><rect x="92" y="240" width="12" height="5" rx="1" fill="#D9B65C"/>
+<rect x="116" y="240" width="12" height="5" rx="1" fill="#D9B65C"/><rect x="134" y="240" width="12" height="5" rx="1" fill="#D9B65C"/>
+<rect x="32" y="258" width="12" height="5" rx="1" fill="#D9B65C"/><rect x="50" y="258" width="12" height="5" rx="1" fill="#D9B65C"/>
+<rect x="74" y="258" width="12" height="5" rx="1" fill="#D9B65C"/><rect x="92" y="258" width="12" height="5" rx="1" fill="#D9B65C"/>
+<rect x="116" y="258" width="12" height="5" rx="1" fill="#D9B65C"/><rect x="134" y="258" width="12" height="5" rx="1" fill="#D9B65C"/>
+<circle cx="88" cy="270" r="3.4" fill="#FFB020"/>
+<circle cx="88" cy="298" r="9" fill="#FCFBF8"/>
+</g>
+<text x="455.4" y="934.8" text-anchor="middle" font-family="'PingFang SC','Hiragino Sans GB','Noto Sans SC','Microsoft YaHei',sans-serif" font-size="11.5" font-weight="600" fill="#1B2230">③ PCB + OLED + USB-C</text>
+<text x="455.4" y="950.8" text-anchor="middle" font-family="'PingFang SC','Hiragino Sans GB','Noto Sans SC','Microsoft YaHei',sans-serif" font-size="9.5" fill="#8C919E">主控 · 屏 · 连接器</text>
+<g filter="url(#cardShadow)" transform="translate(542.72,667.20) scale(0.720)">
+<rect x="8" y="10" width="160" height="312" rx="24" fill="url(#tm-body)" stroke="#090C11" stroke-width="1.2"/>
+<rect x="10.4" y="12.4" width="155.2" height="307.2" rx="22" fill="none" stroke="#8493A8" stroke-opacity="0.30" stroke-width="1"/>
+<path d="M 8 122 L 104 10 L 138 10 L 42 160 Z" fill="#FFFFFF" opacity="0.05"/>
+<circle cx="88" cy="298" r="11.5" fill="none" stroke="#55647A" stroke-width="1.1" opacity="0.55"/>
+<circle cx="88" cy="298" r="8.5" fill="#FCFBF8" stroke="#0A0D12" stroke-width="1.6"/>
+</g>
+<text x="606.1" y="934.8" text-anchor="middle" font-family="'PingFang SC','Hiragino Sans GB','Noto Sans SC','Microsoft YaHei',sans-serif" font-size="11.5" font-weight="600" fill="#1B2230">④ 后壳（挂孔）</text>
+<text x="606.1" y="950.8" text-anchor="middle" font-family="'PingFang SC','Hiragino Sans GB','Noto Sans SC','Microsoft YaHei',sans-serif" font-size="9.5" fill="#8C919E">PC+ABS · 挂孔成型</text>
+<text x="380" y="1036" text-anchor="middle" font-family="'SF Mono',Menlo,Consolas,'Courier New',monospace" font-size="9" letter-spacing="1.1" fill="#9A9FA9">LIBREKEY · CONCEPT VIEWS · DIMENSIONS FOR REFERENCE ONLY · NOT TO SCALE</text>
+</svg>

@@ -1,0 +1,124 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="760" height="1056" viewBox="0 0 760 1056">
+
+<defs>
+  <pattern id="p-grid" width="32" height="32" patternUnits="userSpaceOnUse">
+    <path d="M 32 0 H 0 V 32" fill="none" stroke="#E6E0D3" stroke-width="1"/>
+  </pattern>
+  <filter id="soft" x="-40%" y="-40%" width="180%" height="180%">
+    <feDropShadow dx="0" dy="12" stdDeviation="11" flood-color="#1B2230" flood-opacity="0.20"/>
+  </filter>
+  <filter id="cardShadow" x="-15%" y="-15%" width="130%" height="140%">
+    <feDropShadow dx="0" dy="6" stdDeviation="9" flood-color="#1B2230" flood-opacity="0.09"/>
+  </filter>
+  <filter id="ledGlow" x="-300%" y="-300%" width="700%" height="700%">
+    <feGaussianBlur stdDeviation="2.6"/>
+  </filter>
+  <radialGradient id="stageGlow">
+    <stop offset="0" stop-color="#14B8A6" stop-opacity="0.15"/>
+    <stop offset="0.65" stop-color="#14B8A6" stop-opacity="0.05"/>
+    <stop offset="1" stop-color="#14B8A6" stop-opacity="0"/>
+  </radialGradient>
+</defs>
+
+<defs>
+  <linearGradient id="cn-ring" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0" stop-color="#EEF1F4"/><stop offset="0.28" stop-color="#A9B2BC"/>
+    <stop offset="0.55" stop-color="#DCE1E6"/><stop offset="0.8" stop-color="#959EA9"/><stop offset="1" stop-color="#C9D0D7"/>
+  </linearGradient>
+  <linearGradient id="cn-face" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0" stop-color="#313C4D"/><stop offset="0.55" stop-color="#1B212C"/><stop offset="1" stop-color="#12161E"/>
+  </linearGradient>
+  <linearGradient id="cn-btn" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#3D4A5D"/><stop offset="1" stop-color="#1C232F"/>
+  </linearGradient>
+</defs>
+<rect width="760" height="1056" fill="#F4F1EA"/>
+<rect width="760" height="1056" fill="url(#p-grid)"/>
+<rect x="48" y="36" width="4" height="40" rx="2" fill="#0D9488"/>
+<text x="64" y="55" font-family="'PingFang SC','Hiragino Sans GB','Noto Sans SC','Microsoft YaHei',sans-serif" font-size="21" font-weight="700" fill="#1B2230">LibreKey · 钥匙扣圆币</text>
+<text x="64" y="74" font-family="'SF Mono',Menlo,Consolas,'Courier New',monospace" font-size="9" letter-spacing="1.3" fill="#8C919E">05 / 05 · ROUND KEYFOB TAG · VIEWS &amp; DIMENSIONS</text>
+<rect x="572" y="38" width="140" height="28" rx="14" fill="#E4F4F2" stroke="#8FD8CF" stroke-width="1.2"/>
+<text x="642" y="56" text-anchor="middle" font-family="'PingFang SC','Hiragino Sans GB','Noto Sans SC','Microsoft YaHei',sans-serif" font-size="10.5" letter-spacing="0.6" fill="#0B7268">正视图 · 侧视图 · 爆炸图</text>
+<rect x="48" y="94" width="664" height="472" rx="20" fill="#FCFBF8" stroke="#E3DDD1" stroke-width="1.2" filter="url(#cardShadow)"/>
+<text x="68" y="121" font-family="'PingFang SC','Hiragino Sans GB','Noto Sans SC','Microsoft YaHei',sans-serif" font-size="11.5" font-weight="600" fill="#55606F">A · 正视图 + 侧视图（尺寸标注，单位 mm，参考值；厚度方向示意放大）</text>
+<g transform="translate(132.40,306.80) scale(0.9000)">
+<g filter="url(#soft)">
+<circle cx="104" cy="104" r="96" fill="url(#cn-ring)" stroke="#77828F" stroke-width="1"/>
+<circle cx="104" cy="104" r="91" fill="none" stroke="#FFFFFF" stroke-opacity="0.35" stroke-width="1.2"/>
+<circle cx="104" cy="104" r="79.5" fill="none" stroke="#5E6977" stroke-opacity="0.5" stroke-width="1"/>
+<circle cx="104" cy="104" r="76" fill="url(#cn-face)" stroke="#0A0E14" stroke-width="2"/>
+<path d="M 42 60 A 74 74 0 0 1 144 38" fill="none" stroke="#FFFFFF" stroke-opacity="0.18" stroke-width="2" stroke-linecap="round"/>
+<circle cx="104" cy="20" r="7" fill="#FCFBF8" stroke="#6F7A88" stroke-width="1.3"/>
+<circle cx="104" cy="52" r="6.5" fill="#FFB020" opacity="0.32" filter="url(#ledGlow)"/>
+<circle cx="104" cy="52" r="2.8" fill="#FFB020"/>
+<circle cx="104" cy="104" r="37" fill="none" stroke="#2DD4BF" stroke-width="5" opacity="0.28" filter="url(#ledGlow)"/>
+<circle cx="104" cy="104" r="37" fill="none" stroke="#2DD4BF" stroke-width="2" opacity="0.9"/>
+<circle cx="104" cy="104" r="31" fill="url(#cn-btn)" stroke="#5C6B80" stroke-width="1.4"/>
+<circle cx="104" cy="99" r="6.5" fill="#E8EDF4"/>
+<path d="M 100 103 L 108 103 L 111.5 118 L 96.5 118 Z" fill="#E8EDF4"/>
+<path id="cn-arc" d="M 42 104 A 62 62 0 0 0 166 104" fill="none"/>
+<text font-family="'SF Mono',Menlo,Consolas,'Courier New',monospace" font-size="7.6" letter-spacing="1.6" fill="#A6B5C8"><textPath href="#cn-arc" xlink:href="#cn-arc" startOffset="50%" text-anchor="middle">LIBREKEY · BLE + NFC · PASSKEY</textPath></text>
+</g>
+</g>
+<g transform="translate(546.70,306.80) scale(0.9000)">
+<rect x="5" y="8" width="24" height="192" rx="12" fill="url(#cn-ring)" stroke="#77828F" stroke-width="1"/>
+<rect x="9" y="14" width="16" height="180" rx="8" fill="url(#cn-face)" opacity="0.92"/>
+<line x1="17" y1="18" x2="17" y2="190" stroke="#4C5868" stroke-width="0.8" opacity="0.7"/>
+<line x1="6.5" y1="92" x2="6.5" y2="116" stroke="#2DD4BF" stroke-width="2.2" stroke-linecap="round"/>
+<rect x="27" y="88" width="4.5" height="32" rx="2.2" fill="#2A323E" stroke="#55637A" stroke-width="0.9"/>
+<path d="M 7 13 H 27 M 7 27 H 27" stroke="#4F5F70" stroke-width="0.9" stroke-dasharray="3 2.5" opacity="0.7" fill="none"/>
+</g>
+<text x="226.0" y="196.0" text-anchor="middle" font-family="'SF Mono',Menlo,Consolas,'Courier New',monospace" font-size="9" letter-spacing="1.2" fill="#8C919E">正视图 FRONT</text>
+<text x="562.0" y="196.0" text-anchor="middle" font-family="'SF Mono',Menlo,Consolas,'Courier New',monospace" font-size="9" letter-spacing="1.2" fill="#8C919E">侧视图 SIDE</text>
+<line x1="132.4" y1="498.0" x2="132.4" y2="526.0" stroke="#5E6C82" stroke-width="0.8" opacity="0.55"/>
+<line x1="319.6" y1="498.0" x2="319.6" y2="526.0" stroke="#5E6C82" stroke-width="0.8" opacity="0.55"/>
+<line x1="132.4" y1="520.0" x2="319.6" y2="520.0" stroke="#5E6C82" stroke-width="1"/>
+<polygon points="132.4,520.0 139.4,517.2 139.4,522.8" fill="#5E6C82"/>
+<polygon points="319.6,520.0 312.6,517.2 312.6,522.8" fill="#5E6C82"/>
+<text x="226.0" y="515.0" text-anchor="middle" font-family="'SF Mono',Menlo,Consolas,'Courier New',monospace" font-size="10.5" fill="#4A5262" paint-order="stroke" stroke="#FCFBF8" stroke-width="4" stroke-linejoin="round">Ø 38 mm</text>
+<line x1="546.7" y1="498.0" x2="546.7" y2="526.0" stroke="#5E6C82" stroke-width="0.8" opacity="0.55"/>
+<line x1="577.3" y1="498.0" x2="577.3" y2="526.0" stroke="#5E6C82" stroke-width="0.8" opacity="0.55"/>
+<line x1="538.7" y1="520.0" x2="585.3" y2="520.0" stroke="#5E6C82" stroke-width="1"/>
+<polygon points="546.7,520.0 539.7,517.2 539.7,522.8" fill="#5E6C82"/>
+<polygon points="577.3,520.0 584.3,517.2 584.3,522.8" fill="#5E6C82"/>
+<text x="590.3" y="523.6" font-family="'SF Mono',Menlo,Consolas,'Courier New',monospace" font-size="10" fill="#4A5262" paint-order="stroke" stroke="#FCFBF8" stroke-width="4" stroke-linejoin="round">8.5 mm</text>
+<rect x="48" y="582" width="664" height="428" rx="20" fill="#FCFBF8" stroke="#E3DDD1" stroke-width="1.2" filter="url(#cardShadow)"/>
+<text x="68" y="608" font-family="'PingFang SC','Hiragino Sans GB','Noto Sans SC','Microsoft YaHei',sans-serif" font-size="11.5" font-weight="600" fill="#55606F">B · 爆炸图（沿厚度方向分层，从左到右为外侧 → 内侧）</text>
+<g stroke="#D2CBBD" stroke-width="1" stroke-dasharray="4 4">
+<line x1="88.2" y1="700.7" x2="671.8" y2="700.7"/>
+<line x1="88.2" y1="871.3" x2="671.8" y2="871.3"/>
+<line x1="74.2" y1="786.0" x2="685.8" y2="786.0"/>
+</g>
+<g filter="url(#cardShadow)" transform="translate(88.16,700.72) scale(0.820)">
+<path fill-rule="evenodd" d="M 104 8 a 96 96 0 1 0 0 192 a 96 96 0 1 0 0 -192 Z M 104 28 a 76 76 0 1 0 0 152 a 76 76 0 1 0 0 -152 Z" fill="url(#cn-ring)" stroke="#77828F" stroke-width="1"/>
+<circle cx="104" cy="104" r="91" fill="none" stroke="#FFFFFF" stroke-opacity="0.35" stroke-width="1.2"/>
+<circle cx="104" cy="104" r="79.5" fill="none" stroke="#5E6977" stroke-opacity="0.5" stroke-width="1"/>
+<circle cx="104" cy="20" r="7" fill="#FCFBF8" stroke="#6F7A88" stroke-width="1.3"/>
+</g>
+<text x="173.4" y="901.3" text-anchor="middle" font-family="'PingFang SC','Hiragino Sans GB','Noto Sans SC','Microsoft YaHei',sans-serif" font-size="11.5" font-weight="600" fill="#1B2230">① 金属外环</text>
+<text x="173.4" y="917.3" text-anchor="middle" font-family="'PingFang SC','Hiragino Sans GB','Noto Sans SC','Microsoft YaHei',sans-serif" font-size="9.5" fill="#8C919E">不锈钢 · 挂孔</text>
+<g filter="url(#cardShadow)" transform="translate(294.72,700.72) scale(0.820)">
+<defs><radialGradient id="cnp-pcb" cx="0.5" cy="0.42" r="0.62"><stop offset="0" stop-color="#127568"/><stop offset="1" stop-color="#0A4A43"/></radialGradient></defs>
+<circle cx="104" cy="104" r="74" fill="url(#cnp-pcb)" stroke="#0A443E" stroke-width="1.5"/>
+<circle cx="104" cy="104" r="67" fill="none" stroke="#C98A3C" stroke-width="2" opacity="0.85"/>
+<circle cx="104" cy="104" r="61" fill="none" stroke="#C98A3C" stroke-width="1.6" opacity="0.6"/>
+<rect x="132" y="78" width="22" height="16" rx="3" fill="#161B23" stroke="#2C3542" stroke-width="1"/>
+<circle cx="104" cy="52" r="6.5" fill="#FFB020" opacity="0.35" filter="url(#ledGlow)"/>
+<circle cx="104" cy="52" r="2.8" fill="#FFB020"/>
+<circle cx="104" cy="104" r="37" fill="none" stroke="#2DD4BF" stroke-width="2" opacity="0.9"/>
+<circle cx="104" cy="104" r="31" fill="url(#cn-btn)" stroke="#5C6B80" stroke-width="1.4"/>
+<circle cx="104" cy="99" r="6.5" fill="#E8EDF4"/>
+<path d="M 100 103 L 108 103 L 111.5 118 L 96.5 118 Z" fill="#E8EDF4"/>
+</g>
+<text x="380.0" y="901.3" text-anchor="middle" font-family="'PingFang SC','Hiragino Sans GB','Noto Sans SC','Microsoft YaHei',sans-serif" font-size="11.5" font-weight="600" fill="#1B2230">② 圆形 PCB + 触控键</text>
+<text x="380.0" y="917.3" text-anchor="middle" font-family="'PingFang SC','Hiragino Sans GB','Noto Sans SC','Microsoft YaHei',sans-serif" font-size="9.5" fill="#8C919E">BLE/NFC 天线 · 环灯</text>
+<g filter="url(#cardShadow)" transform="translate(501.28,700.72) scale(0.820)">
+<circle cx="104" cy="104" r="76" fill="url(#cn-face)" stroke="#0A0E14" stroke-width="2"/>
+<circle cx="104" cy="104" r="70" fill="none" stroke="#FFFFFF" stroke-opacity="0.10" stroke-width="1"/>
+<path d="M 42 60 A 74 74 0 0 1 144 38" fill="none" stroke="#FFFFFF" stroke-opacity="0.16" stroke-width="2" stroke-linecap="round"/>
+<text x="104" y="108" text-anchor="middle" font-family="'SF Mono',Menlo,Consolas,'Courier New',monospace" font-size="8" letter-spacing="2" fill="#8C99AC">LIBREKEY</text>
+</g>
+<text x="586.6" y="901.3" text-anchor="middle" font-family="'PingFang SC','Hiragino Sans GB','Noto Sans SC','Microsoft YaHei',sans-serif" font-size="11.5" font-weight="600" fill="#1B2230">③ 背盖</text>
+<text x="586.6" y="917.3" text-anchor="middle" font-family="'PingFang SC','Hiragino Sans GB','Noto Sans SC','Microsoft YaHei',sans-serif" font-size="9.5" fill="#8C919E">PC+ABS 底盖</text>
+<text x="380" y="1036" text-anchor="middle" font-family="'SF Mono',Menlo,Consolas,'Courier New',monospace" font-size="9" letter-spacing="1.1" fill="#9A9FA9">LIBREKEY · CONCEPT VIEWS · DIMENSIONS FOR REFERENCE ONLY · NOT TO SCALE</text>
+</svg>
