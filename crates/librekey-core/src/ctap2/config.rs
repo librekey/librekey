@@ -55,29 +55,33 @@ pub(crate) fn handle<S: Storage, P: Platform>(
         return Err(CtapError::InvalidParameter);
     }
 
-    // User verification protection: PIN set or alwaysUv enabled.
-    if auth.state.pin_set || auth.state.always_uv {
-        let protocol = pin_protocol.ok_or(CtapError::MissingParameter)?;
-        if protocol != 1 && protocol != 2 {
-            return Err(CtapError::InvalidParameter);
-        }
-        let param = pin_param.ok_or(CtapError::PinRequired)?;
-        let mut prefix = [0u8; 34];
-        for b in &mut prefix[..32] {
-            *b = 0xff;
-        }
-        prefix[32] = CMD_CONFIG;
-        prefix[33] = sub as u8;
-        let params = params_raw.unwrap_or(&[]);
-        auth.verify_pin_uv_auth_parts(
-            protocol as u8,
-            &[&prefix, params],
-            param,
-            perm::ACFG,
-            None,
-            now_ms,
-        )?;
+    // Every authenticatorConfig subcommand requires an `acfg`-permission
+    // pinUvAuthToken. Without a configured PIN no such token can exist, so
+    // refuse instead of letting an unauthenticated caller flip alwaysUv or
+    // rewrite the minPINLength policy.
+    if !auth.state.pin_set {
+        return Err(CtapError::PinNotSet);
     }
+    let protocol = pin_protocol.ok_or(CtapError::MissingParameter)?;
+    if protocol != 1 && protocol != 2 {
+        return Err(CtapError::InvalidParameter);
+    }
+    let param = pin_param.ok_or(CtapError::PinRequired)?;
+    let mut prefix = [0u8; 34];
+    for b in &mut prefix[..32] {
+        *b = 0xff;
+    }
+    prefix[32] = CMD_CONFIG;
+    prefix[33] = sub as u8;
+    let params = params_raw.unwrap_or(&[]);
+    auth.verify_pin_uv_auth_parts(
+        protocol as u8,
+        &[&prefix, params],
+        param,
+        perm::ACFG,
+        None,
+        now_ms,
+    )?;
 
     match sub {
         SUB_TOGGLE_ALWAYS_UV => {
@@ -111,6 +115,7 @@ fn set_min_pin_length<S: Storage, P: Platform>(
 ) -> CtapResult<()> {
     let mut new_min: Option<u64> = None;
     let mut force_change = false;
+    let mut rp_ids_present = false;
     let mut rp_hashes = [[0u8; 32]; MAX_MIN_PIN_LENGTH_RP_IDS];
     let mut rp_count = 0usize;
 
@@ -120,6 +125,7 @@ fn set_min_pin_length<S: Storage, P: Platform>(
             match k {
                 Key::Int(1) => new_min = Some(it.r.read_uint().cbor()?),
                 Key::Int(2) => {
+                    rp_ids_present = true;
                     let len = it.r.read_array_len().cbor()?;
                     let mut n = match len {
                         Len::Def(n) => n,
@@ -173,8 +179,11 @@ fn set_min_pin_length<S: Storage, P: Platform>(
     let old_rp_hashes = auth.state.min_pin_length_rp_hashes;
     auth.state.min_pin_length = new_min as u8;
     auth.state.force_pin_change = new_force;
-    auth.state.min_pin_length_rp_count = rp_count as u8;
-    auth.state.min_pin_length_rp_hashes = rp_hashes;
+    // rpIds is optional: when omitted the existing whitelist must be kept.
+    if rp_ids_present {
+        auth.state.min_pin_length_rp_count = rp_count as u8;
+        auth.state.min_pin_length_rp_hashes = rp_hashes;
+    }
     if let Err(e) = auth.state.commit(&mut auth.storage) {
         auth.state.min_pin_length = old_min;
         auth.state.force_pin_change = old_force;

@@ -3,7 +3,7 @@
 //! Serialized as a versioned snapshot with a small explicit layout (no serde):
 //!
 //! ```text
-//! magic "LKS3" | pin_set u8 | pin_retries u8 | uv_mode u8 | next_seq u32 | cred_count u8
+//! magic "LKS4" | device_key 32 | pin_set u8 | pin_retries u8 | uv_mode u8 | next_seq u32 | cred_count u8
 //! | min_pin_length u8 | pin_len_codepoints u8 | flags u8 | global_sign_count u32
 //! | rp_count u8 | rp_hashes[32 x rp_count]
 //! [pin_hash 16 bytes if pin_set]
@@ -28,13 +28,17 @@ pub const MAX_CREDENTIALS: usize = 8;
 pub const MAX_USER_ID_LEN: usize = 64;
 pub const MAX_USER_NAME_LEN: usize = 32;
 pub const MAX_USER_DISPLAY_NAME_LEN: usize = 32;
-pub const MAX_CRED_ID_LEN: usize = 32;
+/// Credential IDs sent to relying parties are either 32 random bytes
+/// (discoverable credentials stored in the state table) or an encrypted and
+/// authenticated wrapper of the credential material (non-discoverable
+/// credentials, see `cred_id.rs`).
+pub const MAX_CRED_ID_LEN: usize = crate::cred_id::WRAPPED_CRED_ID_LEN;
 pub const PIN_HASH_LEN: usize = 16;
 pub const MAX_PIN_RETRIES: u8 = 8;
 /// Largest snapshot the core will ever produce with [`MAX_CREDENTIALS`].
-pub const MAX_STATE_LEN: usize = 3328;
+pub const MAX_STATE_LEN: usize = 3360;
 
-pub const STATE_MAGIC: [u8; 4] = *b"LKS3";
+pub const STATE_MAGIC: [u8; 4] = *b"LKS4";
 
 /// Maximum size of the credBlob extension value stored with a credential.
 pub const MAX_CRED_BLOB_LEN: usize = 32;
@@ -65,7 +69,9 @@ pub const CRED_FLAG_CRED_BLOB: u8 = 0x08;
 
 #[derive(Clone, Copy)]
 pub struct StoredCredential {
-    pub cred_id: [u8; MAX_CRED_ID_LEN],
+    /// 32-byte random identifier of a discoverable credential. Non-discoverable
+    /// credentials are not stored here (see `cred_id.rs`).
+    pub cred_id: [u8; 32],
     pub rp_id_hash: [u8; 32],
     pub private_key: [u8; 32],
     pub sign_count: u32,
@@ -85,7 +91,7 @@ pub struct StoredCredential {
 impl Default for StoredCredential {
     fn default() -> Self {
         Self {
-            cred_id: [0; MAX_CRED_ID_LEN],
+            cred_id: [0; 32],
             rp_id_hash: [0; 32],
             private_key: [0; 32],
             sign_count: 0,
@@ -145,6 +151,9 @@ impl StoredCredential {
 }
 
 pub struct State {
+    /// Device-bound secret generated on first use. It wraps non-discoverable
+    /// credential IDs and is never exposed to transports.
+    pub device_key: [u8; 32],
     pub pin_set: bool,
     pub pin_hash: [u8; PIN_HASH_LEN],
     /// Remaining PIN attempts before the authenticator blocks PIN until reset.
@@ -177,6 +186,7 @@ pub struct State {
 impl State {
     pub fn fresh() -> Self {
         let mut s = Self {
+            device_key: [0; 32],
             pin_set: false,
             pin_hash: [0; PIN_HASH_LEN],
             pin_retries: MAX_PIN_RETRIES,
@@ -218,8 +228,23 @@ impl State {
         &self.large_blob[..self.large_blob_len as usize]
     }
 
+    /// Fill `device_key` with platform randomness if it has not been
+    /// provisioned yet. Returns `true` when a new key was generated (the
+    /// caller must commit the state to persist it).
+    pub fn ensure_device_key(&mut self, fill_random: &mut dyn FnMut(&mut [u8])) -> bool {
+        if self.device_key.iter().any(|&b| b != 0) {
+            return false;
+        }
+        loop {
+            fill_random(&mut self.device_key);
+            if self.device_key.iter().any(|&b| b != 0) {
+                return true;
+            }
+        }
+    }
+
     pub fn serialized_len(&self) -> usize {
-        4 + 1 + 1 + 1 + 4 + 1
+        4 + 32 + 1 + 1 + 1 + 4 + 1
             + 1 + 1 + 1 + 4
             + 1 + 32 * self.min_pin_length_rp_count as usize
             + if self.pin_set { PIN_HASH_LEN } else { 0 }
@@ -253,10 +278,23 @@ impl State {
             self.creds[i] = self.creds[i + 1];
         }
         self.cred_count -= 1;
+        // Wipe the duplicated private key left in the vacated slot before
+        // zeroing the record.
+        crate::crypto::zeroize(&mut self.creds[self.cred_count].private_key);
         self.creds[self.cred_count] = StoredCredential::default();
     }
 
+    /// Wipe key material held in memory (credential private keys, PIN hash).
+    pub fn wipe_secrets(&mut self) {
+        for c in self.creds.iter_mut() {
+            crate::crypto::zeroize(&mut c.private_key);
+        }
+        crate::crypto::zeroize(&mut self.pin_hash);
+        crate::crypto::zeroize(&mut self.device_key);
+    }
+
     pub fn clear(&mut self) {
+        self.wipe_secrets();
         *self = Self::fresh();
     }
 
@@ -270,6 +308,7 @@ impl State {
         let mut sink = PageSink::new(storage);
         let r = (|| -> Result<(), StorageError> {
             sink.push(&STATE_MAGIC)?;
+            sink.push(&self.device_key)?;
             sink.push(&[u8::from(self.pin_set), self.pin_retries, self.uv_mode])?;
             sink.push(&self.next_seq.to_be_bytes())?;
             sink.push(&[self.cred_count as u8])?;
@@ -328,6 +367,8 @@ impl State {
         if magic != STATE_MAGIC {
             return Err(StorageError::Corrupt);
         }
+        let mut device_key = [0u8; 32];
+        rd.read_exact(&mut device_key)?;
         let mut tmp2 = [0u8; 2];
         rd.read_exact(&mut tmp2)?;
         let pin_set = match tmp2[0] {
@@ -355,6 +396,7 @@ impl State {
             return Err(StorageError::Corrupt);
         }
         let mut state = Self::fresh();
+        state.device_key = device_key;
         state.pin_set = pin_set;
         state.pin_retries = pin_retries;
         state.uv_mode = uv_mode;
@@ -440,7 +482,7 @@ impl State {
 impl StoredCredential {
     pub const fn default_const() -> Self {
         Self {
-            cred_id: [0; MAX_CRED_ID_LEN],
+            cred_id: [0; 32],
             rp_id_hash: [0; 32],
             private_key: [0; 32],
             sign_count: 0,

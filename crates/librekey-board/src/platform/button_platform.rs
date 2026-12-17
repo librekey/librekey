@@ -11,7 +11,7 @@
 //! * PIN prompts are left unanswered — a board without a keypad stays in
 //!   `clientPIN` mode (`uv_mode = false`), the host collects the PIN.
 
-use librekey_core::platform::{Platform, Prompt, UserEvent};
+use librekey_core::platform::{Platform, Prompt, UserEvent, TRANSPORT_USB};
 
 use crate::peripherals::{Buttons, Fingerprint, FingerprintEvent, NoFingerprint};
 use crate::random::RandomSource;
@@ -33,6 +33,7 @@ pub struct ButtonPlatform<R, B, F = NoFingerprint> {
     last_pressed: bool,
     discovery_requested: bool,
     now_ms: u64,
+    transport_mask: u8,
 }
 
 impl<R: RandomSource, B: Buttons, F: Fingerprint> ButtonPlatform<R, B, F> {
@@ -45,7 +46,15 @@ impl<R: RandomSource, B: Buttons, F: Fingerprint> ButtonPlatform<R, B, F> {
             last_pressed: false,
             discovery_requested: false,
             now_ms: 0,
+            transport_mask: TRANSPORT_USB,
         }
+    }
+
+    /// Advertise the transports this board really exposes (e.g. BLE-only
+    /// ESP32 boards), so `authenticatorGetInfo` does not claim USB.
+    pub fn with_transports(mut self, mask: u8) -> Self {
+        self.transport_mask = mask;
+        self
     }
 
     /// Update the platform millisecond clock. Call before `Router::tick` /
@@ -92,6 +101,10 @@ impl<R: RandomSource, B: Buttons, F: Fingerprint> ButtonPlatform<R, B, F> {
 }
 
 impl<R: RandomSource, B: Buttons, F: Fingerprint> Platform for ButtonPlatform<R, B, F> {
+    fn transport_mask(&self) -> u8 {
+        self.transport_mask
+    }
+
     fn fill_random(&mut self, out: &mut [u8]) {
         self.random.fill_random(out);
     }

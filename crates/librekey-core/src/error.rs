@@ -1,7 +1,10 @@
 //! CTAP2 / CTAPHID status codes.
 
-/// CTAP status codes (CTAP 2.1 §8.2). Also used as the payload of
-/// `CTAPHID_ERROR` when the failing command is `CTAPHID_CBOR` / `CTAPHID_MSG`.
+/// CTAP2 status codes (CTAP 2.1 §8.2).
+///
+/// For `CTAPHID_CBOR` requests these are returned as the single status byte
+/// payload of a `CTAPHID_CBOR` response — never inside `CTAPHID_ERROR`, whose
+/// payload uses the separate CTAPHID transport error space (`hid_err`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
 pub enum CtapError {

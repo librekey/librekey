@@ -234,8 +234,11 @@ fn link_security(conn: &GattConnection<'_, '_, DefaultPacketPool>) -> (bool, boo
 }
 
 fn secure_link(conn: &GattConnection<'_, '_, DefaultPacketPool>) -> bool {
+    // Match BleSecurityPolicy::allows_ctaphid: only a bonded, encrypted and
+    // MITM-authenticated link may carry CTAP messages. A merely paired
+    // (non-bonded) connection is not enough.
     let (encrypted, authenticated) = link_security(conn);
-    encrypted && authenticated
+    encrypted && authenticated && conn.raw().is_bonded_peer()
 }
 
 /// Notify one complete FIDO frame, split to the negotiated ATT payload size.

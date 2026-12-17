@@ -1,0 +1,124 @@
+# Security limitations and hardening roadmap
+
+This document records the security properties LibreKey does **not** yet provide,
+so that firmware, board and documentation work stays honest about the current
+trust model. Items marked "Done" are already implemented in code.
+
+## 1. Flash state snapshot: integrity, rollback and confidentiality
+
+**Current state**
+
+* The snapshot (`state.rs`, magic `LKS4`) is stored in plaintext. Resident
+  credential private keys, the device key (which wraps non-discoverable
+  credential IDs), the PIN hash (`SHA-256(pin)[..16]`) and all metadata are
+  directly readable from flash. Non-discoverable credentials are not in the
+  snapshot, but their credential IDs are only confidential as long as the
+  device key is protected by flash read-out protection.
+* The store layer (`librekey-store`) protects each 256-byte page with a
+  **CRC-32 only**. This detects accidental corruption and torn writes, not
+  intentional modification: anyone able to write flash can forge a snapshot.
+* There is no anti-rollback counter. Replaying an older snapshot (copied from
+  the other bank or from a backup) can restore consumed PIN retries, resurrect
+  deleted credentials or undo `authenticatorReset`.
+* `State::load` failures silently fall back to a fresh state
+  (`Authenticator::new`), which erases the user's credentials without warning.
+
+**Why not fixed in software alone**
+
+A MAC key or rollback counter stored in the same unprotected flash gives no
+security: an attacker who can read/write flash can also read the key and
+rewrite the counter. Meaningful protection needs one of:
+
+1. Chip-level flash read-out protection (RDP / flash encryption / secure boot)
+   enabled in the production provisioning flow; and
+2. a device-bound secret or monotonic counter outside the snapshot area
+   (OTP fuse, secure element, or a dedicated flash page with write protection).
+
+**Hardening plan**
+
+* Provision-time: enable read-out protection on all targets (STM32 RDP level 2,
+  ESP32 flash encryption + secure boot v2, CH32/RP where available), document
+  the trade-off for field updates.
+* Reserve a device-secret / rollback region in a separate erase unit; derive a
+  snapshot HMAC key from it and include a monotonically increasing generation
+  number in the MAC coverage.
+* Encrypt the credential table and PIN hash at rest with a key derived from the
+  device secret.
+* Replace silent `State::load` fallback with a tamper flag surfaced to the user
+  (keep credentials locked until explicit reset).
+
+## 2. Entropy source on non-ESP32 chips
+
+* CH32V203, STM32F411 and RP2040 have **no hardware TRNG**. The DRBG is seeded
+  at boot from the factory UID (public) plus ADC noise/timing jitter
+  (`boards/*/lib.rs::gather_boot_jitter`, `chips/*/hw.rs::Entropy`). The amount
+  of true entropy in that seed is not auditable; the same code path produces
+  credential keys and PIN tokens on every boot.
+* **Done**: `Drbg` now ratchets its key after every 32-byte block
+  (`SHA256(key || block || label)`) for backtracking resistance and wipes its
+  state on drop; runtime secrets are zeroized on drop/replace.
+* **Plan**: add an external TRNG (or a certified noise source on a dedicated
+  ADC channel) for CH32V203-class boards; mix jitter continuously (periodic
+  reseed from the main loop / interrupt timing, not only at boot); consider
+  storing a random seed in OTP at provisioning time.
+
+## 3. Credential storage model and flash wear
+
+* **Done**: non-discoverable credentials are stateless. Private key, RP hash,
+  credProtect level and credBlob are AES-256-CBC encrypted and HMAC-SHA256
+  authenticated into a 145-byte credential ID (`cred_id.rs`); they no longer
+  consume one of the `MAX_CREDENTIALS = 8` slots and registration does not
+  rewrite flash once the device key exists. `allowList`/`excludeList`/assertions
+  verify and decode wrapped IDs. `getInfo` reports the real free resident slot
+  count and `maxCredentialIdLength = 145`.
+* Only discoverable (resident) credentials occupy the 8-slot state table and
+  store plaintext private keys in flash. `maxCredentialCountInList` /
+  `MAX_CREDENTIALS = 8` still caps discoverable credentials; a single assertion
+  request returns at most one stateless candidate (the first matching wrapped
+  ID in `allowList`).
+* Every assertion (stateless or resident) still bumps the global signature
+  counter, which rewrites the whole 3.4 KiB snapshot; the two-bank store erases
+  a whole bank (128 KiB sector on STM32F411) whenever the active bank fills.
+  Under frequent logins this is the dominant flash-wear and latency cost.
+* **Plan**: decouple the signature counter from the full snapshot (small
+  dedicated append-only counter region) so logins do not rewrite credentials;
+  store resident credentials encrypted with a key derived from the device
+  secret once read-out protection is enabled.
+
+## 4. Transport and pairing
+
+* ESP32 BLE bonds live in RAM only (lost on reboot) and cannot be listed or
+  removed from the device menu; the device uses a per-boot static random
+  address instead of RPA.
+* **Done**: the GATT write path now requires
+  `encrypted && authenticated && is_bonded_peer()`, matching
+  `BleSecurityPolicy::allows_ctaphid()`; pairing completion allocates real bond
+  slots instead of always slot 0; `authenticatorReset` now triggers
+  `policy.on_reset()` in the ESP32 firmware to clear bonds and advertising.
+* **Plan**: persist bonds (e.g. a small bond record in the flash store or the
+  security manager's bond storage) and bind `unpair` menu action to it.
+
+## 5. Internal-PIN (keypad/OLED) mode
+
+* In internal-PIN mode `clientPIN` is rejected, so the host cannot obtain a
+  `pinUvAuthToken`. `authenticatorConfig` and `largeBlobs` therefore cannot be
+  authorized; **Done**: `getInfo` now advertises `authnrCfg=false` and
+  `largeBlobs=false` in internal mode instead of claiming support.
+* The board-level PIN entry enforces `minPINLength` (**Done**). Local menu PIN
+  change reports policy errors through `change_pin_result` (**Done**).
+
+## 6. Fault injection / side channels
+
+* No fault-injection hardening: ECDSA signatures are not verified after
+  signing, PIN hash comparison is constant-time but retry writes are not
+  redundant, and there is no secure boot.
+* **Plan**: verify signatures after signing, guard critical branches with
+  redundant checks where the threat model requires it, enable secure boot on
+  all targets.
+
+## 7. Attestation identity
+
+* `AAGUID` is a placeholder (`b"librekey passkey"`), identical on every unit;
+  `packed` self-attestation has no device-unique certificate. Relying parties
+  cannot distinguish units or verify provenance. Documented as not implemented
+  in `README.md`.

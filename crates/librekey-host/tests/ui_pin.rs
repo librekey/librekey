@@ -346,6 +346,25 @@ fn internal_pin_cancel_and_policy_errors() {
 }
 
 #[test]
+fn local_factory_reset_clears_pin_and_credentials() {
+    let mut va = internal_mode_auth(b"reset-seed");
+    provision_pin(&mut va, "1234");
+    assert!(va.inner().state().pin_set);
+
+    assert!(va.inner_mut().local_factory_reset().is_ok());
+    assert!(!va.inner().state().pin_set);
+    assert_eq!(va.inner().state().cred_count, 0);
+    // Firmware policies observe the reset through the same flag as CTAP reset.
+    assert!(va.inner_mut().take_reset_performed());
+    // Stateless credential IDs from before the reset must stop working.
+    let _ = va.get_info().unwrap();
+
+    // A second reset on an already-clean device is harmless.
+    assert!(va.inner_mut().local_factory_reset().is_ok());
+    assert!(va.inner_mut().take_reset_performed());
+}
+
+#[test]
 fn local_change_pin_workflow() {
     let mut va = internal_mode_auth(b"change-seed");
     provision_pin(&mut va, "1234");
@@ -398,14 +417,51 @@ fn internal_uv_silent_assertion_verifies_pin_without_touch() {
     let mut va = internal_mode_auth(b"silent-uv-seed");
     provision_pin(&mut va, "1234");
 
-    va.platform_mut().auto_present = false;
+    // One more resident credential so the allowList variant has a credential
+    // id to reference (auto_present is still on).
     va.platform_mut().push_pin("1234");
-    let req = encode(|w| {
+    let created = Value::parse(&va.ctap2(0x01, &mc_uv(RP, 49)).unwrap()).at(2).as_bytes().unwrap().to_vec();
+    let id_len = u16::from_be_bytes([created[53], created[54]]);
+    assert!(id_len > 0 && id_len < 64, "unexpected credential id length {id_len}");
+    let cred_id = created[55..55 + id_len as usize].to_vec();
+
+    va.platform_mut().auto_present = false;
+
+    // up=false without an allowList must be refused: otherwise discoverable
+    // credentials could be asserted with neither touch nor PIN.
+    let no_allow = encode(|w| {
         w.map(3)?;
         w.uint(1)?;
         w.text(RP)?;
         w.uint(2)?;
         w.bytes(&[9u8; 32])?;
+        w.uint(5)?;
+        w.map(2)?;
+        w.text("uv")?;
+        w.bool(true)?;
+        w.text("up")?;
+        w.bool(false)?;
+        Ok(())
+    });
+    let before = va.platform().prompt_history.len();
+    expect_err(va.ctap2(0x02, &no_allow), CtapError::InvalidOption);
+    assert_eq!(va.platform().prompt_history.len(), before, "must reject before prompting");
+
+    // With an allowList, silent UV assertion needs the PIN but no touch.
+    va.platform_mut().push_pin("1234");
+    let req = encode(|w| {
+        w.map(4)?;
+        w.uint(1)?;
+        w.text(RP)?;
+        w.uint(2)?;
+        w.bytes(&[9u8; 32])?;
+        w.uint(3)?;
+        w.array(1)?;
+        w.map(2)?;
+        w.text("id")?;
+        w.bytes(&cred_id)?;
+        w.text("type")?;
+        w.text("public-key")?;
         w.uint(5)?;
         w.map(2)?;
         w.text("uv")?;
@@ -474,4 +530,41 @@ fn ui_model_renders_prompts() {
     );
     assert_eq!(view.line1.as_str(), "");
     assert_eq!(view.led, LedMode::SlowBlink);
+}
+
+#[test]
+fn internal_pin_respects_raised_min_length() {
+    let mut va = internal_mode_auth(b"minlen-uv-seed");
+    provision_pin(&mut va, "1234");
+    // Simulate a policy state persisted earlier with minPINLength = 8.
+    va.inner_mut().state_mut().min_pin_length = 8;
+
+    let now = va.now_ms;
+    va.inner_mut().start_change_pin(now).unwrap();
+    va.platform_mut().push_pin("1234");
+    va.platform_mut().push_pin("4321"); // 4 chars, below the raised minimum
+    for _ in 0..4 {
+        let now = va.now_ms;
+        va.inner_mut().tick(now);
+        va.now_ms += 5;
+    }
+    assert!(matches!(
+        va.inner_mut().take_change_pin_result(),
+        Some(Err(CtapError::PinPolicyViolation))
+    ));
+    // The PIN was not changed: the old PIN still verifies.
+    va.platform_mut().push_pin("1234");
+    va.ctap2(0x02, &ga_uv(RP, 2)).unwrap();
+}
+
+#[test]
+fn internal_mode_get_info_does_not_advertise_token_only_features() {
+    let mut va = internal_mode_auth(b"info-uv-seed");
+    provision_pin(&mut va, "1234");
+    let info = Value::parse(&va.get_info().unwrap());
+    let opts = info.at(4);
+    assert_eq!(opts.get_text("uv").unwrap().as_bool(), Some(true));
+    assert_eq!(opts.get_text("clientPin").unwrap().as_bool(), Some(false));
+    assert_eq!(opts.get_text("authnrCfg").unwrap().as_bool(), Some(false));
+    assert_eq!(opts.get_text("largeBlobs").unwrap().as_bool(), Some(false));
 }

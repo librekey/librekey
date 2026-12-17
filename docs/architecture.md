@@ -47,9 +47,12 @@ Snapshot semantics:
 * `read_state(offset, out)`, `state_len()`, `capacity()`.
 * `wipe()` — factory reset.
 
-The core serializes the whole state (PIN hash/retries, up to 16 credentials,
-sequence counter) into a single snapshot of at most `MAX_STATE_LEN = 4096`
-bytes and commits it on every change. `FlashStore` in
+The core serializes the whole state (device key, PIN hash/retries, up to
+`MAX_CREDENTIALS` = 8 stored discoverable credentials, sequence counter,
+large-blob array) into a single snapshot of at most `MAX_STATE_LEN = 3360`
+bytes and commits it on every change. The snapshot is covered only by the store's per-page CRC32 — there is
+no MAC, encryption or monotonic rollback counter yet (see
+`docs/security-limitations.md`). `FlashStore` in
 `crates/librekey-store` implements these semantics on a two-bank append log
 (shared by all flash-backed chips; `chips/ch32v203/src/store.rs`,
 `chips/esp32/src/store.rs`, `chips/stm32f4/src/store.rs` and
@@ -102,7 +105,8 @@ wiring, not new logic:
   * `KeypadOledPlatform<R, B, K, D, L, F = NoFingerprint>` — full boards:
     4×3 keypad + buttons + 128×64 display + LED (+ optional fingerprint),
     including owned prompt copy, PIN entry/cancel, settings menu (`Change PIN`,
-    `Unpair BLE`, `Back`), toasts, screen renderer and LED patterns
+    `Unpair BLE`, `Factory reset` with confirmation, `Back`), toasts, screen
+    renderer and LED patterns
     (`Off/Solid/SlowBlink 400 ms/FastBlink 120 ms`, WINK 80 ms). The loop calls
     `set_time(now)` before `Router::tick`/`on_report` and `present(now, wink)`
     once per iteration; `present` flushes the display only when the UI
@@ -123,7 +127,7 @@ Concrete boards (`boards/*`) only wire pins and drivers:
 
 | Crate | Chip | Transport | Notes |
 | --- | --- | --- | --- |
-| `chips/ch32v203` + `boards/ch32v203-ref` + `firmware/ch32v203` | WCH CH32V203RBT6 (RV32IMAC, 128 KiB flash) | USB HID (`embassy-usb` + `ch32-hal`) | board crate owns store + keypad/OLED/LED platform; firmware only adds USB HID; onboard PIN (`librekey-ui`), 8 KiB credential store (2 banks × 16 pages, LKS3 state) |
+| `chips/ch32v203` + `boards/ch32v203-ref` + `firmware/ch32v203` | WCH CH32V203RBT6 (RV32IMAC, 128 KiB flash) | USB HID (`embassy-usb` + `ch32-hal`) | board crate owns store + keypad/OLED/LED platform; firmware only adds USB HID; onboard PIN (`librekey-ui`), 8 KiB credential store (2 banks × 16 pages, LKS4 state) |
 | `chips/esp32` + `boards/esp32-devkit` + `firmware/esp32` | Espressif ESP32 RISC-V family: C2 (RV32IMC, UART0 console), C3 (RV32IMC), C5/C6/C61/H2 (RV32IMAC), BLE 5.x, no USB-OTG | BLE FIDO CTAP2 GATT service (`0xFFFD`) via `esp-radio` BLE controller + `trouble-host` 0.8; USB Serial/JTAG console (UART0 on C2) | one chip feature selects the HAL/bootloader/DMA/radio features and pin map; board crate owns partition lookup + store + per-chip BOOT platform + console and hands `BT`/`TIMG0` back to the chip-independent firmware; `NativeBle: BleBackend` + `BleSecurityPolicy`; shared `librekey-store`, hardware RNG; see `docs/esp32.md` |
 | `chips/stm32f4` + `boards/stm32f411-blackpill` + `firmware/stm32f411` | ST STM32F411CE (ARM Cortex-M4F, 512 KiB flash, 128 KiB SRAM, USB OTG FS) | USB HID (`embassy-usb` + `embassy-stm32` OTG FS driver, PA11/PA12) | first ARM port; store banks in separate 128 KiB sectors 6/7 (`bank_offset` + `erase_size`), UID+jitter DRBG (no hardware TRNG on F411), `ButtonPlatform`; see `docs/stm32f411.md` |
 | `chips/rp` + `boards/rp2040-pico` + `firmware/rp2040` | Raspberry Pi RP2040 (ARM Cortex-M0+, 264 KiB SRAM, 2 MiB QSPI flash, USB device) | USB HID (`embassy-usb` + `embassy-rp` USB driver) | store in top 8 KiB of QSPI flash (4 KiB sector per bank), flash-UID+JEDEC+jitter DRBG (no hardware TRNG on RP2040), `ButtonPlatform`; see `docs/rp2040.md` |
@@ -146,12 +150,16 @@ esp-hal's `.rwtext.checked` flash path linkable; see `docs/esp32.md`.
 
 ### `platform::Platform`
 
+* `transport_mask() -> u8` — transports the board actually exposes
+  (`TRANSPORT_USB` / `TRANSPORT_BLE`), reported by `authenticatorGetInfo`
+  key 0x09. Boards without a keypad use `ButtonPlatform::with_transports`.
 * `fill_random(&mut [u8])` — random bytes for credential IDs, P-256 private
   keys, PIN tokens and the clientPIN key-agreement key.
-* `user_presence() -> Presence` — polled from `Authenticator::tick()` every
-  tick; must be non-blocking (`Idle` / `Present` / `Canceled`). The core
-  emits CTAPHID `KEEPALIVE(UP_NEEDED)` every 100 ms while waiting and fails
-  with `CTAP2_ERR_USER_ACTION_TIMEOUT` after 30 s.
+* `set_prompt(Prompt)` / `poll_user() -> UserEvent` — the core tells the
+  platform what it is waiting for (touch/PIN) and polls semantic user input
+  non-blockingly from `Authenticator::tick()`. The core emits CTAPHID
+  `KEEPALIVE(UP_NEEDED)` every 100 ms while waiting and fails with
+  `CTAP2_ERR_USER_ACTION_TIMEOUT` after 30 s.
 
 ## Transport layer: CTAPHID (`authenticator.rs`)
 
@@ -171,8 +179,10 @@ esp-hal's `.rwtext.checked` flash path linkable; see `docs/esp32.md`.
 ## CTAP2 layer (`ctap2/`)
 
 Handlers write CBOR into `out[..]`; the dispatcher prepends the status byte
-(`0x00` = OK) and wraps the result in a CTAPHID `CBOR` message, or responds
-with CTAPHID `ERROR` carrying the CTAP error code.
+(`0x00` = OK) and wraps the result in a CTAPHID `CBOR` message. CTAP2 errors
+are also returned as a CTAPHID `CBOR` response whose payload is the single
+CTAP status byte — `CTAPHID_ERROR` is reserved for transport errors (and for
+`CTAPHID_CANCEL`, which answers with `0x2D`).
 
 | Command | File | Notes |
 | --- | --- | --- |
@@ -183,29 +193,50 @@ with CTAPHID `ERROR` carrying the CTAP error code.
 | 0x06 `clientPIN` | `client_pin.rs` | Protocols 2 (HKDF-SHA-256 + AES-256-CBC) and 1 (direct AES-256-CBC), 8 PIN retries |
 | 0x07 `reset` | `authenticator.rs` | Requires UP, wipes storage and PIN |
 
-Credential model:
+Credential model (current implementation):
 
-* A credential ID is `32` random bytes. The private key for a non-resident
-  credential is derived deterministically from the device secret (DRBG state
-  reseeded at boot + credential ID) so the device does not need to store it;
-  resident credentials are stored in the state table.
-* `StoredCredential` stores `cred_id`, `rp_id_hash`, `private_key`,
-  `sign_count`, creation `seq`, flags (RK, credProtect level) and the user
-  entity fields.
+* Discoverable (resident) credentials have a `32`-byte random credential ID
+  and live in the state table (8 slots total): `StoredCredential` stores
+  `cred_id`, `rp_id_hash`, `private_key`, `sign_count`, creation `seq`, flags
+  (RK, credProtect level, credBlob) and the user entity fields plus an
+  optional credBlob.
+* Non-discoverable credentials are stateless (`crates/librekey-core/src/cred_id.rs`).
+  Their credential ID is a 145-byte wrapper:
+  `version(1) | nonce(16) | ciphertext(112) | tag(16)`. The plaintext holds
+  `private_key(32) | rp_id_hash(32) | flags(1) | cred_blob_len(1) |
+  cred_blob(32) | reserved(14)`, encrypted with AES-256-CBC under
+  `HMAC-SHA256(device_key, "librekey-cred-enc-v1")` (IV = nonce) and
+  authenticated with a 16-byte truncated HMAC-SHA256 over the first 129 bytes
+  under `HMAC-SHA256(device_key, "librekey-cred-mac-v1")`. `device_key` is a
+  random 32-byte secret generated on first use and persisted in the state
+  snapshot. Registration of a stateless credential does not consume a slot and
+  (after the device key exists) writes no flash; assertions match wrapped IDs
+  from `allowList` (and `excludeList` decodes them too), rejecting bad tags
+  and wrong RP hashes.
+* `getInfo.maxCredentialIdLength` reports `MAX_CRED_ID_LEN = 145`.
+* At most one stateless candidate is kept per assertion request (the first
+  matching wrapped ID in `allowList`); resident matches are unaffected.
+* All assertions bump the global signature counter persisted in the state
+  snapshot (`authenticatorData.signCount`).
 
 ### State snapshot format (`state.rs`)
 
+Magic `"LKS4"`, all integers big-endian:
+
 ```
-"LKS1" | pin_set u8 | pin_retries u8 | next_seq u32 | cred_count u8
+"LKS4" | device_key 32 | pin_set u8 | pin_retries u8 | uv_mode u8 | next_seq u32 | cred_count u8
+| min_pin_length u8 | pin_len_codepoints u8 | flags u8 | global_sign_count u32
+| rp_count u8 | rp_hashes[32 x rp_count]
 [pin_hash 16 B if pin_set]
 cred_count x {
   cred_id 32 | rp_id_hash 32 | private_key 32 | sign_count u32 | seq u32 | flags u8
   user_id_len u8 | user_id | user_name_len u8 | user_name | user_display_len u8 | user_display
+  cred_blob_len u8 | cred_blob
 }
+large_blob_len u16 | large_blob
 ```
 
-All integers big-endian. Changing the layout bumps the magic and discards old
-state.
+Changing the layout bumps the magic and discards old state.
 
 ## Crypto choices
 
@@ -216,8 +247,12 @@ state.
 * AES-256-CBC for clientPIN is implemented in `crypto.rs` on top of the `aes`
   block cipher with a zero IV as required by CTAP2.
 * `Drbg`: SHA-256 in counter mode, `block = SHA256(key || counter_le)` with a
-  byte-stream buffer so `fill()` calls are chunk-independent. `reseed()` mixes
-  in fresh input.
+  byte-stream buffer so `fill()` calls are chunk-independent. After each
+  block the key is ratcheted (`SHA256(key || block || label)`) for backtracking
+  resistance; `reseed()` mixes in fresh input; `Drop` wipes key/block.
+* Sensitive buffers (credential private keys, PIN hash, PIN tokens, key
+  agreement scalar, session keys, decrypted PINs, DRBG state) are wiped with
+  volatile writes via `crypto::zeroize` when dropped or replaced.
 * `sign_der` uses RFC 6979 deterministic ECDSA via `p256::ecdsa::SigningKey`.
 
 ## Host test harness (`librekey-host`)

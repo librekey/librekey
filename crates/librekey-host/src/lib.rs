@@ -358,6 +358,11 @@ impl VirtualAuthenticator {
                             let code = *body.first().unwrap_or(&0);
                             return Err(HostError::Device(code));
                         }
+                        // A CTAP2 error is a CBOR response carrying a single
+                        // non-zero status byte (not a CTAPHID_ERROR packet).
+                        if pcmd == hid_cmd::CBOR && body.first().copied().unwrap_or(0) != 0 {
+                            return Err(HostError::Device(body[0]));
+                        }
                         return Ok(body);
                     }
                     let take = bcnt.min(57);
@@ -376,6 +381,9 @@ impl VirtualAuthenticator {
                         if inc.cmd == hid_cmd::ERROR {
                             let code = *inc.data.first().unwrap_or(&0);
                             return Err(HostError::Device(code));
+                        }
+                        if inc.cmd == hid_cmd::CBOR && inc.data.first().copied().unwrap_or(0) != 0 {
+                            return Err(HostError::Device(inc.data[0]));
                         }
                         return Ok(inc.data);
                     }

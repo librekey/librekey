@@ -13,6 +13,7 @@
 #   just flash-esp32-chip esp32c6 [port]   flash + monitor another ESP32 RISC-V chip
 #   just flash-stm32  flash STM32F411 via probe-rs (ST-Link/SWD)
 #   just flash-rp     flash RP2040 via probe-rs (SWD)
+#   just pcbcraft-bridge  start the PCBCraft MCP bridge (http://127.0.0.1:8787/mcp)
 #
 # Optional environment:
 #   CARGO_FLAGS="--offline"   extra flags appended to every cargo invocation
@@ -47,6 +48,9 @@ rp_chip := "RP2040"
 partitions := "firmware/esp32/partitions.csv"
 cargo_flags := env_var_or_default("CARGO_FLAGS", "")
 baud := env_var_or_default("BAUD", "")
+pcbcraft_bridge_dir := "../mcp/pcbcraft-mcp-bridge"
+pcbcraft_port := env_var_or_default("PCBCRAFT_PORT", "62921")
+pcbcraft_bridge_listen := env_var_or_default("PCBCRAFT_BRIDGE_LISTEN", "127.0.0.1:8787")
 
 # List available recipes.
 default:
@@ -296,3 +300,15 @@ clean:
 # Remove only packaged artifacts in dist/.
 clean-dist:
     rm -rf "{{dist}}"
+
+# Start the PCBCraft MCP bridge (streamable HTTP at http://127.0.0.1:8787/mcp).
+# Requires PCBCRAFT_CONTROL_TOKEN in the environment and PCBCraft open on PCBCRAFT_PORT.
+pcbcraft-bridge:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if [[ -z "${PCBCRAFT_CONTROL_TOKEN:-}" ]]; then
+        echo "PCBCRAFT_CONTROL_TOKEN is not set; copy it from PCBCraft's live MCP config" >&2
+        exit 1
+    fi
+    exec cargo run --release --manifest-path "{{pcbcraft_bridge_dir}}/Cargo.toml" -- \
+        --port "{{pcbcraft_port}}" --listen "{{pcbcraft_bridge_listen}}"

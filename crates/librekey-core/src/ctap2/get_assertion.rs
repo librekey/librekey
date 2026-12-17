@@ -2,13 +2,17 @@
 
 use super::*;
 use crate::authenticator::{
-    AssertionSet, Authenticator, Operation, Origin, Outcome, Pending, PinStage, UP_TIMEOUT_MS,
-    UvResume, perm,
+    AssertionSet, Authenticator, Operation, Origin, Outcome, Pending, PinStage, STATELESS_MARKER,
+    UP_TIMEOUT_MS, UvResume, perm,
 };
+use crate::cred_id;
 use crate::crypto;
 use crate::error::{CtapError, CtapResult};
 use crate::platform::Platform;
-use crate::state::{MAX_CREDENTIALS, State, StoredCredential};
+use crate::state::{
+    CRED_PROTECT_MASK, CRED_PROTECT_SHIFT, MAX_CREDENTIALS, MAX_CRED_BLOB_LEN, MAX_CRED_ID_LEN,
+    State, StoredCredential,
+};
 use crate::storage::Storage;
 
 const MAX_ALLOW_LIST: usize = 16;
@@ -38,10 +42,28 @@ pub(crate) struct PendingGetAssertion {
     pub set: AssertionSet,
 }
 
+/// Location of a credential ID inside the request payload.
 #[derive(Clone, Copy)]
 struct AllowId {
-    len: u8,
-    bytes: [u8; 32],
+    offset: u16,
+    len: u16,
+}
+
+/// Decoded non-discoverable credential from a wrapped credential ID.
+#[derive(Clone, Copy)]
+pub(crate) struct StatelessCredential {
+    pub cred_id_len: u8,
+    pub cred_id: [u8; MAX_CRED_ID_LEN],
+    pub rp_id_hash: [u8; 32],
+    pub private_key: [u8; 32],
+    pub flags: u8,
+    pub cred_blob_len: u8,
+    pub cred_blob: [u8; MAX_CRED_BLOB_LEN],
+}
+
+fn cred_protect_from_flags(flags: u8) -> u8 {
+    let v = (flags & CRED_PROTECT_MASK) >> CRED_PROTECT_SHIFT;
+    if v == 0 { 1 } else { v }
 }
 
 pub(crate) fn start<S: Storage, P: Platform>(
@@ -57,8 +79,7 @@ pub(crate) fn start<S: Storage, P: Platform>(
     let mut rp_id_len = 0u8;
     let mut rp_id_display = [0u8; 64];
     let mut client_data_hash: Option<[u8; 32]> = None;
-    let mut allow: [AllowId; MAX_ALLOW_LIST] =
-        [AllowId { len: 0, bytes: [0; 32] }; MAX_ALLOW_LIST];
+    let mut allow: [AllowId; MAX_ALLOW_LIST] = [AllowId { offset: 0, len: 0 }; MAX_ALLOW_LIST];
     let mut allow_count = 0usize;
     let mut allow_overflow = false;
     let mut allow_list_present = false;
@@ -112,13 +133,15 @@ pub(crate) fn start<S: Storage, P: Platform>(
                     }
                     it.r = sub.finish()?;
                     let id = id.ok_or(CtapError::MissingParameter)?;
-                    if id.is_empty() || id.len() > 32 {
+                    if id.is_empty() || id.len() > MAX_CRED_ID_LEN {
                         return Err(CtapError::InvalidParameter);
                     }
                     if allow_count < MAX_ALLOW_LIST {
-                        let mut e = AllowId { len: id.len() as u8, bytes: [0; 32] };
-                        e.bytes[..id.len()].copy_from_slice(id);
-                        allow[allow_count] = e;
+                        let offset = id.as_ptr() as usize - data.as_ptr() as usize;
+                        allow[allow_count] = AllowId {
+                            offset: offset as u16,
+                            len: id.len() as u16,
+                        };
                         allow_count += 1;
                     } else {
                         allow_overflow = true;
@@ -218,6 +241,12 @@ pub(crate) fn start<S: Storage, P: Platform>(
     if allow_overflow {
         return Err(CtapError::LimitExceeded);
     }
+    // Silent assertions (up=false) are only allowed with an allowList; without
+    // one any host could obtain assertions for discoverable credentials with
+    // no user presence or verification (CTAP 2.1 §6.2).
+    if !up_req && !allow_list_present {
+        return Err(CtapError::InvalidOption);
+    }
 
     let uv_req = uv_req || auth.state.always_uv;
     let mut local_uv = false;
@@ -261,14 +290,40 @@ pub(crate) fn start<S: Storage, P: Platform>(
     // Build the candidate list.
     let mut order = [0u8; MAX_CREDENTIALS];
     let mut count = 0usize;
+    let mut stateless: Option<StatelessCredential> = None;
     if allow_list_present {
         for e in &allow[..allow_count] {
-            if let Some(idx) = auth.state.find_by_cred_id(&e.bytes[..e.len as usize]) {
+            let id = &data[e.offset as usize..e.offset as usize + e.len as usize];
+            if let Some(idx) = auth.state.find_by_cred_id(id) {
                 if auth.state.creds[idx].rp_id_hash == rp_id_hash
                     && !order[..count].contains(&(idx as u8))
                 {
                     order[count] = idx as u8;
                     count += 1;
+                }
+            } else if stateless.is_none() && count < MAX_CREDENTIALS {
+                // Non-discoverable credentials carry their material in the
+                // credential ID; verify the tag and RP hash.
+                if let Some(mut wc) = cred_id::unwrap(&auth.state.device_key, id) {
+                    let rp_match = wc.rp_id_hash == rp_id_hash;
+                    if rp_match {
+                        let mut sc = StatelessCredential {
+                            cred_id_len: id.len() as u8,
+                            cred_id: [0; MAX_CRED_ID_LEN],
+                            rp_id_hash: wc.rp_id_hash,
+                            private_key: wc.private_key,
+                            flags: wc.flags & !crate::state::CRED_FLAG_RK,
+                            cred_blob_len: wc.cred_blob_len,
+                            cred_blob: [0; MAX_CRED_BLOB_LEN],
+                        };
+                        sc.cred_id[..id.len()].copy_from_slice(id);
+                        sc.cred_blob[..wc.cred_blob_len as usize]
+                            .copy_from_slice(wc.cred_blob());
+                        stateless = Some(sc);
+                        order[count] = STATELESS_MARKER;
+                        count += 1;
+                    }
+                    wc.wipe();
                 }
             }
         }
@@ -299,8 +354,12 @@ pub(crate) fn start<S: Storage, P: Platform>(
     let mut fcount = 0usize;
     let mut blocked_by_uv = false;
     for &idx in &order[..count] {
-        let c = &auth.state.creds[idx as usize];
-        match c.cred_protect() {
+        let protect = if idx == STATELESS_MARKER {
+            cred_protect_from_flags(stateless.map(|s| s.flags).unwrap_or(0))
+        } else {
+            auth.state.creds[idx as usize].cred_protect()
+        };
+        match protect {
             2 if !allow_list_present => continue,
             3 if !uv => {
                 blocked_by_uv = true;
@@ -326,6 +385,7 @@ pub(crate) fn start<S: Storage, P: Platform>(
         uv,
         up: up_req,
         indices: filtered,
+        stateless,
         count: fcount as u8,
         next: 0,
         ext,
@@ -402,13 +462,39 @@ fn build_next<S: Storage, P: Platform>(
     if set.next >= set.count {
         return Err(CtapError::NotAllowed);
     }
-    let idx = set.indices[set.next as usize] as usize;
-    if idx >= auth.state.cred_count {
+    let slot = set.indices[set.next as usize];
+    let is_stateless = slot == STATELESS_MARKER;
+    let idx = if is_stateless { 0 } else { slot as usize };
+    if !is_stateless && idx >= auth.state.cred_count {
         return Err(CtapError::Processing);
     }
     let fresh = set.next == 0;
-    let cred: StoredCredential = auth.state.creds[idx];
+    let stateless = if is_stateless {
+        Some(set.stateless.ok_or(CtapError::Processing)?)
+    } else {
+        None
+    };
+    let cred: StoredCredential = if let Some(s) = stateless {
+        let mut c = StoredCredential::default();
+        c.rp_id_hash = s.rp_id_hash;
+        c.private_key = s.private_key;
+        c.flags = s.flags;
+        c.cred_blob_len = s.cred_blob_len;
+        c.cred_blob = s.cred_blob;
+        c
+    } else {
+        auth.state.creds[idx]
+    };
     let resident = cred.is_resident();
+    let mut id_out = [0u8; MAX_CRED_ID_LEN];
+    let id_len = if let Some(s) = stateless {
+        let n = s.cred_id_len as usize;
+        id_out[..n].copy_from_slice(&s.cred_id[..n]);
+        n
+    } else {
+        id_out[..32].copy_from_slice(&cred.cred_id);
+        32
+    };
 
     // Extension outputs are only produced for the first assertion.
     let mut hmac_out = [0u8; 64];
@@ -433,15 +519,16 @@ fn build_next<S: Storage, P: Platform>(
         }
     }
 
-    // Signature counters (CTAP 2.1 §6.2): discoverable credentials report the
-    // authenticator's global counter, other credentials a per-credential one.
-    let old_cred_count = auth.state.creds[idx].sign_count;
+    // Signature counters (CTAP 2.1 §6.2): discoverable and stateless
+    // credentials report the authenticator's global counter, other stored
+    // credentials a per-credential one.
+    let old_cred_count = if is_stateless { 0 } else { auth.state.creds[idx].sign_count };
     let old_global = auth.state.global_sign_count;
     let bump = |c: u32| match c.wrapping_add(1) {
         0 => 1,
         v => v,
     };
-    let new_count = if resident {
+    let new_count = if is_stateless || resident {
         let v = bump(old_global);
         auth.state.global_sign_count = v;
         v
@@ -451,7 +538,9 @@ fn build_next<S: Storage, P: Platform>(
         v
     };
     if let Err(e) = auth.state.commit(&mut auth.storage) {
-        auth.state.creds[idx].sign_count = old_cred_count;
+        if !is_stateless {
+            auth.state.creds[idx].sign_count = old_cred_count;
+        }
         auth.state.global_sign_count = old_global;
         return Err(e.as_ctap());
     }
@@ -503,7 +592,7 @@ fn build_next<S: Storage, P: Platform>(
     w.uint(1).cbor()?;
     w.map(2).cbor()?;
     w.text("id").cbor()?;
-    w.bytes(&cred.cred_id).cbor()?;
+    w.bytes(&id_out[..id_len]).cbor()?;
     w.text("type").cbor()?;
     w.text("public-key").cbor()?;
 

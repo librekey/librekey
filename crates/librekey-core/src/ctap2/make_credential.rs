@@ -4,12 +4,14 @@ use super::*;
 use crate::authenticator::{
     Authenticator, Operation, Origin, Outcome, Pending, PinStage, UP_TIMEOUT_MS, UvResume, perm,
 };
+use crate::cred_id;
 use crate::crypto;
 use crate::error::{CtapError, CtapResult};
 use crate::platform::Platform;
 use crate::state::{
     CRED_FLAG_CRED_BLOB, CRED_FLAG_RK, CRED_PROTECT_SHIFT, MAX_CRED_BLOB_LEN, MAX_CREDENTIALS,
-    MAX_USER_DISPLAY_NAME_LEN, MAX_USER_ID_LEN, MAX_USER_NAME_LEN, StoredCredential,
+    MAX_CRED_ID_LEN, MAX_USER_DISPLAY_NAME_LEN, MAX_USER_ID_LEN, MAX_USER_NAME_LEN,
+    StoredCredential,
 };
 use crate::storage::Storage;
 
@@ -50,10 +52,12 @@ impl PendingMakeCredential {
     }
 }
 
+/// Location of a credential ID inside the request payload (avoids copying
+/// up to MAX_CRED_ID_LEN bytes per allow/exclude entry on the stack).
 #[derive(Clone, Copy)]
 struct ExcludeId {
-    len: u8,
-    bytes: [u8; 32],
+    offset: u16,
+    len: u16,
 }
 
 pub(crate) fn start<S: Storage, P: Platform>(
@@ -78,7 +82,8 @@ pub(crate) fn start<S: Storage, P: Platform>(
     let mut user_seen = false;
     let mut pub_params_seen = false;
     let mut alg_es256 = false;
-    let mut exclude: [ExcludeId; MAX_EXCLUDE_ENTRIES] = [ExcludeId { len: 0, bytes: [0; 32] }; MAX_EXCLUDE_ENTRIES];
+    let mut exclude: [ExcludeId; MAX_EXCLUDE_ENTRIES] =
+        [ExcludeId { offset: 0, len: 0 }; MAX_EXCLUDE_ENTRIES];
     let mut exclude_count = 0usize;
     let mut exclude_overflow = false;
     let mut cred_protect: u8 = 1;
@@ -220,10 +225,12 @@ pub(crate) fn start<S: Storage, P: Platform>(
                     it.r = sub.finish()?;
                     if let Some(id) = id {
                         if exclude_count < MAX_EXCLUDE_ENTRIES {
-                            if id.len() <= 32 {
-                                let mut e = ExcludeId { len: id.len() as u8, bytes: [0; 32] };
-                                e.bytes[..id.len()].copy_from_slice(id);
-                                exclude[exclude_count] = e;
+                            if id.len() <= MAX_CRED_ID_LEN {
+                                let offset = id.as_ptr() as usize - data.as_ptr() as usize;
+                                exclude[exclude_count] = ExcludeId {
+                                    offset: offset as u16,
+                                    len: id.len() as u16,
+                                };
                             }
                             exclude_count += 1;
                         } else {
@@ -315,11 +322,19 @@ pub(crate) fn start<S: Storage, P: Platform>(
 
     // excludeList: an existing credential for this RP means "already registered".
     for e in &exclude[..exclude_count] {
-        if e.len > 0 {
-            if let Some(idx) = auth.state.find_by_cred_id(&e.bytes[..e.len as usize]) {
-                if auth.state.creds[idx].rp_id_hash == rp_id_hash {
-                    return Err(CtapError::CredentialExcluded);
-                }
+        if e.len == 0 {
+            continue;
+        }
+        let id = &data[e.offset as usize..e.offset as usize + e.len as usize];
+        if let Some(idx) = auth.state.find_by_cred_id(id) {
+            if auth.state.creds[idx].rp_id_hash == rp_id_hash {
+                return Err(CtapError::CredentialExcluded);
+            }
+        } else if let Some(mut wc) = cred_id::unwrap(&auth.state.device_key, id) {
+            let same_rp = wc.rp_id_hash == rp_id_hash;
+            wc.wipe();
+            if same_rp {
+                return Err(CtapError::CredentialExcluded);
             }
         }
     }
@@ -367,6 +382,9 @@ pub(crate) fn start<S: Storage, P: Platform>(
         None => false,
     };
 
+    // Only discoverable credentials occupy a slot in the resident credential
+    // table. Non-discoverable credentials are wrapped into their credential ID
+    // and impose no capacity limit. Check before prompting for presence.
     if rk && auth.state.cred_count >= MAX_CREDENTIALS {
         return Err(CtapError::KeyStoreFull);
     }
@@ -443,8 +461,43 @@ pub(crate) fn finish<S: Storage, P: Platform>(
     // credentials start at 0 (CTAP 2.1 §6.1).
     let sign_count = if pm.rk { auth.state.global_sign_count } else { 0 };
 
+    // Non-discoverable credentials are stateless: their material is wrapped
+    // into the credential ID with the device key instead of consuming one of
+    // the MAX_CREDENTIALS resident slots.
+    let blob_ok = pm.cred_blob_requested && pm.cred_blob_ok;
+    let cred_flags = if pm.rk { CRED_FLAG_RK } else { 0 }
+        | ((pm.cred_protect & 0x03) << CRED_PROTECT_SHIFT)
+        | (if blob_ok { CRED_FLAG_CRED_BLOB } else { 0 });
+    let mut wrapped_id = [0u8; MAX_CRED_ID_LEN];
+    let mut key_new = false;
+    let cred_id_len: usize = if pm.rk {
+        wrapped_id[..32].copy_from_slice(&pm.cred_id);
+        32
+    } else {
+        key_new = auth.ensure_device_key();
+        let mut nonce = [0u8; cred_id::WRAP_NONCE_LEN];
+        auth.platform.fill_random(&mut nonce);
+        let blob = if blob_ok {
+            &pm.cred_blob[..pm.cred_blob_len as usize]
+        } else {
+            &[][..]
+        };
+        let w = cred_id::wrap(
+            &auth.state.device_key,
+            &pm.private_key,
+            &pm.rp_id_hash,
+            cred_flags,
+            blob,
+            &nonce,
+        )
+        .ok_or(CtapError::Processing)?;
+        wrapped_id.copy_from_slice(&w);
+        cred_id::WRAPPED_CRED_ID_LEN
+    };
+    let cred_id = &wrapped_id[..cred_id_len];
+
     // authData = rpIdHash || flags || signCount || attestedCredentialData
-    let mut auth_data = [0u8; 192];
+    let mut auth_data = [0u8; 320];
     let mut n = 0usize;
     auth_data[n..n + 32].copy_from_slice(&pm.rp_id_hash);
     n += 32;
@@ -458,10 +511,10 @@ pub(crate) fn finish<S: Storage, P: Platform>(
     n += 4;
     auth_data[n..n + 16].copy_from_slice(&AAGUID);
     n += 16;
-    auth_data[n..n + 2].copy_from_slice(&(32u16).to_be_bytes());
+    auth_data[n..n + 2].copy_from_slice(&(cred_id_len as u16).to_be_bytes());
     n += 2;
-    auth_data[n..n + 32].copy_from_slice(&pm.cred_id);
-    n += 32;
+    auth_data[n..n + cred_id_len].copy_from_slice(cred_id);
+    n += cred_id_len;
     {
         let mut w = crate::cbor::Writer::new(&mut auth_data[n..]);
         write_cose_p256_key(&mut w, -7, &x, &y).cbor()?;
@@ -471,42 +524,42 @@ pub(crate) fn finish<S: Storage, P: Platform>(
 
     // Packed self-attestation: signature by the credential key over
     // authenticatorData || clientDataHash (no x5c).
-    let mut att_msg = [0u8; 224];
+    let mut att_msg = [0u8; 352];
     att_msg[..n].copy_from_slice(auth_data);
     att_msg[n..n + 32].copy_from_slice(&pm.client_data_hash);
     let mut att_sig = [0u8; crypto::DER_SIG_MAX_LEN];
     let att_sig_len = crypto::sign_der(&pm.private_key, &att_msg[..n + 32], &mut att_sig)
         .map_err(|_| CtapError::Processing)?;
 
-    // Persist the credential before telling the platform about it.
-    let mut cred = StoredCredential::default();
-    cred.cred_id = pm.cred_id;
-    cred.rp_id_hash = pm.rp_id_hash;
-    cred.private_key = pm.private_key;
-    cred.sign_count = 0;
-    cred.seq = auth.state.next_seq;
-    cred.flags = (if pm.rk { CRED_FLAG_RK } else { 0 })
-        | ((pm.cred_protect & 0x03) << CRED_PROTECT_SHIFT)
-        | (if pm.cred_blob_requested && pm.cred_blob_ok { CRED_FLAG_CRED_BLOB } else { 0 });
-    cred.cred_blob_len = if pm.cred_blob_requested && pm.cred_blob_ok {
-        pm.cred_blob_len
-    } else {
-        0
-    };
-    cred.cred_blob = pm.cred_blob;
-    cred.user_id_len = pm.user_id_len;
-    cred.user_id = pm.user_id;
-    cred.user_name_len = pm.user_name_len;
-    cred.user_name = pm.user_name;
-    cred.user_display_len = pm.user_display_len;
-    cred.user_display = pm.user_display;
+    if pm.rk {
+        // Persist the discoverable credential before telling the platform
+        // about it.
+        let mut cred = StoredCredential::default();
+        cred.cred_id = pm.cred_id;
+        cred.rp_id_hash = pm.rp_id_hash;
+        cred.private_key = pm.private_key;
+        cred.sign_count = 0;
+        cred.seq = auth.state.next_seq;
+        cred.flags = cred_flags;
+        cred.cred_blob_len = if blob_ok { pm.cred_blob_len } else { 0 };
+        cred.cred_blob = pm.cred_blob;
+        cred.user_id_len = pm.user_id_len;
+        cred.user_id = pm.user_id;
+        cred.user_name_len = pm.user_name_len;
+        cred.user_name = pm.user_name;
+        cred.user_display_len = pm.user_display_len;
+        cred.user_display = pm.user_display;
 
-    let idx = auth.state.add_credential(cred).map_err(|_| CtapError::KeyStoreFull)?;
-    auth.state.next_seq = auth.state.next_seq.wrapping_add(1);
-    if let Err(e) = auth.state.commit(&mut auth.storage) {
-        auth.state.remove_credential(idx);
-        auth.state.next_seq = auth.state.next_seq.wrapping_sub(1);
-        return Err(e.as_ctap());
+        let idx = auth.state.add_credential(cred).map_err(|_| CtapError::KeyStoreFull)?;
+        auth.state.next_seq = auth.state.next_seq.wrapping_add(1);
+        if let Err(e) = auth.state.commit(&mut auth.storage) {
+            auth.state.remove_credential(idx);
+            auth.state.next_seq = auth.state.next_seq.wrapping_sub(1);
+            return Err(e.as_ctap());
+        }
+    } else if key_new {
+        // Only the freshly generated device key needs to be persisted.
+        auth.state.commit(&mut auth.storage).map_err(|e| e.as_ctap())?;
     }
     if pm.token_used {
         auth.pin_token_after_up();

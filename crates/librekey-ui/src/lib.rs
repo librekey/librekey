@@ -14,7 +14,9 @@
 
 #![no_std]
 
+pub mod cjk_font;
 pub mod display;
+pub mod i18n;
 pub mod keypad;
 pub mod menu;
 pub mod pin_entry;
@@ -23,6 +25,7 @@ pub use display::{
     DisplayBuffer, PinNotice, SSD1306_ADDR, SSD1306_INIT, SSD1306_PAGE_STRIDE, page_header,
     render_idle, render_menu, render_message, render_pin, render_touch,
 };
+pub use i18n::{Lang, Text, TextBuf, tr};
 pub use keypad::{DEBOUNCE_MS, Key, KeyEvent, KeypadScanner, LONG_PRESS_MS};
 pub use menu::{MENU_ITEMS, Menu, MenuAction};
 pub use pin_entry::{MIN_PIN_LEN, PinAction, PinEntry};

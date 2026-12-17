@@ -379,7 +379,8 @@ mod board {
                 (console, peripherals.GPIO9)
             };
 
-            let platform = ButtonPlatform::new(BoardEntropy::new(), BootButton::new(boot_pin), NoFingerprint);
+            let platform = ButtonPlatform::new(BoardEntropy::new(), BootButton::new(boot_pin), NoFingerprint)
+                .with_transports(librekey_core::platform::TRANSPORT_BLE);
             let handles = BoardHandles { bt: peripherals.BT, timg0: peripherals.TIMG0 };
             Ok((Self { storage, platform, console }, handles))
         }

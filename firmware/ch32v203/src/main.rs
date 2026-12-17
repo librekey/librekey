@@ -47,6 +47,18 @@ use librekey_core::platform::TransportId;
 use librekey_core::router::Router;
 use librekey_ui::MenuAction;
 use panic_halt as _;
+use core::future::Future;
+use core::pin::Pin;
+use core::task::{Context, Poll};
+
+struct NoInline<F>(F);
+impl<F: Future> Future for NoInline<F> {
+    type Output = F::Output;
+    #[inline(never)]
+    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<F::Output> {
+        unsafe { self.map_unchecked_mut(|s| &mut s.0) }.poll(cx)
+    }
+}
 
 bind_interrupts!(struct Irqs {
     USB_LP_CAN1_RX0 => hal::usbd::InterruptHandler<hal::peripherals::USBD>;
@@ -200,6 +212,13 @@ async fn main(_spawner: Spawner) {
                     // instead of silently doing nothing.
                     router.engine_mut().platform_mut().show_message(MsgTag::NoBle, now);
                 }
+                Some(MenuAction::FactoryReset) => {
+                    let tag = match router.engine_mut().local_factory_reset() {
+                        Ok(()) => MsgTag::ResetDone,
+                        Err(_) => MsgTag::ResetFailed,
+                    };
+                    router.engine_mut().platform_mut().show_message(tag, now);
+                }
                 _ => {}
             }
 
@@ -223,5 +242,5 @@ async fn main(_spawner: Spawner) {
         }
     };
 
-    join(usb_fut, join(reader_fut, device_fut)).await;
+    join(NoInline(usb_fut), join(NoInline(reader_fut), NoInline(device_fut))).await;
 }

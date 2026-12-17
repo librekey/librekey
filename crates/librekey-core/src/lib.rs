@@ -21,6 +21,7 @@ extern crate alloc;
 pub mod authenticator;
 pub mod cbor;
 pub mod crypto;
+pub mod cred_id;
 pub mod ctap2;
 pub mod error;
 pub mod platform;

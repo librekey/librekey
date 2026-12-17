@@ -158,6 +158,15 @@ async fn device_loop(parts: BoardParts<'static>) {
         }
         router.tick(now);
 
+        // 4b. authenticatorReset wipes the core state; clear transport-level
+        //     state too (BLE bonds / active pairing) so a reset device is
+        //     really reset.
+        if router.engine_mut().take_reset_performed() {
+            let action = policy.on_reset();
+            apply_action(&mut ble, action);
+            console.write(b"LibreKey: authenticator reset, BLE bonds cleared\r\n").await;
+        }
+
         // 5. Router → BLE backend. Keep one packet back if the channel is
         //    temporarily full so no response report is ever dropped.
         if let Some(p) = pending_tx {

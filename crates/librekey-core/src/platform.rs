@@ -154,7 +154,17 @@ pub enum UserEvent {
 }
 
 /// Hardware services required by [`crate::Authenticator`].
+/// Transport bitmask advertised in `authenticatorGetInfo` (key 0x09).
+pub const TRANSPORT_USB: u8 = 0x01;
+pub const TRANSPORT_BLE: u8 = 0x02;
+
 pub trait Platform {
+    /// Bitmask of transports this board actually exposes
+    /// ([`TRANSPORT_USB`] | [`TRANSPORT_BLE`]). Defaults to USB.
+    fn transport_mask(&self) -> u8 {
+        TRANSPORT_USB
+    }
+
     /// Fill `out` with cryptographically strong random bytes.
     ///
     /// Called for credential IDs, ECDSA private keys, PIN tokens and the

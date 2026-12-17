@@ -40,7 +40,7 @@ families:
 crates/
   librekey-core/     Portable no_std FIDO2/CTAP2 core (CBOR, P-256, AES, SHA-256,
                      CTAPHID link + Router, CTAP2 commands, PIN protocols 1 & 2
-                     and onboard PIN (LKS3 state snapshot), credential table, snapshot state)
+                     and onboard PIN (LKS4 state snapshot), resident credential table, stateless credential IDs)
   librekey-store/    Shared two-bank snapshot flash credential store (no_std,
                      host-tested with NOR-semantics fake flash)
   librekey-ble/      Backend-agnostic BLE building blocks (BleBackend seam,
@@ -112,12 +112,12 @@ docs/                Architecture, porting guide, CH32V203 / ESP32 RISC-V
 | --- | --- |
 | Transport | CTAPHID over 64-byte HID reports: INIT, PING, MSG, LOCK, WINK, CBOR, CANCEL, ERROR, KEEPALIVE |
 | CTAP2 | `authenticatorGetInfo`, `authenticatorMakeCredential`, `authenticatorGetAssertion`, `authenticatorGetNextAssertion`, `authenticatorClientPIN` (protocols 2 and 1), `authenticatorReset`, `authenticatorLargeBlobs` (0x0C), `authenticatorConfig` (0x0D, `toggleAlwaysUv` / `setMinPINLength`) |
-| Credentials | ES256 (`-7`) with P-256 / SHA-256, stateless credentials in the credential ID, resident (discoverable) credentials up to 8, `excludeList` / `allowList`; resident credentials share a global signature counter, non-resident ones keep per-credential counters |
+| Credentials | ES256 (`-7`) with P-256 / SHA-256, `excludeList` / `allowList`. Discoverable (resident) credentials occupy one of 8 resident table slots in the flash snapshot. Non-discoverable credentials are stateless: private key, RP hash, credProtect level and credBlob are AES-256-CBC encrypted and HMAC-SHA256 authenticated into a 145-byte credential ID with the device key, so they consume no slots and do not touch flash on registration. All assertions report the authenticator's global signature counter. |
 | Extensions | `credProtect` levels 1–3, `hmac-secret` (PIN protocol 1/2, one or two 32-byte salts), `credBlob` (≤32 bytes), `largeBlobKey`, `minPinLength` (only for RP IDs whitelisted by `setMinPINLength`) |
 | PIN | 8 retries, `getPINRetries`, `getKeyAgreement`, `setPIN`, `changePIN`, `getPINToken`, `getPinUvAuthTokenUsingPinWithPermissions` (0x09; permission bits mc/ga/cm/be/lbw/acfg, RP-ID binding, 30 s idle timeout, permissions reduced to `lbw` after UP), protocol 1 (AES-256-CBC) and protocol 2 (HKDF + AES-256-CBC, `pinUvAuthProtocols = [2, 1]`) |
 | Attestation | `packed` self-attestation (ES256 signed by the credential key; no device-unique batch certificate yet) |
-| Large blobs | Serialized large-blob array persisted in state (max 1024 bytes, chunked get/set with integrity check), `getInfo` option `largeBlobs=true` |
-| Storage | Atomic snapshot commits (power loss safe), LKS3 snapshot, 3328-byte max snapshot in an 8 KiB two-bank store |
+| Large blobs | Serialized large-blob array persisted in state (max 1024 bytes, chunked get/set with integrity check), `getInfo` option `largeBlobs=true` in clientPIN mode (false in internal-PIN mode, where no `pinUvAuthToken` can be obtained) |
+| Storage | Atomic snapshot commits (power loss safe), LKS4 snapshot, 3360-byte max snapshot in an 8 KiB two-bank store |
 | User presence | Non-blocking poll with CTAPHID keepalives every 100 ms and a 30 s timeout |
 
 Not implemented yet: device-unique attestation certificates (basic/packed
@@ -294,14 +294,27 @@ test counts, firmware sizes and next steps are tracked in
 
 ## Security notes
 
-* Private keys never leave the device; resident credentials are stored in
-  internal flash, non-resident credentials are wrapped in the credential ID
-  using a device key derived at runtime from a DRBG. Reset wipes all state.
-* The CH32V203 has **no hardware TRNG**. Entropy is derived from the 96-bit
-  factory UID, ADC noise on a floating pin and timing jitter feeding a
+* Private keys never leave the device. Resident (discoverable) credentials are
+  stored in internal flash (8 slots total, plaintext in the state snapshot).
+  Non-discoverable credentials are stateless: their key material is encrypted
+  and authenticated into the credential ID with the device key, which itself
+  lives in the state snapshot — so confidentiality of both still depends on
+  flash read-out protection (see `docs/security-limitations.md`). Reset wipes
+  the device key and all state, invalidating old stateless credential IDs. Runtime key material (credential
+  private keys, PIN hash, PIN tokens, session keys) is wiped on drop with
+  volatile zeroization, and the SHA-256 DRBG ratchets its key after every
+  output block.
+* The CH32V203 / STM32F411 / RP2040 have **no hardware TRNG**. Entropy is
+  derived from the factory UID plus boot-time ADC/timing jitter feeding a
   SHA-256 DRBG (`librekey-core::crypto::Drbg`). The ESP32 RISC-V family uses the
   chip's hardware RNG (`esp-hal::rng::Rng`). A production build should add an
-  external TRNG to CH32V203-class boards.
+  external TRNG to non-ESP32 boards.
+* The flash state snapshot (including the device key and resident private
+  keys) is protected only by a per-page CRC32: there is no snapshot MAC or
+  rollback counter, so read-out and replay/rollback attacks are not mitigated
+  at the software level. Stateless credential IDs are individually
+  authenticated with HMAC-SHA256, so forged or modified IDs are rejected. See
+  `docs/security-limitations.md` for the full list of known gaps.
 * ESP32 RISC-V BLE: traffic only passes the GATT layer on an encrypted +
   authenticated link (`permissions(authenticated)` plus a
   `SecurityLevel::encrypted() && authenticated()` check), pairing is LE Secure
@@ -309,7 +322,8 @@ test counts, firmware sizes and next steps are tracked in
   RAM only and the BLE address is a per-boot static random address, not an
   RPA — see `docs/esp32.md`.
 * Flash writes are not yet protected against read-out or fault injection, and
-  there is no secure boot. Do not ship this for high-value accounts as-is.
+  there is no secure boot. Do not ship this for high-value accounts as-is
+  (details and hardening plan: `docs/security-limitations.md`).
 
 ## License
 

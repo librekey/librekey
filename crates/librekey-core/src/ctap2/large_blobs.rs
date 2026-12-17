@@ -158,13 +158,16 @@ pub(crate) fn handle<S: Storage, P: Platform>(
         if !ok {
             return Err(CtapError::IntegrityFailure);
         }
-        let old_len = auth.state.large_blob_len;
         auth.state.large_blob[..total]
             .copy_from_slice(&auth.large_blob_pending[..total]);
         auth.state.large_blob_len = total as u16;
         if let Err(e) = auth.state.commit(&mut auth.storage) {
-            // Keep the in-memory state consistent with storage's old snapshot.
-            auth.state.large_blob_len = old_len;
+            // The new bytes already overwrote the old array, so restoring only
+            // the length would leave new content under the old length. Reload
+            // the last committed snapshot instead.
+            if let Ok(old) = crate::state::State::load(&mut auth.storage) {
+                auth.state = old;
+            }
             return Err(e.as_ctap());
         }
     }

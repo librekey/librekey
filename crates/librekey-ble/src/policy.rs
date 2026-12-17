@@ -193,12 +193,13 @@ impl BleSecurityPolicy {
                 self.pairing_active = false;
                 self.on_pairing_failure(now_ms, &mut action);
             }
-            BleControl::PairingComplete { slot } => {
+            BleControl::PairingComplete { .. } => {
                 self.pairing_active = false;
                 self.pairing_failures = 0;
-                if slot < MAX_BONDS {
-                    self.bonds |= 1 << slot;
-                }
+                // The stack reports bond completion without a usable slot
+                // index (it always sent slot 0), so allocate the next free
+                // slot here instead of pinning every bond to bit 0.
+                let _ = self.add_bond();
                 self.discoverable_until_ms = None;
                 action.set_discoverable = Some(false);
             }

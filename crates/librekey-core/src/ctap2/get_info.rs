@@ -4,7 +4,7 @@ use super::*;
 use crate::authenticator::{Authenticator, MAX_MSG};
 use crate::cbor::Writer;
 use crate::error::CtapResult;
-use crate::platform::Platform;
+use crate::platform::{Platform, TRANSPORT_BLE, TRANSPORT_USB};
 use crate::storage::Storage;
 
 pub(crate) fn handle<S: Storage, P: Platform>(
@@ -19,8 +19,25 @@ pub(crate) fn handle<S: Storage, P: Platform>(
         it.finish()?;
     }
 
-    let resident = resident_count(&auth.state);
-    let remaining = crate::state::MAX_CREDENTIALS.saturating_sub(resident);
+    // Only discoverable credentials occupy the MAX_CREDENTIALS resident table
+    // slots (non-discoverable credentials are stateless, wrapped into their
+    // credential ID), so free discoverable capacity is the free slot count.
+    let remaining = crate::state::MAX_CREDENTIALS.saturating_sub(auth.state.cred_count);
+    let mask = auth.platform.transport_mask();
+    let mut transports = [""; 2];
+    let mut transport_count = 0usize;
+    if mask & TRANSPORT_USB != 0 {
+        transports[transport_count] = "usb";
+        transport_count += 1;
+    }
+    if mask & TRANSPORT_BLE != 0 {
+        transports[transport_count] = "ble";
+        transport_count += 1;
+    }
+    if transport_count == 0 {
+        transports[0] = "usb";
+        transport_count = 1;
+    }
 
     let mut w = Writer::new(out);
     w.map(17).cbor()?;
@@ -59,10 +76,13 @@ pub(crate) fn handle<S: Storage, P: Platform>(
     w.bool(if internal { false } else { auth.state.pin_set }).cbor()?;
     w.text("alwaysUv").cbor()?;
     w.bool(auth.state.always_uv).cbor()?;
+    // authenticatorConfig and largeBlobs need a pinUvAuthToken, which the host
+    // cannot obtain in internal-PIN mode (clientPIN is not offered there), so
+    // do not advertise them as usable.
     w.text("authnrCfg").cbor()?;
-    w.bool(true).cbor()?;
+    w.bool(!internal).cbor()?;
     w.text("largeBlobs").cbor()?;
-    w.bool(true).cbor()?;
+    w.bool(!internal).cbor()?;
     if internal {
         w.text("uv").cbor()?;
         w.bool(true).cbor()?;
@@ -86,10 +106,12 @@ pub(crate) fn handle<S: Storage, P: Platform>(
     w.uint(8).cbor()?;
     w.uint(crate::state::MAX_CRED_ID_LEN as u64).cbor()?;
 
-    // 9: transports
+    // 9: transports (from the board's actual transport mask)
     w.uint(9).cbor()?;
-    w.array(1).cbor()?;
-    w.text("usb").cbor()?;
+    w.array(transport_count).cbor()?;
+    for t in &transports[..transport_count] {
+        w.text(t).cbor()?;
+    }
 
     // 10: algorithms
     w.uint(10).cbor()?;

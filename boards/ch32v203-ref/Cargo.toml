@@ -11,9 +11,9 @@ ch32v203rbt6 = ["librekey-ch32v203/ch32v203rbt6", "ch32-hal/ch32v203rbt6"]
 ch32v203c8t6 = ["librekey-ch32v203/ch32v203c8t6", "ch32-hal/ch32v203c8t6"]
 
 [dependencies]
-librekey-board = { workspace = true }
+librekey-board = { workspace = true, default-features = false }
 librekey-ch32v203 = { workspace = true, default-features = false }
-librekey-ui = { workspace = true }
+librekey-ui = { workspace = true, default-features = false }
 
 [target.'cfg(target_arch = "riscv32")'.dependencies]
 ch32-hal = { git = "https://github.com/ch32-rs/ch32-hal", rev = "5bf44fe1ddbe653b28d6b40e231182de283be25b", default-features = false }

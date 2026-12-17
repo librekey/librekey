@@ -6,3 +6,8 @@ license.workspace = true
 description = "LibreKey board UI pure logic: keypad scanner, PIN entry, settings menu, SSD1306 framebuffer"
 
 [dependencies]
+[features]
+default = ["zh"]
+# Bundle the 12x12 Simplified Chinese glyph subset and translations.
+# Disable for flash-tight targets (e.g. CH32V203) where only English fits.
+zh = []

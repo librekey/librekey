@@ -25,6 +25,8 @@ fn main() {
 
     println!("cargo:rustc-link-search={}", out_dir.display());
     println!("cargo:rustc-link-arg-bins=-Tlink.x");
+    // Merge identical code/rodata functions to fit the 120 KiB CH32 code region.
+    println!("cargo:rustc-link-arg-bins=--icf=all");
     println!("cargo:rerun-if-changed=memory.x");
     println!("cargo:rerun-if-changed=build.rs");
 }

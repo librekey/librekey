@@ -6,7 +6,9 @@
 //! traits in [`crate::peripherals`]:
 //!
 //! * **Idle**: long-press `#` opens the settings menu (`Change PIN`,
-//!   `Unpair BLE`, `Back`); in the menu `2`/`8` move, `#` selects, `*` back.
+//!   `Unpair BLE`, `Factory reset`, `Back`); in the menu `2`/`8` move, `#`
+//!   selects, `*` back. `Factory reset` needs a second `#` on a confirmation
+//!   screen (`*` cancels).
 //! * **Touch prompt**: `#` or confirm button short = Confirm, `*` or cancel
 //!   button = Deny, confirm held >= 1.5 s = Deny; a fingerprint `Confirmed`
 //!   reading counts as Confirm and `Rejected` as Deny.
@@ -24,8 +26,8 @@ use librekey_core::platform::{
 };
 use librekey_core::ui::{self, LedMode, UiProfile, UiView};
 use librekey_ui::{
-    DisplayBuffer, Key, KeyEvent, KeypadScanner, Menu, MenuAction, PinAction, PinEntry, PinNotice,
-    render_idle, render_menu, render_message, render_pin, render_touch,
+    DisplayBuffer, Key, KeyEvent, KeypadScanner, Lang, Menu, MenuAction, PinAction, PinEntry,
+    PinNotice, Text, render_idle, render_menu, render_message, render_pin, render_touch, tr,
 };
 
 use crate::peripherals::{
@@ -73,19 +75,60 @@ pub enum MsgTag {
     PinBlocked,
     Busy,
     NoBle,
+    ResetDone,
+    ResetFailed,
 }
 
 impl MsgTag {
-    fn lines(self) -> (&'static str, &'static str) {
+    fn lines(self, lang: Lang) -> (&'static str, &'static str) {
         match self {
-            MsgTag::PinUpdated => ("PIN UPDATED", "Press any key"),
-            MsgTag::PinFailed => ("PIN CHANGE", "FAILED"),
-            MsgTag::PinNotSet => ("NO PIN SET", "Set via host"),
-            MsgTag::PinBlocked => ("PIN BLOCKED", "Reset device"),
-            MsgTag::Busy => ("BUSY", "Try again"),
-            MsgTag::NoBle => ("NO BLE", "Not paired"),
+            MsgTag::PinUpdated => (tr(lang, Text::MsgPinUpdated1), tr(lang, Text::MsgPinUpdated2)),
+            MsgTag::PinFailed => (tr(lang, Text::MsgPinFailed1), tr(lang, Text::MsgPinFailed2)),
+            MsgTag::PinNotSet => (tr(lang, Text::MsgPinNotSet1), tr(lang, Text::MsgPinNotSet2)),
+            MsgTag::PinBlocked => (tr(lang, Text::MsgPinBlocked1), tr(lang, Text::MsgPinBlocked2)),
+            MsgTag::Busy => (tr(lang, Text::MsgBusy1), tr(lang, Text::MsgBusy2)),
+            MsgTag::NoBle => (tr(lang, Text::MsgNoBle1), tr(lang, Text::MsgNoBle2)),
+            MsgTag::ResetDone => (tr(lang, Text::MsgResetDone1), tr(lang, Text::MsgResetDone2)),
+            MsgTag::ResetFailed => (tr(lang, Text::MsgResetFailed1), tr(lang, Text::MsgResetFailed2)),
         }
     }
+}
+
+
+const TRANSPORT_PREFIX_USB: &str = "[USB] ";
+const TRANSPORT_PREFIX_BLE: &str = "[BLE] ";
+const TRANSPORT_PREFIX_OTHER: &str = "[---] ";
+
+fn transport_prefix(t: TransportId) -> &'static str {
+    match t {
+        TransportId::Usb => TRANSPORT_PREFIX_USB,
+        TransportId::Ble => TRANSPORT_PREFIX_BLE,
+        TransportId::Other(_) => TRANSPORT_PREFIX_OTHER,
+    }
+}
+
+fn touch_label(lang: Lang, operation: Operation) -> &'static str {
+    tr(
+        lang,
+        match operation {
+            Operation::MakeCredential => Text::TouchRegister,
+            Operation::GetAssertion => Text::TouchSignIn,
+            Operation::Reset => Text::TouchReset,
+        },
+    )
+}
+
+fn pin_label(lang: Lang, purpose: PinPurpose) -> &'static str {
+    tr(
+        lang,
+        match purpose {
+            PinPurpose::SetFirst => Text::PinSet,
+            PinPurpose::ConfirmNew | PinPurpose::ChangeNewConfirm => Text::PinRepeat,
+            PinPurpose::Verify => Text::PinEnter,
+            PinPurpose::ChangeOld => Text::PinOld,
+            PinPurpose::ChangeNew => Text::PinSet,
+        },
+    )
 }
 
 #[derive(Clone, Copy)]
@@ -114,6 +157,7 @@ pub struct KeypadOledPlatform<R, B, K, D, L, F = NoFingerprint> {
     pin_notice: PinNotice,
     menu: Menu,
     menu_action: Option<MenuAction>,
+    lang: Lang,
     message: Option<Message>,
     generation: u32,
     drawn_generation: u32,
@@ -193,10 +237,11 @@ fn render_state(
     pin_notice: PinNotice,
     message: Option<Message>,
     now_ms: u64,
+    lang: Lang,
 ) {
     if let Some(m) = message {
         if now_ms < m.until_ms {
-            let (l1, l2) = m.tag.lines();
+            let (l1, l2) = m.tag.lines(lang);
             render_message(fb, l1, l2);
             return;
         }
@@ -204,18 +249,47 @@ fn render_state(
     match prompt {
         OwnedPrompt::None => {
             if menu.is_open() {
-                render_menu(fb, menu);
+                render_menu(fb, menu, lang);
             } else {
-                render_idle(fb);
+                render_idle(fb, lang);
             }
         }
-        OwnedPrompt::Touch { .. } => {
-            let view = ui::render(&prompt_view(prompt), UiProfile::Display);
-            render_touch(fb, view.line1.as_str(), view.line2.as_str());
+        OwnedPrompt::Touch {
+            operation,
+            rp_id,
+            rp_len,
+            user,
+            user_len,
+            transport,
+        } => {
+            let rp = core::str::from_utf8(&rp_id[..*rp_len as usize]).unwrap_or("");
+            let un = core::str::from_utf8(&user[..*user_len as usize]).unwrap_or("");
+            render_touch(
+                fb,
+                transport_prefix(*transport),
+                touch_label(lang, *operation),
+                rp,
+                un,
+                lang,
+            );
         }
-        OwnedPrompt::Pin { .. } => {
-            let view = ui::render(&prompt_view(prompt), UiProfile::Display);
-            render_pin(fb, view.line1.as_str(), view.line2.as_str(), pin_entry, pin_notice);
+        OwnedPrompt::Pin { purpose, retries_left, transport, .. } => {
+            let retries = if matches!(purpose, PinPurpose::Verify | PinPurpose::ChangeOld)
+                && *retries_left <= 8
+            {
+                Some(*retries_left)
+            } else {
+                None
+            };
+            render_pin(
+                fb,
+                transport_prefix(*transport),
+                pin_label(lang, *purpose),
+                retries,
+                pin_entry,
+                pin_notice,
+                lang,
+            );
         }
     }
 }
@@ -248,6 +322,7 @@ where
             pin_notice: PinNotice::None,
             menu: Menu::new(),
             menu_action: None,
+            lang: Lang::En,
             message: None,
             generation: 0,
             drawn_generation: u32::MAX,
@@ -293,6 +368,33 @@ where
         self.menu_action.take()
     }
 
+    /// Active UI language.
+    pub fn lang(&self) -> Lang {
+        self.lang
+    }
+
+    /// Switch the UI language immediately (used by the menu and tests).
+    pub fn set_lang(&mut self, lang: Lang) {
+        if self.lang != lang {
+            self.lang = lang;
+            self.bump();
+        }
+    }
+
+    /// LED pattern for the current prompt (computed directly so firmware
+    /// builds that only render localized text don't pull in the core
+    /// English renderer).
+    fn led_mode(&self) -> LedMode {
+        match &self.prompt {
+            OwnedPrompt::None => LedMode::Off,
+            OwnedPrompt::Touch { transport, .. } => match transport {
+                TransportId::Ble => LedMode::FastBlink,
+                _ => LedMode::SlowBlink,
+            },
+            OwnedPrompt::Pin { .. } => LedMode::Solid,
+        }
+    }
+
     /// Current `UiModel` view (text lines for the display, LED pattern).
     pub fn ui_view(&self) -> UiView {
         ui::render(&prompt_view(&self.prompt), UiProfile::Display)
@@ -309,6 +411,7 @@ where
             self.pin_notice,
             self.message,
             now_ms,
+            self.lang,
         );
     }
 
@@ -322,7 +425,7 @@ where
         let on = if wink {
             (now_ms / 80) % 2 == 0
         } else {
-            match self.ui_view().led {
+            match self.led_mode() {
                 LedMode::Off => false,
                 LedMode::Solid => true,
                 LedMode::SlowBlink => (now_ms / 400) % 2 == 0,
@@ -335,8 +438,8 @@ where
             || (self.pending_draw && now_ms >= self.retry_at);
         if due {
             {
-                let Self { fb, prompt, menu, pin_entry, pin_notice, message, .. } = self;
-                render_state(fb, prompt, menu, pin_entry, *pin_notice, *message, now_ms);
+                let Self { fb, prompt, menu, pin_entry, pin_notice, message, lang, .. } = self;
+                render_state(fb, prompt, menu, pin_entry, *pin_notice, *message, now_ms, *lang);
             }
             match self.display.flush(&self.fb) {
                 Ok(()) => self.pending_draw = false,
@@ -425,8 +528,11 @@ where
     fn apply_menu_action(&mut self, action: MenuAction) {
         match action {
             MenuAction::None => {}
-            MenuAction::ChangePin | MenuAction::UnpairBle => {
+            MenuAction::ChangePin | MenuAction::UnpairBle | MenuAction::FactoryReset => {
                 self.menu_action = Some(action);
+            }
+            MenuAction::ToggleLanguage => {
+                self.lang = self.lang.toggle();
             }
             MenuAction::Close => {}
         }
@@ -498,6 +604,12 @@ where
                 }
                 if let Some(ev) = key_ev {
                     let (key, long) = split_event(ev);
+                    let cap = (max_len as usize).clamp(4, 63);
+                    if !long && key.digit().is_some() && self.pin_entry.len() >= cap {
+                        self.pin_notice = PinNotice::TooLong;
+                        self.bump();
+                        return UserEvent::None;
+                    }
                     match self.pin_entry.handle_key(key, long, max_len) {
                         PinAction::None => {}
                         PinAction::Updated => {
@@ -795,6 +907,30 @@ mod tests {
     }
 
     #[test]
+    fn extra_digit_shows_max_length_notice() {
+        let mut p = platform();
+        p.set_prompt(Prompt::Pin {
+            purpose: PinPurpose::SetFirst,
+            retries_left: 7,
+            min_len: 4,
+            max_len: 4,
+            transport: TransportId::Usb,
+        });
+        let mut t = 100;
+        for mask in [K1, K2, K3, K4] {
+            let _ = tap(&mut p, mask, &mut t);
+        }
+        assert_eq!(p.pin_entry.len(), 4);
+        assert!(matches!(tap(&mut p, K1, &mut t), UserEvent::None));
+        assert_eq!(p.pin_entry.len(), 4);
+        assert_eq!(p.pin_notice, PinNotice::TooLong);
+        // Backspace clears the notice.
+        let _ = tap(&mut p, KSTAR, &mut t);
+        assert_eq!(p.pin_entry.len(), 3);
+        assert_eq!(p.pin_notice, PinNotice::None);
+    }
+
+    #[test]
     fn pin_star_backspaces_and_long_hash_cancels() {
         let mut p = platform();
         p.set_prompt(pin_prompt(PinPurpose::Verify));
@@ -869,6 +1005,27 @@ mod tests {
         assert_eq!(p.menu.index(), 1);
         let _ = tap(&mut p, KHASH, &mut t);
         assert_eq!(p.take_menu_action(), Some(MenuAction::UnpairBle));
+
+        // Language item toggles the UI language.
+        let _ = hold_long(&mut p, KHASH, &mut t);
+        let _ = tap(&mut p, K8, &mut t);
+        let _ = tap(&mut p, K8, &mut t);
+        assert_eq!(p.menu.index(), 2);
+        let _ = tap(&mut p, KHASH, &mut t);
+        assert_eq!(p.lang(), Lang::Zh);
+        assert!(!p.menu.is_open());
+
+        // Factory reset requires confirmation: select -> confirm screen, then #.
+        let _ = hold_long(&mut p, KHASH, &mut t);
+        for _ in 0..3 {
+            let _ = tap(&mut p, K8, &mut t);
+        }
+        assert_eq!(p.menu.index(), 3);
+        let _ = tap(&mut p, KHASH, &mut t);
+        assert!(p.menu.is_confirming());
+        assert_eq!(p.take_menu_action(), None);
+        let _ = tap(&mut p, KHASH, &mut t);
+        assert_eq!(p.take_menu_action(), Some(MenuAction::FactoryReset));
 
         // Reopen and close with *.
         let _ = hold_long(&mut p, KHASH, &mut t);

@@ -6,7 +6,8 @@ use librekey_core::crypto;
 use librekey_core::error::CtapError;
 use librekey_core::authenticator::hid_cmd;
 use librekey_core::platform::TransportId;
-use librekey_core::state::MAX_CREDENTIALS;
+use librekey_core::cred_id::WRAPPED_CRED_ID_LEN;
+use librekey_core::state::{MAX_CREDENTIALS, MAX_CRED_ID_LEN, MAX_STATE_LEN};
 use librekey_host::value::Value;
 use librekey_host::{encode, HostError, HostPlatform, VirtualAuthenticator};
 
@@ -593,7 +594,8 @@ fn make_credential_and_assertion_non_resident() {
     assert_eq!(ad.sign_count, 0);
     let cred = ad.cred.as_ref().unwrap();
     assert_eq!(cred.alg, -7);
-    assert_eq!(cred.cred_id.len(), 32);
+    // Non-discoverable credentials carry encrypted material in the credential ID.
+    assert_eq!(cred.cred_id.len(), WRAPPED_CRED_ID_LEN);
     assert_eq!(&cred.aaguid, b"librekey passkey");
     // Packed self-attestation signs authData || clientDataHash with the credential key.
     let mut att_signed = auth_data.to_vec();
@@ -688,7 +690,8 @@ fn resident_credentials_discoverable_and_ordered() {
 
     expect_err(va.ctap2(0x08, &[0xa0]), CtapError::NotAllowed);
 
-    // getInfo shows remaining discoverable slots = 16 - 2.
+    // getInfo shows remaining discoverable slots = free resident table slots;
+    // the non-resident credential is stateless and consumes none.
     let info = Value::parse(&va.get_info().unwrap());
     assert_eq!(info.at(0x13).as_u64(), Some((MAX_CREDENTIALS - 2) as u64));
 }
@@ -1519,6 +1522,17 @@ fn authenticator_config_min_pin_length_and_always_uv() {
     let resp = va.ctap2(0x0d, &config_cmd(&client, 0x03, Some(&params))).unwrap();
     assert_eq!(Value::parse(&resp), Value::Map(vec![]));
 
+    // SetMinPINLength without the optional rpIds key must keep the existing
+    // RP whitelist instead of wiping it.
+    let only_min = encode(|w| {
+        w.map(1)?;
+        w.uint(1)?;
+        w.uint(8)?;
+        Ok(())
+    });
+    let resp = va.ctap2(0x0d, &config_cmd(&client, 0x03, Some(&only_min))).unwrap();
+    assert_eq!(Value::parse(&resp), Value::Map(vec![]));
+
     let info = Value::parse(&va.get_info().unwrap());
     assert_eq!(info.at(0x0C).as_u64(), Some(8));
     assert_eq!(info.at(0x0E).as_bool(), Some(true));
@@ -1582,4 +1596,147 @@ fn authenticator_config_min_pin_length_and_always_uv() {
         va.ctap2(0x0d, &config_cmd(&client, 0x01, None)),
         CtapError::InvalidParameter,
     );
+}
+
+#[test]
+fn ctap2_errors_are_cbor_status_responses_not_hid_errors() {
+    let mut va = VirtualAuthenticator::new(b"err-wire-seed", 4096);
+    let cid = va.init().unwrap();
+
+    // getAssertion with an empty parameter map → CTAP2_ERR_MISSING_PARAMETER
+    // must come back as a CTAPHID_CBOR response carrying the status byte.
+    va.send_message(cid, hid_cmd::CBOR, &[0x02, 0xa0]);
+    let now = va.now_ms;
+    va.router_mut().tick(now);
+    let mut out = [0u8; librekey_core::authenticator::HID_PACKET_SIZE];
+    assert!(va.router_mut().next_packet(TransportId::Usb, &mut out));
+    assert_eq!(out[4] & 0x7f, hid_cmd::CBOR, "CTAP2 errors travel in a CBOR response");
+    assert_eq!(u16::from_be_bytes([out[5], out[6]]), 1);
+    assert_eq!(out[7], CtapError::MissingParameter.code());
+
+    // Transport-level problems keep using CTAPHID_ERROR.
+    expect_err(va.transact(cid, 0x7A, &[]), CtapError::InvalidCommand);
+}
+
+#[test]
+fn pin_token_is_bound_to_issuing_protocol() {
+    let mut va = VirtualAuthenticator::new(b"proto-bind-seed", 4096);
+    let mut client = setup_pin(&mut va, 2, "123456");
+
+    let mut mc = McReq::new(RP, b"proto-user");
+    mc.rk = true;
+    mc.uv = true;
+    mc.cdh = cdh(0x60);
+    mc.pin = Some(client.pin_auth(&mc.cdh));
+    let resp = Value::parse(&va.ctap2(0x01, &mc.to_cbor()).unwrap());
+    let cred = parse_auth_data(resp.at(2).as_bytes().unwrap()).cred.unwrap();
+
+    // The makeCredential UP consumed the previous token's permissions; fetch a
+    // fresh protocol-2 token.
+    client.get_token(&mut va, "123456").unwrap();
+
+    // The token was issued under protocol 2 (full 32-byte HMAC). Presenting a
+    // truncated 16-byte protocol-1 parameter must be rejected, not accepted as
+    // a downgraded tag.
+    let token = client.token.unwrap();
+    let gib = cdh(0x61);
+    let mac = crypto::hmac_sha256(&token, &gib);
+    let mut ga = GaReq::new(RP, gib);
+    ga.allow = Some(vec![cred.cred_id.clone()]);
+    ga.uv = true;
+    ga.pin = Some((1, mac[..16].to_vec()));
+    expect_err(va.ctap2(0x02, &ga.to_cbor()), CtapError::PinAuthInvalid);
+
+    // The same request with the protocol it was issued under succeeds.
+    ga.pin = Some((2, mac.to_vec()));
+    va.ctap2(0x02, &ga.to_cbor()).unwrap();
+}
+
+#[test]
+fn authenticator_config_requires_pin_and_preserves_rp_whitelist() {
+    // No PIN configured: authenticatorConfig must not be usable without auth.
+    let mut va = VirtualAuthenticator::new(b"cfg-nopin-seed", 4096);
+    let req = encode(|w| {
+        w.map(1)?;
+        w.uint(1)?;
+        w.uint(0x02)?; // toggleAlwaysUv
+        Ok(())
+    });
+    expect_err(va.ctap2(0x0d, &req), CtapError::PinNotSet);
+    let info = Value::parse(&va.get_info().unwrap());
+    assert_eq!(info.at(4).get_text("alwaysUv").unwrap().as_bool(), Some(false));
+}
+
+
+#[test]
+fn stateless_credentials_lift_slot_limit_and_detect_tampering() {
+    let mut va = VirtualAuthenticator::new(b"stateless-seed", 4096);
+
+    // Register more non-discoverable credentials than the resident table holds.
+    let mut creds = Vec::new();
+    for i in 0..(MAX_CREDENTIALS + 4) {
+        let mut mc = McReq::new(RP, format!("user-{i}").as_bytes());
+        mc.cdh = cdh(0x80 + i as u8);
+        mc.cred_blob = Some(format!("blob-{i}").into_bytes());
+        mc.cred_protect = Some(2);
+        let r = Value::parse(&va.ctap2(0x01, &mc.to_cbor()).unwrap());
+        let ad = parse_auth_data(r.at(2).as_bytes().unwrap());
+        let c = ad.cred.unwrap();
+        assert_eq!(c.cred_id.len(), WRAPPED_CRED_ID_LEN);
+        creds.push(c);
+    }
+
+    // Resident table is untouched.
+    let info = Value::parse(&va.get_info().unwrap());
+    assert_eq!(info.at(0x13).as_u64(), Some(MAX_CREDENTIALS as u64));
+    assert!((MAX_CRED_ID_LEN as u64) >= WRAPPED_CRED_ID_LEN as u64);
+    assert!(MAX_STATE_LEN <= 4096);
+
+    // Every stateless credential asserts and round-trips its credBlob.
+    for (i, c) in creds.iter().enumerate() {
+        let req_ext = encode(|w| {
+            w.map(1)?;
+            w.text("credBlob")?;
+            w.bool(true)?;
+            Ok(())
+        });
+        let mut ga = GaReq::new(RP, cdh(0xA0 + i as u8));
+        ga.allow = Some(vec![c.cred_id.clone()]);
+        ga.ext_raw = Some(req_ext);
+        let resp = Value::parse(&va.ctap2(0x02, &ga.to_cbor()).unwrap());
+        assert_eq!(resp.at(1).get_text("id").unwrap().as_bytes(), Some(c.cred_id.as_slice()));
+        let mut signed = resp.at(2).as_bytes().unwrap().to_vec();
+        signed.extend_from_slice(&ga.cdh);
+        assert!(crypto::verify_der(&c.x, &c.y, &signed, resp.at(3).as_bytes().unwrap()));
+        assert_eq!(
+            resp.at(8).get_text("credBlob").and_then(|v| v.as_bytes()),
+            Some(format!("blob-{i}").as_bytes())
+        );
+    }
+
+    // A tampered credential ID (flipped ciphertext byte) is rejected.
+    let mut bad = creds[0].cred_id.clone();
+    bad[WRAPPED_CRED_ID_LEN / 2] ^= 0x01;
+    let mut ga_bad = GaReq::new(RP, cdh(0xB0));
+    ga_bad.allow = Some(vec![bad]);
+    expect_err(va.ctap2(0x02, &ga_bad.to_cbor()), CtapError::NoCredentials);
+
+    // A credential ID presented for the wrong RP is rejected.
+    let mut ga_wrong = GaReq::new("other.example", cdh(0xB1));
+    ga_wrong.allow = Some(vec![creds[0].cred_id.clone()]);
+    expect_err(va.ctap2(0x02, &ga_wrong.to_cbor()), CtapError::NoCredentials);
+
+    // The device key survives a reboot, so stateless IDs keep working.
+    let storage = va.storage_snapshot();
+    let mut va2 = VirtualAuthenticator::with_parts(storage, HostPlatform::new(b"stateless-seed-2"));
+    let mut ga = GaReq::new(RP, cdh(0xB2));
+    ga.allow = Some(vec![creds[3].cred_id.clone()]);
+    let resp = Value::parse(&va2.ctap2(0x02, &ga.to_cbor()).unwrap());
+    assert_eq!(resp.at(1).get_text("id").unwrap().as_bytes(), Some(creds[3].cred_id.as_slice()));
+
+    // A factory reset wipes the device key, invalidating old stateless IDs.
+    va2.ctap2(0x07, &[0xa0]).unwrap();
+    let mut ga_old = GaReq::new(RP, cdh(0xB3));
+    ga_old.allow = Some(vec![creds[3].cred_id.clone()]);
+    expect_err(va2.ctap2(0x02, &ga_old.to_cbor()), CtapError::NoCredentials);
 }

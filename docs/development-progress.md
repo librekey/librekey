@@ -18,6 +18,7 @@
 | P5：高级 UI（WYSIWYS、解绑 BLE 实操、更多设置项） | 🟡 部分完成 | `089a1fa` | 设置菜单骨架/改 PIN 已落地；WYSIWYS 展示与解绑 BLE 动作待 BLE 后端 |
 | 板抽象重构：`librekey-board` + `boards/*` | ✅ 已完成（编译链接通过，未上真实硬件） | `87d8523` | 芯片/存储/外设（输入、LCD/OLED、LED、指纹、控制台）分层；`ButtonPlatform`/`KeypadOledPlatform` 泛型化；CH32V203 与 ESP32-C3 固件 `board.rs` 移除，逻辑迁入板级 crate；host 新增 19 项测试 |
 | 开发工具：`justfile` + 打包脚本 | ✅ 已完成（打包已验证，烧录仅验证缺工具提示） | `148223f` | `just doctor/test/build/size/package/flash-ch32/flash-ch32-wlink/flash-esp32/monitor-esp32/clean`；`scripts/package.sh` 生成 `dist/librekey-<version>-<rev>.tar.gz`（CH32 ELF/BIN/HEX、ESP32 ELF 及有 espflash 时的 merged bin、BUILD-INFO、SHA256SUMS） |
+| 安全缺陷分析与加固（第一至第三批） | ✅ 已完成（测试 + 四目标 `cargo check` 通过，未提交） | 工作区改动 | CTAP 错误语义、PIN token/配置授权、BLE 安全策略、密钥清零与 DRBG ratchet、internal-PIN 能力声明、非驻留无状态凭据 ID 封装（LKS4）、文档与回归测试；剩余硬件/架构项见 [`security-limitations.md`](security-limitations.md) |
 | 原理图/架构图：KDL 文本定义 + SVG/PNG 渲染 | ✅ 已完成（三张图已渲染检查，未做物理 PCB 校验） | `fe92385` | 新 host crate `librekey-schematic`（官方 `kdl` 6.7.1）；`docs/schematics/*.kdl` 定义 CH32V203 参考板、ESP32-C3 devkit、架构总览，`just schematics` 输出 SVG + PNG（本机 headless Chrome 栅格化） |
 | 原理图视觉样式：4 套主题 + 专业版式 | ✅ 已完成（三张图与 4 样式对照均已渲染检查） | `54226ed` | `theme.rs`：`paper`/`blueprint`/`dark`/`mono`（含别名）；`style="…"`、`--style`/`--themes all`/`styles`；网格、图框四角、页眉强调条、面板投影/色条、焊盘端点；`just schematics-styles` 输出 `docs/schematics/styles/` |
 | Pinout 海报风样式（参考 Longan Nano pinout） | ✅ 已完成（架构图与 CH32 pinout 预览已渲染检查） | `6be6500` | 新主题 `pinout`（别名 `poster/colorful/tag/sipeed`）：橙色标题横幅 + 描边 badge、淡蓝引脚名 chip、按 `note-color` 的粉彩功能标签、红/黑实心电源/GND 胶囊；`just schematics-styles` 额外输出 `styles/ch32v203-ref-schematic-pinout.{svg,png}` |
@@ -221,6 +222,63 @@
 * **构建验证（release，全部成功）**：`riscv32imc` 的 C2/C3 与 `riscv32imac` 的 C5/C6/C61/H2 全部 `cargo build -p librekey-fw-esp32 --release --target <target> --no-default-features --features <chip>` 通过。ELF 文件大小（B）/ `.text` / `.rodata` / `.bss`：C2 559 220 / 397 422 / 59 056 / 103 232；C3 581 584 / 416 690 / 58 416 / 104 104；C5 725 020 / 535 284 / 59 760 / 103 732；C6 708 980 / 521 026 / 59 408 / 103 892；C61 718 968 / 525 642 / 59 344 / 103 704；H2 695 220 / 515 738 / 58 784 / 103 728（`esp-hal` opt-level=2 计入；`.bss` 含 64 KiB heap、trouble-host 资源与 BLE 控制器状态，最小 SRAM 的 C2 272 KiB / H2 320 KiB 均可链接）。
 * **工具与文档**：`justfile` 新增 `build-esp32c2/c5/c6/c61/h2`、`build-esp32-all`、`build-esp32c3`（`build-esp32` 别名）、`check-esp32-all`、`flash-esp32-chip <chip> [port]`，`doctor` 增加 `riscv32imac` target 检查，`build-all`/`ci`/`size`/`package` 覆盖 9 个固件，`test` 排除项改为 `librekey-fw-esp32`；`scripts/package.sh` 支持任意 `esp32<chip>=<elf>` 参数，打包所有 ESP32 ELF / merged bin 与 `docs/esp32.md`；`docs/esp32c3.md` 重写并改名为 `docs/esp32.md`；更新 `README.md`、`docs/architecture.md`、`docs/porting.md` 与 `docs/schematics/*.kdl` 并重新渲染（顺带修正 C3 原理图中 bank 大小/分区偏移的错误标注：bank 各 4 KiB、factory 1.8125 MiB、storage 0x1E0000）。
 * **未做/限制**：六款均未上真实硬件（本机无 espflash/板卡）；ESP32-C2 的 UART0 控制台需要外接 USB-UART；ESP32-C5 的 BOOT 为 GPIO28、控制台 GPIO14/13，不能与 C3 共用镜像；RP2350 无关。ESP32-H4（预览型号，RV32IMAFC+USB OTG FS）与 ESP32-P4（RISC-V、有 USB OTG 2.0 但无 BLE）未纳入本轮，P4 需另做 USB HID CTAPHID 传输；trouble-host 的 RAM-only 绑定、无 RPA 等既有 BLE 限制仍然存在。
+
+
+## 安全缺陷分析与加固（2026-12-17，第一至第三批，工作区未提交）
+
+针对 `librekey` 核心协议、状态存储、BLE 与板级代码做了一轮缺陷/架构审查，并分三批落地修复。已知限制与硬化路线图维护在 [`security-limitations.md`](security-limitations.md)。
+
+### 第一批：协议正确性与授权边界
+* `respond_ctap_error`：CTAP2 错误统一返回 `CTAPHID_CBOR` + 状态字节，`CTAPHID_ERROR` 只保留传输层错误（`CANCEL` 仍回 `0x2D`）；host 测试桩同步解码，新增 `ctap2_errors_are_cbor_status_responses_not_hid_errors`。
+* `getAssertion`：`up=false` 且无 `allowList` 返回 `InvalidOption`；重写 `internal_uv_silent_assertion_verifies_pin_without_touch` 覆盖“无 allowList 拒绝 + 带 allowList 静默 UV”。
+* PIN token 绑定颁发协议（协议 1 截断 tag 不能使用协议 2 token）；`getPinUvAuthTokenUsingPermissions` 拒绝未实现权限位（CM/BE）；新增 `pin_token_is_bound_to_issuing_protocol`。
+* `authenticatorConfig` 一律要求 `acfg` token、未设 PIN 返回 `PinNotSet`、省略 `rpIds` 不清空白名单；新增 `authenticator_config_requires_pin_and_preserves_rp_whitelist`。
+* PIN 失败扣减持久化失败不再忽略（`fail_pin_stage`/`pin_fail_persist`）；setPIN/changePIN 失败回滚内存字段；板载 PIN 新建/修改遵守 `minPINLength`；本地菜单错误写入 `change_pin_result`。
+* `large_blobs` 提交失败重载整份快照；`make_credential` 容量预检；`get_info.remainingDiscoverableCredentials` 按空槽计算、`transports` 由 `Platform::transport_mask()` 提供。
+* BLE：`secure_link` 要求 `encrypted && authenticated && is_bonded_peer()`；`PairingComplete` 调 `add_bond()` 分配槽位；`do_reset` 置位 `take_reset_performed()`，ESP32 固件调用 `policy.on_reset()`。
+
+### 第二批：密钥生命周期与文档对齐
+* `crypto.rs`：新增 `zeroize`；`Drbg` 每 32 字节块 ratchet（`SHA256(key || block || label)`）且 `Drop` 清零。
+* `Authenticator` 实现 `Drop`：清零状态私钥/PIN 哈希/device_key、PIN token、key-agreement、待处理私钥与 large-blob 暂存；`clear_pin_token`/`set_key_agreement`/`issue_pin_token` 替换前清零旧值。
+* `client_pin`：`SessionKeys` `Drop` 清零；ECDH 共享密钥、解密后的 PIN 与 `pinHashEnc` 用完清零。
+* `State::wipe_secrets` 接入 `clear`/`remove_credential`；internal-PIN 模式下 `getInfo` 不再宣称 `authnrCfg`/`largeBlobs`（新增 `internal_mode_get_info_does_not_advertise_token_only_features`）。
+* 修正 `README.md`、`docs/architecture.md` 中凭据模型、LKS 快照格式、`Platform` trait、CTAP 错误语义、DRBG/清零描述；新增 `docs/security-limitations.md`。
+
+### 第三批：无状态非驻留凭据（状态格式 `LKS3 -> LKS4`）
+* 新增 `crates/librekey-core/src/cred_id.rs`：非驻留凭据（私钥、`rp_id_hash`、credProtect/credBlob flags、credBlob）经 AES-256-CBC（`HMAC(device_key,"librekey-cred-enc-v1")`，随机 nonce 作 IV）加密 + HMAC-SHA256 截断 16 字节 tag（`"librekey-cred-mac-v1"`）封装为 145 字节 credential ID；`unwrap` 校验长度/版本/tag/RP 哈希/字段边界。
+* 状态格式 `LKS4`：magic 后新增 32 字节 `device_key`（首次需要时生成并持久化，reset 清零使旧 ID 失效），`MAX_STATE_LEN = 3360`；`MAX_CRED_ID_LEN = 145`，`getInfo.maxCredentialIdLength = 145`。
+* `makeCredential`：仅 `rk=true` 占用 8 槽；非驻留注册在 device_key 已存在后不写 Flash；`excludeList` 同时识别驻留凭据与封装 ID。
+* `getAssertion`：`allowList`/`excludeList` 改为请求数据内偏移引用（不复制大 ID 到栈）；解码并校验封装凭据，支持 credProtect、credBlob、hmac-secret；所有断言统一使用并提交全局签名计数器。一次断言最多保留 1 个无状态候选（`allowList` 中首个匹配项），驻留匹配不受影响。
+* 测试：`cred_id` 单测（加解密往返、密文不泄露明文、逐字节篡改/换密钥/换 nonce 拒绝、零密钥拒绝）；`flows` 新增 `stateless_credentials_lift_slot_limit_and_detect_tampering`（注册 12 个非驻留凭据、逐个断言+验签+credBlob 回读、篡改/错 RP 拒绝、重启后仍有效、reset 后失效）；更新旧断言。
+* 文档：`README.md`、`docs/architecture.md`、`docs/security-limitations.md` 同步 LKS4 布局、封装格式、能力与剩余风险。
+
+### 验证结果
+* `librekey-core` 15、`host` 43（flows 20 / ui_pin 12 / router 5 / ble_frames 6）、其余 crates 80+ 项测试全部通过。
+* `librekey-fw-esp32`、`-ch32v203`、`-stm32f411`、`-rp2040` 四个固件目标 `cargo check` 全部通过；硬件未实测。
+
+### 板载 UI 优化（WYSIWYS / 菜单 / 反馈）
+* 触摸确认页改为三行 WYSIWYS：操作标题、RP ID、用户名分行显示（各截断 21 字符），`render_touch(fb, title, rp_id, user)`。
+* 设置菜单扩展为 `Change PIN` / `Unpair BLE` / `Factory reset` / `Back`；`Factory reset` 进入二次确认页（`#` 确认、`*` 取消、长按关闭），确认后产生 `MenuAction::FactoryReset`。
+* 核心新增 `Authenticator::local_factory_reset()`（有待处理操作时返回 `OperationPending`，成功后置位 `take_reset_performed()`）；CH32V203 固件处理该动作并显示 `RESET DONE` / `RESET FAILED` toast。
+* 新增/更新 `librekey-ui` 菜单与渲染测试、`librekey-board` 菜单确认流程测试、`ui_pin::local_factory_reset_clears_pin_and_credentials`；文档同步 `docs/ch32v203.md`、`docs/architecture.md`。
+* 追加 UI 细化：长 RP ID 在触摸确认页自动折成两行（各 21 字符，超出显示 `..`）；PIN 输入超过 `max_len` 时不改缓冲区并显示 `Max PIN length` 提示（`PinNotice::TooLong`）。
+* 新增 `display::touch_wraps_long_rp_id_with_visible_ellipsis`、`keypad_oled_platform::extra_digit_shows_max_length_notice` 测试；更新 `docs/ch32v203.md`。
+
+### 公共 UI 国际化模块（i18n + 中文点阵字库）
+* `librekey-ui` 新增公共模块 `i18n`（`Lang::{En,Zh}`、`Text` 文案枚举、`tr()`、`menu_item()`、`TextBuf` UTF-8 定长缓冲）与 `cjk_font`（12x12 中文子集点阵，79 字，来自 OFL 许可的 Fusion Pixel Font 12px zh_hans，约 2.6 KB Flash）。
+* `DisplayBuffer` 支持 ASCII 5x7 与 CJK 12x12 混排：ASCII 步进 6px、汉字 12px，`text_width`/`draw_str`/居中与折行按实际宽度计算；未知汉字回退 `?`。
+* 所有屏幕渲染函数改为接收 `Lang` 并输出本地化文案（空闲、WYSIWYS 触摸、PIN、菜单、toast）；菜单项改为 `Change PIN` / `Unpair BLE` / `Language` / `Factory reset`（关闭菜单用 `*` / 长按），选择语言项即切换当前会话语言，`KeypadOledPlatform` 提供 `lang()`/`set_lang()`。
+* 生成脚本 `scripts/gen_cjk_font.py`（从 `i18n.rs` 自动收集汉字并栅格化）；文档记录字体许可与再生成方式。
+* 新增 `i18n::finishes_without_truncating_and_toggle_round_trips`、`display::cjk_glyphs_draw_with_wide_advance`、菜单语言切换测试。
+
+### 公共国际化模块构建收口（CH32 flash）
+* `librekey-ui` 新增 Cargo feature `zh`（默认启用，`librekey-board/ui-zh` 透传）；`zh` 关闭时 `cjk_font` 表与中文文案不编译，`Lang::toggle()` 为 no-op，菜单缩为 3 项（无 Language），渲染路径走纯 ASCII 分支。CH32V203 固件通过 `default-features = false` 关闭 `zh`（其 128 KiB flash 仅剩 120 KiB 代码区），其余固件与测试默认保留中文。
+* Flash 收敛：`librekey-ui` 英文文案/字形精简（仅保留 UI 用到的 ASCII 字形与简短提示）、`render_pin` 重试次数改为单位数字、大于 10 位 PIN 溢出标记简化为 `+`、`display` 在关闭 `zh` 时裁掉 CJK 分支；固件侧三个顶层 embassy future 用 `#[inline(never)]` `NoInline` 包装（节省约 0.9 KiB），`firmware/ch32v203/build.rs` 开启 lld `--icf=all`（约 0.4 KiB），`cred_id::wrap` 直接在输出缓冲构造密文。
+* CH32 release 链接通过：`.vector_table 1356 + .text 118494 + .rodata 2988 + .data 32 = 122870` 字节（120 KiB 代码区 122880），余量约 10 字节；`cargo test -p librekey-ui`（默认 zh 与 `--no-default-features` 均通过）、`librekey-board`、`librekey-host`、`librekey-core --features memory-storage` 及四个固件 `cargo check` 全部通过。
+* 文档：`docs/ch32v203.md` 更新实际英文文案、3 项/4 项菜单差异、`zh` feature 与 CH32 关闭原因及构建命令。
+
+### 尚未实施（详见 `security-limitations.md`）
+Flash 快照 MAC/加密/防回滚（需读出保护 + 独立密钥/计数器存储）、状态损坏篡改标志、签名计数器区域拆分（Flash 磨损）、非 ESP32 外部 TRNG 与持续 reseed、BLE bond 持久化与 RPA、签名后验签/故障注入加固与安全启动、设备唯一 AAGUID/attestation 证书。
 
 ## 复现命令
 

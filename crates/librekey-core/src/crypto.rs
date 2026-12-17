@@ -120,6 +120,16 @@ pub fn large_blob_key(private_key: &[u8; 32]) -> [u8; 32] {
     hmac_sha256(private_key, b"librekey largeBlobKey")
 }
 
+/// Best-effort secure wipe: volatile byte writes plus a compiler fence so the
+/// store is not optimized away. Used for keys, PIN material and session state.
+pub fn zeroize(data: &mut [u8]) {
+    for b in data.iter_mut() {
+        // SAFETY: plain volatile write to a valid, uniquely-borrowed byte.
+        unsafe { core::ptr::write_volatile(b as *mut u8, 0) };
+    }
+    core::sync::atomic::compiler_fence(core::sync::atomic::Ordering::SeqCst);
+}
+
 pub fn ct_eq(a: &[u8], b: &[u8]) -> bool {
     if a.len() != b.len() {
         return false;
@@ -134,11 +144,21 @@ pub fn ct_eq(a: &[u8], b: &[u8]) -> bool {
 /// AES-256-CBC encrypt in place with a zero IV (as required by CTAP2 clientPIN).
 /// `data.len()` must be a multiple of 16.
 pub fn aes256_cbc_encrypt_zero_iv(key: &[u8; 32], data: &mut [u8]) -> Result<(), CryptoError> {
+    aes256_cbc_encrypt_iv(key, &[0u8; 16], data)
+}
+
+/// AES-256-CBC encrypt in place with an explicit IV.
+/// `data.len()` must be a multiple of 16.
+pub fn aes256_cbc_encrypt_iv(
+    key: &[u8; 32],
+    iv: &[u8; 16],
+    data: &mut [u8],
+) -> Result<(), CryptoError> {
     if data.len() % 16 != 0 {
         return Err(CryptoError::BadLength);
     }
     let cipher = Aes256::new(GenericArray::from_slice(key));
-    let mut prev = [0u8; 16];
+    let mut prev = *iv;
     for block in data.chunks_exact_mut(16) {
         for i in 0..16 {
             block[i] ^= prev[i];
@@ -151,11 +171,20 @@ pub fn aes256_cbc_encrypt_zero_iv(key: &[u8; 32], data: &mut [u8]) -> Result<(),
 
 /// AES-256-CBC decrypt in place with a zero IV.
 pub fn aes256_cbc_decrypt_zero_iv(key: &[u8; 32], data: &mut [u8]) -> Result<(), CryptoError> {
+    aes256_cbc_decrypt_iv(key, &[0u8; 16], data)
+}
+
+/// AES-256-CBC decrypt in place with an explicit IV.
+pub fn aes256_cbc_decrypt_iv(
+    key: &[u8; 32],
+    iv: &[u8; 16],
+    data: &mut [u8],
+) -> Result<(), CryptoError> {
     if data.len() % 16 != 0 {
         return Err(CryptoError::BadLength);
     }
     let cipher = Aes256::new(GenericArray::from_slice(key));
-    let mut prev = [0u8; 16];
+    let mut prev = *iv;
     for block in data.chunks_exact_mut(16) {
         let mut ct = [0u8; 16];
         ct.copy_from_slice(block);
@@ -316,12 +345,29 @@ impl Drbg {
                 self.counter = self.counter.wrapping_add(1);
                 self.block = h.finalize().into();
                 self.pos = 0;
+                // Ratchet: mix the emitted block into the key immediately so
+                // a later state compromise cannot rewind to earlier outputs
+                // (backtracking resistance). The stream stays deterministic.
+                let mut rh = Sha256::new();
+                rh.update(self.key);
+                rh.update(self.block);
+                rh.update(b"librekey-drbg-ratchet");
+                self.key = rh.finalize().into();
             }
             let n = core::cmp::min(32 - self.pos, out.len() - written);
             out[written..written + n].copy_from_slice(&self.block[self.pos..self.pos + n]);
             self.pos += n;
             written += n;
         }
+    }
+}
+
+impl Drop for Drbg {
+    fn drop(&mut self) {
+        zeroize(&mut self.key);
+        zeroize(&mut self.block);
+        self.counter = 0;
+        self.pos = 32;
     }
 }
 
