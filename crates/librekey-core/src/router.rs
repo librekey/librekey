@@ -108,6 +108,26 @@ impl CtapHidLink {
         true
     }
 
+    /// Queue a response whose payload is currently in `rx_buf[..len]`.
+    fn queue_tx_from_rx(&mut self, cid: u32, cmd: u8, len: usize) -> bool {
+        if self.tx.active || len > MAX_TX {
+            return false;
+        }
+        let Self {
+            tx, tx_buf, rx_buf, ..
+        } = self;
+        tx_buf[..len].copy_from_slice(&rx_buf[..len]);
+        *tx = TxState {
+            active: true,
+            cid,
+            cmd,
+            len,
+            offset: 0,
+            seq: 0,
+        };
+        true
+    }
+
     pub fn queue_error(&mut self, cid: u32, code: u8) -> bool {
         self.queue_tx(cid, hid_cmd::ERROR, &[code])
     }
@@ -274,10 +294,9 @@ impl CtapHidLink {
             let len = self.rx.total;
             self.rx.active = false;
             if cmd == hid_cmd::PING {
-                // Echo the fully reassembled PING payload.
-                let mut tmp = [0u8; MAX_MSG];
-                tmp[..len].copy_from_slice(&self.rx_buf[..len]);
-                self.queue_tx(cid, hid_cmd::PING, &tmp[..len]);
+                // Echo the fully reassembled PING payload directly from the
+                // receive buffer (avoids a 1 KiB stack temporary).
+                self.queue_tx_from_rx(cid, hid_cmd::PING, len);
                 return None;
             }
             return Some(Inbound { cid, cmd, len });

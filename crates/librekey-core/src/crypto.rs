@@ -104,7 +104,6 @@ pub fn pin_protocol2_aes_key(ecdh_x: &[u8; 32]) -> [u8; 32] {
     hkdf_expand_32(&prk, b"CTAP2 AES key")
 }
 
-/// Constant-time comparison for secrets / MACs.
 /// Per-credential secret used by the hmac-secret extension. Derived from the
 /// credential key with a domain label so it needs no extra state; the UV and
 /// non-UV variants are independent (CTAP 2.1 §12.5).
@@ -133,6 +132,7 @@ pub fn zeroize(data: &mut [u8]) {
     core::sync::atomic::compiler_fence(core::sync::atomic::Ordering::SeqCst);
 }
 
+/// Constant-time comparison for secrets / MACs.
 pub fn ct_eq(a: &[u8], b: &[u8]) -> bool {
     if a.len() != b.len() {
         return false;

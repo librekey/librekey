@@ -15,7 +15,7 @@
 
 #![no_std]
 
-#[cfg(feature = "memory-storage")]
+#[cfg(any(test, feature = "memory-storage"))]
 extern crate alloc;
 
 pub mod authenticator;

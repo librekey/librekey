@@ -142,7 +142,10 @@ macro_rules! ctaphid_loop {
                         let mut pkt = [0u8; HID_PACKET_SIZE];
                         let n = core::cmp::min(len, HID_PACKET_SIZE);
                         pkt[..n].copy_from_slice(&buf[..n]);
-                        let _ = packet_sender.try_send(pkt);
+                        // Wait for a free queue slot instead of dropping a
+                        // packet: a burst (e.g. an 18-packet CBOR message)
+                        // must never be truncated mid-reassembly.
+                        packet_sender.send(pkt).await;
                     }
                     Err($read_err::Disabled) => $hid_reader.ready().await,
                     Err($read_err::BufferOverflow) => {}
@@ -172,10 +175,9 @@ macro_rules! ctaphid_loop {
                     }
                 };
 
-                $after_event(&mut *$router, now);
-
-                // Drain every queued CTAPHID response packet before reading the
-                // next host packet.
+                // Drain every queued CTAPHID response packet before running
+                // board UI work and before reading the next host packet, so a
+                // blocking screen flush or LED update cannot delay the reply.
                 while $router.next_packet(TransportId::Usb, &mut tx) {
                     match $hid_writer.write(&tx).await {
                         Ok(()) => {}
@@ -186,6 +188,8 @@ macro_rules! ctaphid_loop {
                         Err(_) => break,
                     }
                 }
+
+                $after_event(&mut *$router, now);
             }
         };
 
@@ -267,8 +271,8 @@ macro_rules! ctaphid_run {
 /// `driver` is the chip-specific embassy-usb driver already constructed by
 /// the firmware (the CH32 USBD, STM32 OTG FS or RP USB peripheral). All
 /// host reports are handled on [`TransportId::Usb`]; `after_event` is called
-/// after each 5 ms tick or host packet and before response packets are
-/// drained, so board code can drive LEDs/OLED/menu state from the router.
+/// after each 5 ms tick or host packet and after response packets are drained,
+/// so board code can drive LEDs/OLED/menu state from the router.
 pub async fn run_ctaphid<'d, D, S, P, F>(
     driver: D,
     identity: UsbIdentity,

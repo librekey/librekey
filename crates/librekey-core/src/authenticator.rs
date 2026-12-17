@@ -278,6 +278,14 @@ pub struct OutMsg {
 }
 
 impl OutMsg {
+    const EMPTY: Self = Self {
+        transport: TransportId::Usb,
+        cid: 0,
+        cmd: 0,
+        len: 0,
+        data: [0; MAX_TX],
+    };
+
     pub fn payload(&self) -> &[u8] {
         &self.data[..self.len]
     }
@@ -285,6 +293,101 @@ impl OutMsg {
 
 /// Number of outgoing messages the engine can buffer.
 pub const OUTBOX_LEN: usize = 3;
+
+/// Fixed-capacity FIFO of preallocated [`OutMsg`] buffers.
+///
+/// The payload buffers live in `slots` for the lifetime of the authenticator,
+/// so queueing a response copies only its actual bytes (no `[0u8; MAX_TX]`
+/// stack temporary, no clearing of unused tail) and draining advances a
+/// small index ring instead of shifting 1 KiB messages around.
+struct Outbox {
+    slots: [OutMsg; OUTBOX_LEN],
+    used: [bool; OUTBOX_LEN],
+    /// FIFO order of the used slot indices (oldest first).
+    order: [u8; OUTBOX_LEN],
+    count: usize,
+}
+
+impl Outbox {
+    const fn new() -> Self {
+        Self {
+            slots: [const { OutMsg::EMPTY }; OUTBOX_LEN],
+            used: [false; OUTBOX_LEN],
+            order: [0; OUTBOX_LEN],
+            count: 0,
+        }
+    }
+
+    fn remove_order(&mut self, pos: usize) {
+        for j in pos..self.count - 1 {
+            self.order[j] = self.order[j + 1];
+        }
+        self.count -= 1;
+    }
+
+    fn push(&mut self, transport: TransportId, cid: u32, cmd: u8, payload: &[u8]) -> bool {
+        if payload.len() > MAX_TX {
+            return false;
+        }
+        let mut slot = self.used.iter().position(|&used| !used);
+        // A full outbox may only hold keepalives; a real response is more
+        // important than a keepalive, so reclaim the oldest keepalive slot.
+        if slot.is_none() && cmd != hid_cmd::KEEPALIVE {
+            for pos in 0..self.count {
+                let i = self.order[pos] as usize;
+                if self.slots[i].cmd == hid_cmd::KEEPALIVE {
+                    self.used[i] = false;
+                    self.remove_order(pos);
+                    slot = Some(i);
+                    break;
+                }
+            }
+        }
+        let Some(i) = slot else {
+            return false;
+        };
+        let msg = &mut self.slots[i];
+        msg.transport = transport;
+        msg.cid = cid;
+        msg.cmd = cmd;
+        msg.len = payload.len();
+        msg.data[..payload.len()].copy_from_slice(payload);
+        self.used[i] = true;
+        self.order[self.count] = i as u8;
+        self.count += 1;
+        true
+    }
+
+    fn pop(&mut self) -> Option<OutMsg> {
+        if self.count == 0 {
+            return None;
+        }
+        let i = self.order[0] as usize;
+        self.remove_order(0);
+        self.used[i] = false;
+        Some(core::mem::replace(&mut self.slots[i], OutMsg::EMPTY))
+    }
+
+    /// Offer queued messages to `send` in FIFO order. `send` returns `true`
+    /// when the message was accepted (or should be dropped) and `false` when
+    /// the destination link is busy. Busy messages stay queued in order while
+    /// messages for ready links are still delivered, so one slow transport
+    /// cannot block another (only the small index ring is compacted).
+    fn drain(&mut self, mut send: impl FnMut(TransportId, u32, u8, &[u8]) -> bool) {
+        let mut pos = 0;
+        while pos < self.count {
+            let i = self.order[pos] as usize;
+            let msg = &self.slots[i];
+            if send(msg.transport, msg.cid, msg.cmd, msg.payload()) {
+                self.used[i] = false;
+                self.remove_order(pos);
+                // Same position now holds the next message.
+            } else {
+                pos += 1;
+            }
+        }
+    }
+}
 
 pub struct Authenticator<S: Storage, P: Platform> {
     pub(crate) storage: S,
@@ -301,7 +404,7 @@ pub struct Authenticator<S: Storage, P: Platform> {
     pub(crate) large_blob_migrate: bool,
 
     // Outgoing responses/keepalives (consumed by the Router).
-    outbox: [Option<OutMsg>; OUTBOX_LEN],
+    outbox: Outbox,
 
     // CTAP2 runtime state (cleared on power cycle / reset)
     pub(crate) key_agreement: Option<[u8; 32]>,
@@ -377,7 +480,7 @@ impl<S: Storage, P: Platform> Authenticator<S, P> {
             large_blob,
             large_blob_dirty: false,
             large_blob_migrate,
-            outbox: [const { None }; OUTBOX_LEN],
+            outbox: Outbox::new(),
             key_agreement: None,
             pin_token: None,
             pending: None,
@@ -856,39 +959,7 @@ impl<S: Storage, P: Platform> Authenticator<S, P> {
             // Local board-menu work has no host request to answer.
             return false;
         };
-        if payload.len() > MAX_TX {
-            return false;
-        }
-        let mut dst = None;
-        for (i, slot) in self.outbox.iter().enumerate() {
-            if slot.is_none() {
-                dst = Some(i);
-                break;
-            }
-        }
-        // A full outbox may only hold keepalives; a real response is more
-        // important than a keepalive, so reclaim the oldest keepalive slot.
-        if dst.is_none() && cmd != hid_cmd::KEEPALIVE {
-            for (i, slot) in self.outbox.iter().enumerate() {
-                if matches!(slot, Some(m) if m.cmd == hid_cmd::KEEPALIVE) {
-                    dst = Some(i);
-                    break;
-                }
-            }
-        }
-        let Some(i) = dst else {
-            return false;
-        };
-        let mut data = [0u8; MAX_TX];
-        data[..payload.len()].copy_from_slice(payload);
-        self.outbox[i] = Some(OutMsg {
-            transport,
-            cid,
-            cmd,
-            len: payload.len(),
-            data,
-        });
-        true
+        self.outbox.push(transport, cid, cmd, payload)
     }
 
     /// Transport-level CTAPHID error (e.g. `INVALID_CMD`, `MSG_CANCELED`).
@@ -908,40 +979,13 @@ impl<S: Storage, P: Platform> Authenticator<S, P> {
 
     /// Pop the oldest queued outgoing message, if any.
     pub fn pop_out(&mut self) -> Option<OutMsg> {
-        for slot in self.outbox.iter_mut() {
-            if slot.is_some() {
-                return slot.take();
-            }
-        }
-        None
+        self.outbox.pop()
     }
 
-    /// Offer queued outgoing messages to `send` in FIFO order. `send` returns
-    /// `true` when the message was accepted (or should be dropped) and `false`
-    /// when the destination link is busy. Busy messages stay queued in order
-    /// while messages for ready links are still delivered, so one slow
-    /// transport cannot block another (and removal compacts the queue, keeping
-    /// FIFO order for each transport).
-    pub(crate) fn flush_outbox(
-        &mut self,
-        mut send: impl FnMut(TransportId, u32, u8, &[u8]) -> bool,
-    ) {
-        let mut i = 0;
-        while i < OUTBOX_LEN {
-            let Some(msg) = self.outbox[i].as_ref() else {
-                i += 1;
-                continue;
-            };
-            if send(msg.transport, msg.cid, msg.cmd, msg.payload()) {
-                for j in i..OUTBOX_LEN - 1 {
-                    self.outbox[j] = self.outbox[j + 1].take();
-                }
-                self.outbox[OUTBOX_LEN - 1] = None;
-                // Same index now holds the next message.
-            } else {
-                i += 1;
-            }
-        }
+    /// Offer queued outgoing messages to `send` in FIFO order (see
+    /// [`Outbox::drain`]).
+    pub(crate) fn flush_outbox(&mut self, send: impl FnMut(TransportId, u32, u8, &[u8]) -> bool) {
+        self.outbox.drain(send);
     }
 
     /// Feed one completely reassembled CTAPHID message from a transport link.
