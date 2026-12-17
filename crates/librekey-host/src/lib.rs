@@ -454,7 +454,6 @@ pub fn encode(
     let mut w = librekey_core::cbor::Writer::new(&mut buf);
     f(&mut w).expect("encode test CBOR");
     let n = w.len();
-    drop(w);
     buf.truncate(n);
     buf
 }

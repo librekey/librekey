@@ -237,6 +237,7 @@ fn prompt_view(prompt: &OwnedPrompt) -> Prompt<'_> {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_state(
     fb: &mut DisplayBuffer,
     prompt: &OwnedPrompt,
@@ -247,12 +248,12 @@ fn render_state(
     now_ms: u64,
     lang: Lang,
 ) {
-    if let Some(m) = message {
-        if now_ms < m.until_ms {
-            let (l1, l2) = m.tag.lines(lang);
-            render_message(fb, l1, l2);
-            return;
-        }
+    if let Some(m) = message
+        && now_ms < m.until_ms
+    {
+        let (l1, l2) = m.tag.lines(lang);
+        render_message(fb, l1, l2);
+        return;
     }
     match prompt {
         OwnedPrompt::None => {
@@ -439,13 +440,13 @@ where
     pub fn present(&mut self, now_ms: u64, wink: bool) {
         self.time_ms = now_ms;
         let on = if wink {
-            (now_ms / 80) % 2 == 0
+            (now_ms / 80).is_multiple_of(2)
         } else {
             match self.led_mode() {
                 LedMode::Off => false,
                 LedMode::Solid => true,
-                LedMode::SlowBlink => (now_ms / 400) % 2 == 0,
-                LedMode::FastBlink => (now_ms / 120) % 2 == 0,
+                LedMode::SlowBlink => (now_ms / 400).is_multiple_of(2),
+                LedMode::FastBlink => (now_ms / 120).is_multiple_of(2),
             }
         };
         self.led.set(on);
@@ -590,11 +591,11 @@ where
 
     fn poll(&mut self, now: u64) -> UserEvent {
         let mut dirty = false;
-        if let Some(m) = self.message {
-            if now >= m.until_ms {
-                self.message = None;
-                dirty = true;
-            }
+        if let Some(m) = self.message
+            && now >= m.until_ms
+        {
+            self.message = None;
+            dirty = true;
         }
 
         let fingerprint = self.fingerprint.poll(now);

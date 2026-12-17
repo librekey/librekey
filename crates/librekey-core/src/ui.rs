@@ -145,10 +145,10 @@ pub fn render(prompt: &Prompt<'_>, profile: UiProfile) -> UiView {
             if let Some(rp) = rp_id {
                 if !rp.is_empty() {
                     line2.push_str(rp);
-                } else if let Some(u) = user_name {
-                    if !u.is_empty() {
-                        line2.push_str(u);
-                    }
+                } else if let Some(u) = user_name
+                    && !u.is_empty()
+                {
+                    line2.push_str(u);
                 }
             }
         }
@@ -171,11 +171,11 @@ pub fn render(prompt: &Prompt<'_>, profile: UiProfile) -> UiView {
                 PinPurpose::ChangeOld => line1.push_str("Old PIN"),
                 PinPurpose::ChangeNew => line1.push_str("New PIN"),
             }
-            if purpose == PinPurpose::Verify || purpose == PinPurpose::ChangeOld {
-                if retries_left <= 8 {
-                    line2.push_str("Tries left: ");
-                    line2.push_u8(retries_left);
-                }
+            if (purpose == PinPurpose::Verify || purpose == PinPurpose::ChangeOld)
+                && retries_left <= 8
+            {
+                line2.push_str("Tries left: ");
+                line2.push_u8(retries_left);
             }
         }
     }

@@ -107,14 +107,14 @@ impl BleSecurityPolicy {
 
     /// Time-driven maintenance: close the discovery window on expiry.
     pub fn tick(&mut self, now_ms: u64) -> PolicyAction {
-        if let Some(until) = self.discoverable_until_ms {
-            if now_ms >= until {
-                self.discoverable_until_ms = None;
-                return PolicyAction {
-                    set_discoverable: Some(false),
-                    ..Default::default()
-                };
-            }
+        if let Some(until) = self.discoverable_until_ms
+            && now_ms >= until
+        {
+            self.discoverable_until_ms = None;
+            return PolicyAction {
+                set_discoverable: Some(false),
+                ..Default::default()
+            };
         }
         PolicyAction::default()
     }

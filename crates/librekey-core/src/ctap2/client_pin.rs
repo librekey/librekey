@@ -244,7 +244,7 @@ fn decrypt_new_pin(
         .iter()
         .position(|&b| b == 0)
         .ok_or(CtapError::PinPolicyViolation)?;
-    if pin_len < MIN_PIN_LENGTH || pin_len > MAX_PIN_BYTES {
+    if !(MIN_PIN_LENGTH..=MAX_PIN_BYTES).contains(&pin_len) {
         return Err(CtapError::PinPolicyViolation);
     }
     let pin = core::str::from_utf8(&buf[..pin_len]).map_err(|_| CtapError::PinPolicyViolation)?;

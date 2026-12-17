@@ -158,12 +158,12 @@ pub fn aes256_cbc_encrypt_iv(
     iv: &[u8; 16],
     data: &mut [u8],
 ) -> Result<(), CryptoError> {
-    if data.len() % 16 != 0 {
+    if !data.len().is_multiple_of(16) {
         return Err(CryptoError::BadLength);
     }
     let cipher = Aes256::new(GenericArray::from_slice(key));
     let mut prev = *iv;
-    for block in data.chunks_exact_mut(16) {
+    for block in data.as_chunks_mut::<16>().0 {
         for i in 0..16 {
             block[i] ^= prev[i];
         }
@@ -184,12 +184,12 @@ pub fn aes256_cbc_decrypt_iv(
     iv: &[u8; 16],
     data: &mut [u8],
 ) -> Result<(), CryptoError> {
-    if data.len() % 16 != 0 {
+    if !data.len().is_multiple_of(16) {
         return Err(CryptoError::BadLength);
     }
     let cipher = Aes256::new(GenericArray::from_slice(key));
     let mut prev = *iv;
-    for block in data.chunks_exact_mut(16) {
+    for block in data.as_chunks_mut::<16>().0 {
         let mut ct = [0u8; 16];
         ct.copy_from_slice(block);
         cipher.decrypt_block(GenericArray::from_mut_slice(block));

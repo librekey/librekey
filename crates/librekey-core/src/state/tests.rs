@@ -81,22 +81,23 @@ fn roundtrip_full_state() {
     st.pin_hash = [0xAB; PIN_HASH_LEN];
     st.pin_retries = 5;
     for i in 0..3u8 {
-        let mut c = StoredCredential::default();
-        c.cred_id = [i + 1; 32];
-        c.rp_id_hash = [0x55; 32];
-        c.private_key = [0x77; 32];
-        c.sign_count = 0x01020304;
-        c.seq = i as u32 + 7;
-        c.flags = CRED_FLAG_RK | (3 << CRED_PROTECT_SHIFT);
-        c.user_id_len = 8;
+        let mut c = StoredCredential {
+            cred_id: [i + 1; 32],
+            rp_id_hash: [0x55; 32],
+            private_key: [0x77; 32],
+            sign_count: 0x01020304,
+            seq: i as u32 + 7,
+            flags: CRED_FLAG_RK | (3 << CRED_PROTECT_SHIFT) | CRED_FLAG_CRED_BLOB,
+            user_id_len: 8,
+            user_name_len: 5,
+            user_display_len: 5,
+            cred_blob_len: 4,
+            ..Default::default()
+        };
         c.user_id[..8].copy_from_slice(b"user1234");
-        c.user_name_len = 5;
         c.user_name[..5].copy_from_slice(b"alice");
-        c.user_display_len = 5;
         c.user_display[..5].copy_from_slice(b"Alice");
-        c.cred_blob_len = 4;
         c.cred_blob[..4].copy_from_slice(b"blob");
-        c.flags |= CRED_FLAG_CRED_BLOB;
         st.add_credential(c).unwrap();
     }
     st.next_seq = 10;
@@ -154,16 +155,18 @@ fn roundtrip_full_state() {
 fn multi_page_snapshot_and_corruption_detection() {
     let mut st = State::fresh();
     for i in 0..MAX_CREDENTIALS as u8 {
-        let mut c = StoredCredential::default();
-        c.cred_id = [i; 32];
-        c.rp_id_hash = [0xAA; 32];
-        c.private_key = [0xBB; 32];
-        c.user_id_len = 64;
-        c.user_id = [i + 1; 64];
-        c.user_name_len = 32;
-        c.user_name = [b'x'; 32];
-        c.user_display_len = 32;
-        c.user_display = [b'y'; 32];
+        let c = StoredCredential {
+            cred_id: [i; 32],
+            rp_id_hash: [0xAA; 32],
+            private_key: [0xBB; 32],
+            user_id_len: 64,
+            user_id: [i + 1; 64],
+            user_name_len: 32,
+            user_name: [b'x'; 32],
+            user_display_len: 32,
+            user_display: [b'y'; 32],
+            ..Default::default()
+        };
         st.add_credential(c).unwrap();
     }
     assert!(st.serialized_len() > 3 * PAGE_SIZE);
@@ -237,21 +240,20 @@ fn randomized_states_roundtrip_through_storage() {
         st.global_sign_count = next(&mut rng);
         let rp_count = (next(&mut rng) % (MAX_MIN_PIN_LENGTH_RP_IDS as u32 + 1)) as usize;
         st.min_pin_length_rp_count = rp_count as u8;
-        for i in 0..rp_count {
-            for b in st.min_pin_length_rp_hashes[i].iter_mut() {
+        for arr in st.min_pin_length_rp_hashes.iter_mut().take(rp_count) {
+            for b in arr.iter_mut() {
                 *b = next(&mut rng) as u8;
             }
         }
         let blob_len = LARGE_BLOB_MIN_LEN
             + (next(&mut rng) % (LARGE_BLOB_MAX_LEN - LARGE_BLOB_MIN_LEN + 1) as u32) as usize;
         st.large_blob_len = blob_len as u16;
-        for i in 0..blob_len {
-            st.large_blob[i] = next(&mut rng) as u8;
+        for b in st.large_blob[..blob_len].iter_mut() {
+            *b = next(&mut rng) as u8;
         }
         let cred_count = (next(&mut rng) % (MAX_CREDENTIALS as u32 + 1)) as usize;
         st.cred_count = cred_count;
-        for i in 0..cred_count {
-            let c = &mut st.creds[i];
+        for c in st.creds[..cred_count].iter_mut() {
             for b in c.cred_id.iter_mut() {
                 *b = next(&mut rng) as u8;
             }

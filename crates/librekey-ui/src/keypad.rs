@@ -146,11 +146,12 @@ impl KeypadScanner {
             return None;
         }
 
-        if let Some(k) = self.current {
-            if !self.long_fired && now_ms.saturating_sub(self.press_start_ms) >= LONG_PRESS_MS {
-                self.long_fired = true;
-                return Some(KeyEvent::LongPressed(k));
-            }
+        if let Some(k) = self.current
+            && !self.long_fired
+            && now_ms.saturating_sub(self.press_start_ms) >= LONG_PRESS_MS
+        {
+            self.long_fired = true;
+            return Some(KeyEvent::LongPressed(k));
         }
         None
     }

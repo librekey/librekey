@@ -94,14 +94,14 @@ fn main() {
         eprintln!("error: use either --style or --themes, not both");
         std::process::exit(2);
     }
-    if let Some(s) = &style {
-        if lookup_theme(s).is_none() {
-            eprintln!(
-                "error: unknown style {s:?}; available: {}",
-                theme_names().join(", ")
-            );
-            std::process::exit(2);
-        }
+    if let Some(s) = &style
+        && lookup_theme(s).is_none()
+    {
+        eprintln!(
+            "error: unknown style {s:?}; available: {}",
+            theme_names().join(", ")
+        );
+        std::process::exit(2);
     }
     let theme_list: Option<Vec<&'static str>> = match &themes_arg {
         None => None,
@@ -160,7 +160,7 @@ fn main() {
 }
 
 fn print_styles() {
-    println!("{:<10} {:<10} {}", "NAME", "LABEL", "DESCRIPTION");
+    println!("{:<10} {:<10} DESCRIPTION", "NAME", "LABEL");
     for t in themes() {
         println!("{:<10} {:<10} {}", t.name, t.label, t.description);
     }

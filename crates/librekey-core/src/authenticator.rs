@@ -817,12 +817,10 @@ impl<S: Storage, P: Platform> Authenticator<S, P> {
                     self.pending.as_ref(),
                     Some(p) if p.origin().matches_host(transport, cid)
                 );
-                if matches {
-                    if let Some(p) = self.pending.take() {
-                        let origin = p.origin();
-                        self.clear_prompt();
-                        self.queue_error(origin, CtapError::KeepaliveCancel.code());
-                    }
+                if matches && let Some(p) = self.pending.take() {
+                    let origin = p.origin();
+                    self.clear_prompt();
+                    self.queue_error(origin, CtapError::KeepaliveCancel.code());
                 }
             }
             hid_cmd::WINK => {

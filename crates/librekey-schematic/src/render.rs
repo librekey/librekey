@@ -208,6 +208,7 @@ impl Renderer {
         Ok(())
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn rect(
         &mut self,
         x: f64,
@@ -284,6 +285,7 @@ impl Renderer {
         );
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn rect_opacity(
         &mut self,
         x: f64,
@@ -345,6 +347,7 @@ impl Renderer {
         );
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn line(
         &mut self,
         x1: f64,

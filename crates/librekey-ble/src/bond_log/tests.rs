@@ -36,7 +36,7 @@ impl BondFlash for FakeFlash {
         let Some(end) = offset.checked_add(data.len()) else {
             return false;
         };
-        if end > self.sector.len() || data.len() % 4 != 0 {
+        if end > self.sector.len() || !data.len().is_multiple_of(4) {
             return false;
         }
         for (dst, &src) in self.sector[offset..end].iter_mut().zip(data) {

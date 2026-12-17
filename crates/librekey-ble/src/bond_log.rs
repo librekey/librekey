@@ -87,7 +87,7 @@ impl Default for BondData {
 impl BondData {
     /// Find a bond index with the same peer identity.
     pub fn find(&self, bond: &BleBond) -> Option<usize> {
-        self.bonds[..self.count.min(MAX_BONDS as u8) as usize]
+        self.bonds[..self.count.min(MAX_BONDS) as usize]
             .iter()
             .position(|b| b.same_identity(bond))
     }
@@ -151,7 +151,7 @@ impl<F: BondFlash> BleBondLog<F> {
             let Some((seq, data)) = decode_record(&buf) else {
                 continue;
             };
-            if best.map_or(true, |(best_seq, _)| seq > best_seq) {
+            if best.is_none_or(|(best_seq, _)| seq > best_seq) {
                 best = Some((seq, data));
             }
         }
@@ -223,8 +223,7 @@ fn encode_record(data: &BondData, seq: u32, out: &mut [u8; RECORD_SIZE]) -> bool
     out[5] = data.count;
     out[8..12].copy_from_slice(&seq.to_le_bytes());
     out[12..28].copy_from_slice(&data.local_irk);
-    for i in 0..data.count as usize {
-        let bond = &data.bonds[i];
+    for (i, bond) in data.bonds[..data.count as usize].iter().enumerate() {
         if bond.address_kind > 1 || bond.security_level > 2 {
             return false;
         }
@@ -272,7 +271,7 @@ fn decode_record(buf: &[u8; RECORD_SIZE]) -> Option<(u32, BondData)> {
         ..Default::default()
     };
     data.count = count as u8;
-    for i in 0..count {
+    for (i, bond_slot) in data.bonds[..count].iter_mut().enumerate() {
         let off = HEADER_SIZE + i * ENTRY_SIZE;
         let address_kind = buf[off + 6];
         let flags = buf[off + 7];
@@ -294,7 +293,7 @@ fn decode_record(buf: &[u8; RECORD_SIZE]) -> Option<(u32, BondData)> {
         } else {
             None
         };
-        data.bonds[i] = BleBond {
+        *bond_slot = BleBond {
             address,
             address_kind,
             ltk,

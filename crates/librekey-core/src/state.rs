@@ -319,13 +319,13 @@ impl State {
             .position(|c| c.cred_id.as_slice() == cred_id)
     }
 
-    pub fn add_credential(&mut self, cred: StoredCredential) -> Result<usize, ()> {
+    pub fn add_credential(&mut self, cred: StoredCredential) -> Option<usize> {
         if self.cred_count >= MAX_CREDENTIALS {
-            return Err(());
+            return None;
         }
         self.creds[self.cred_count] = cred;
         self.cred_count += 1;
-        Ok(self.cred_count - 1)
+        Some(self.cred_count - 1)
     }
 
     pub fn remove_credential(&mut self, index: usize) {
@@ -631,10 +631,10 @@ impl<S: Storage> ByteSink for PageSink<'_, S> {
             self.page[self.fill..self.fill + n].copy_from_slice(&data[..n]);
             self.fill += n;
             data = &data[n..];
-            if self.fill == PAGE_SIZE {
-                if let Err(e) = self.flush() {
-                    self.err = Some(e);
-                }
+            if self.fill == PAGE_SIZE
+                && let Err(e) = self.flush()
+            {
+                self.err = Some(e);
             }
         }
     }

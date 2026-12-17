@@ -11,7 +11,7 @@ fn gatt_split_and_reassemble_across_mtus() {
     }
     for mtu in [23u16, 24, 30, 67, 185, 247, 517] {
         let mut splitter = BleReportSplitter::new(&report, mtu);
-        let expected_chunks = (REPORT_SIZE + (mtu as usize - 3) - 1) / (mtu as usize - 3);
+        let expected_chunks = REPORT_SIZE.div_ceil(mtu as usize - 3);
         assert_eq!(splitter.count(), expected_chunks);
         let mut asm = BleReportAssembler::new();
         let mut out = None;

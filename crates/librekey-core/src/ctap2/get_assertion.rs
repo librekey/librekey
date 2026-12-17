@@ -11,7 +11,7 @@ use crate::error::{CtapError, CtapResult};
 use crate::platform::Platform;
 use crate::state::{
     CRED_PROTECT_MASK, CRED_PROTECT_SHIFT, MAX_CRED_BLOB_LEN, MAX_CRED_ID_LEN, MAX_CREDENTIALS,
-    State, StoredCredential,
+    StoredCredential,
 };
 use crate::storage::Storage;
 
@@ -330,8 +330,7 @@ pub(crate) fn start<S: Storage, P: Platform>(
         }
     } else {
         // Discoverable credentials, newest first.
-        for idx in 0..auth.state.cred_count {
-            let c = &auth.state.creds[idx];
+        for (idx, c) in auth.state.creds[..auth.state.cred_count].iter().enumerate() {
             if c.is_resident() && c.rp_id_hash == rp_id_hash {
                 order[count] = idx as u8;
                 count += 1;
@@ -487,13 +486,14 @@ fn build_next<S: Storage, P: Platform>(
         None
     };
     let cred: StoredCredential = if let Some(s) = stateless {
-        let mut c = StoredCredential::default();
-        c.rp_id_hash = s.rp_id_hash;
-        c.private_key = s.private_key;
-        c.flags = s.flags;
-        c.cred_blob_len = s.cred_blob_len;
-        c.cred_blob = s.cred_blob;
-        c
+        StoredCredential {
+            rp_id_hash: s.rp_id_hash,
+            private_key: s.private_key,
+            flags: s.flags,
+            cred_blob_len: s.cred_blob_len,
+            cred_blob: s.cred_blob,
+            ..Default::default()
+        }
     } else {
         auth.state.creds[idx]
     };
@@ -725,13 +725,4 @@ fn hmac_secret_response(
     crypto::aes256_cbc_encrypt_zero_iv(&enc_key, &mut out[..out_len])
         .map_err(|_| CtapError::Processing)?;
     Ok(out_len)
-}
-
-/// Used by tests: count discoverable credentials for an RP hash.
-#[allow(dead_code)]
-pub(crate) fn count_for_rp(state: &State, rp_id_hash: &[u8; 32]) -> usize {
-    state.creds[..state.cred_count]
-        .iter()
-        .filter(|c| c.is_resident() && &c.rp_id_hash == rp_id_hash)
-        .count()
 }

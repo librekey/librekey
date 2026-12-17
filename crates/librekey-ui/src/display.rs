@@ -426,7 +426,7 @@ pub fn render_menu(fb: &mut DisplayBuffer, menu: &Menu, lang: Lang) {
     for i in 0..menu.item_count() {
         let y = 12 + i as i32 * 12;
         let item = crate::i18n::menu_item(lang, i);
-        if i as u8 == menu.index() {
+        if i == menu.index() {
             fb.draw_str(2, y, ">", 1);
         }
         fb.draw_str(12, y, item, 1);

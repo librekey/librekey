@@ -545,25 +545,26 @@ pub(crate) fn finish<S: Storage, P: Platform>(
     if pm.rk {
         // Persist the discoverable credential before telling the platform
         // about it.
-        let mut cred = StoredCredential::default();
-        cred.cred_id = pm.cred_id;
-        cred.rp_id_hash = pm.rp_id_hash;
-        cred.private_key = pm.private_key;
-        cred.sign_count = 0;
-        cred.seq = auth.state.next_seq;
-        cred.flags = cred_flags;
-        cred.cred_blob_len = if blob_ok { pm.cred_blob_len } else { 0 };
-        cred.cred_blob = pm.cred_blob;
-        cred.user_id_len = pm.user_id_len;
-        cred.user_id = pm.user_id;
-        cred.user_name_len = pm.user_name_len;
-        cred.user_name = pm.user_name;
-        cred.user_display_len = pm.user_display_len;
-        cred.user_display = pm.user_display;
+        let cred = StoredCredential {
+            cred_id: pm.cred_id,
+            rp_id_hash: pm.rp_id_hash,
+            private_key: pm.private_key,
+            sign_count: 0,
+            seq: auth.state.next_seq,
+            flags: cred_flags,
+            cred_blob_len: if blob_ok { pm.cred_blob_len } else { 0 },
+            cred_blob: pm.cred_blob,
+            user_id_len: pm.user_id_len,
+            user_id: pm.user_id,
+            user_name_len: pm.user_name_len,
+            user_name: pm.user_name,
+            user_display_len: pm.user_display_len,
+            user_display: pm.user_display,
+        };
 
         auth.state
             .add_credential(cred)
-            .map_err(|_| CtapError::KeyStoreFull)?;
+            .ok_or(CtapError::KeyStoreFull)?;
         let next_seq = auth.state.next_seq.wrapping_add(1);
         auth.commit_state_changes(&mut |s| s.next_seq = next_seq)?;
     } else if key_new {

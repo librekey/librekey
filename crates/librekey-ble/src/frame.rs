@@ -308,11 +308,11 @@ impl AckTracker {
     /// Receive a NAK for `seq`: schedule an immediate retransmit.
     pub fn on_nak(&mut self, seq: u16, now_ms: u64) {
         self.note_rx(now_ms);
-        if let Some((s, sent_at, retries)) = self.outstanding.as_mut() {
-            if *s == seq {
-                *retries = retries.saturating_add(1);
-                *sent_at = now_ms.saturating_sub(RETRY_INTERVAL_MS);
-            }
+        if let Some((s, sent_at, retries)) = self.outstanding.as_mut()
+            && *s == seq
+        {
+            *retries = retries.saturating_add(1);
+            *sent_at = now_ms.saturating_sub(RETRY_INTERVAL_MS);
         }
     }
 
@@ -336,17 +336,17 @@ impl AckTracker {
         if !self.alive {
             return None;
         }
-        if let Some((_seq, sent_at, retries)) = self.outstanding.as_mut() {
-            if now_ms.saturating_sub(*sent_at) >= RETRY_INTERVAL_MS {
-                if *retries >= MAX_RETRIES {
-                    self.outstanding = None;
-                    self.alive = false;
-                    return Some(AckEvent::Failed);
-                }
-                *retries += 1;
-                *sent_at = now_ms;
-                return Some(AckEvent::Retransmit);
+        if let Some((_seq, sent_at, retries)) = self.outstanding.as_mut()
+            && now_ms.saturating_sub(*sent_at) >= RETRY_INTERVAL_MS
+        {
+            if *retries >= MAX_RETRIES {
+                self.outstanding = None;
+                self.alive = false;
+                return Some(AckEvent::Failed);
             }
+            *retries += 1;
+            *sent_at = now_ms;
+            return Some(AckEvent::Retransmit);
         }
         None
     }

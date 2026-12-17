@@ -7,6 +7,7 @@ pub trait Display {
     /// Push `fb` to the panel. Returns `Err(())` when the bus/panel failed;
     /// the caller retries later. Implementations should skip unchanged pages
     /// so a partial redraw is cheap.
+    #[allow(clippy::result_unit_err)] // Minimal no_std error type: any bus failure is retried.
     fn flush(&mut self, fb: &DisplayBuffer) -> Result<(), ()>;
 }
 
@@ -14,6 +15,7 @@ pub trait Display {
 pub struct NullDisplay;
 
 impl Display for NullDisplay {
+    #[allow(clippy::result_unit_err)]
     fn flush(&mut self, _fb: &DisplayBuffer) -> Result<(), ()> {
         Ok(())
     }

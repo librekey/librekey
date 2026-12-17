@@ -57,7 +57,6 @@
 //! }
 //! ```
 
-#[allow(dead_code)]
 mod kdl_tree;
 
 use std::collections::BTreeMap;
@@ -427,7 +426,7 @@ fn check_children(node: &KNode, context: &str, allowed: &[&str]) -> Result<(), E
 
 fn parse_board_node(node: &KNode) -> Result<BoardConfig, Error> {
     if !node.props.is_empty() {
-        return Err(Error::new(format!("board: does not take properties")));
+        return Err(Error::new("board: does not take properties".to_string()));
     }
     if node.args.len() != 1 {
         return Err(Error::new("board: expects one string id argument"));
@@ -1178,9 +1177,9 @@ pub fn generate_rust(b: &BoardConfig) -> Result<String, Error> {
 
     out.push_str("pub const BOARD_INFO: BoardInfo = BoardInfo {\n");
     out.push_str("    name: BOARD_NAME,\n");
-    out.push_str(&format!(
-        "    chip: ChipInfo {{ name: CHIP_NAME, hardware_rng: true, flash_bytes: FLASH_BYTES }},\n"
-    ));
+    out.push_str(
+        "    chip: ChipInfo { name: CHIP_NAME, hardware_rng: true, flash_bytes: FLASH_BYTES },\n",
+    );
     out.push_str(&format!(
         "    transports: Transports {{ usb_hid: {}, ble: {} }},\n",
         b.transports.usb_hid, b.transports.ble

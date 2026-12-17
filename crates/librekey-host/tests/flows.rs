@@ -1901,7 +1901,7 @@ fn stateless_credentials_lift_slot_limit_and_detect_tampering() {
     let info = Value::parse(&va.get_info().unwrap());
     assert_eq!(info.at(0x13).as_u64(), Some(MAX_CREDENTIALS as u64));
     assert!((MAX_CRED_ID_LEN as u64) >= WRAPPED_CRED_ID_LEN as u64);
-    assert!(MAX_STATE_LEN <= 4096);
+    const { assert!(MAX_STATE_LEN <= 4096) };
 
     // Every stateless credential asserts and round-trips its credBlob.
     for (i, c) in creds.iter().enumerate() {

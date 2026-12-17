@@ -24,7 +24,7 @@ fn keys(e: &mut PinEntry, s: &str) -> (PinAction, bool) {
         };
         last = e.handle_key(k, false, 8);
     }
-    (last, e.len() > 0)
+    (last, !e.is_empty())
 }
 
 #[test]

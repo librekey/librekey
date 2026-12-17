@@ -247,7 +247,7 @@ fn decode_hot_page(page: &[u8; FLASH_PAGE_SIZE]) -> Option<[u8; HOT_DATA_LEN]> {
 /// CH32V203 flash erased state reads back as 0xE339_E339 per word (and some
 /// parts/versions read 0xFF); accept both when deciding if a page is free.
 fn is_erased(page: &[u8; FLASH_PAGE_SIZE]) -> bool {
-    page.chunks_exact(4).all(|w| {
+    page.as_chunks::<4>().0.iter().all(|w| {
         let v = u32::from_le_bytes([w[0], w[1], w[2], w[3]]);
         v == 0xFFFF_FFFF || v == 0xE339_E339
     })
@@ -615,10 +615,10 @@ impl<F: PageFlash> Storage for FlashStore<F> {
         // Erase the active snapshot's bank first so an interrupted wipe cannot
         // leave the old snapshot looking valid; then clear both banks.
         let mut first_err: Option<StorageError> = None;
-        if let Some(a) = self.active.take() {
-            if let Err(e) = self.erase_bank(a.bank) {
-                first_err.get_or_insert(e);
-            }
+        if let Some(a) = self.active.take()
+            && let Err(e) = self.erase_bank(a.bank)
+        {
+            first_err.get_or_insert(e);
         }
         for bank in 0..BANKS {
             if let Err(e) = self.erase_bank(bank) {

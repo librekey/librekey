@@ -34,7 +34,7 @@ impl<'a> BleReportSplitter<'a> {
     /// Number of GATT writes needed for this report at the given MTU.
     pub fn count(&self) -> usize {
         let n = REPORT_SIZE - self.offset;
-        (n + self.chunk - 1) / self.chunk
+        n.div_ceil(self.chunk)
     }
 
     /// Next chunk, or `None` when the whole report has been emitted.

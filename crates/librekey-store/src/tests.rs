@@ -14,7 +14,7 @@ struct FakeFlash {
 impl FakeFlash {
     fn new() -> Self {
         let mut erased = [0u8; FLASH_PAGE_SIZE];
-        for chunk in erased.chunks_exact_mut(4) {
+        for chunk in erased.as_chunks_mut::<4>().0 {
             chunk.copy_from_slice(&0xE339_E339u32.to_le_bytes());
         }
         Self {
@@ -55,7 +55,7 @@ impl PageFlash for FakeFlash {
     fn erase(&mut self, offset: usize) -> Result<(), StorageError> {
         assert_eq!(offset % FLASH_PAGE_SIZE, 0);
         let mut erased = [0u8; FLASH_PAGE_SIZE];
-        for chunk in erased.chunks_exact_mut(4) {
+        for chunk in erased.as_chunks_mut::<4>().0 {
             chunk.copy_from_slice(&0xE339_E339u32.to_le_bytes());
         }
         self.pages[offset / FLASH_PAGE_SIZE] = erased;
@@ -100,7 +100,7 @@ fn reboot<F: PageFlash>(flash: F) -> FlashStore<F> {
 fn empty_store_reads_nothing() {
     let mut s = FlashStore::new(FakeFlash::new());
     assert_eq!(s.capacity(), STORE_CAPACITY);
-    assert!(STORE_CAPACITY >= librekey_core::state::MAX_STATE_LEN);
+    const { assert!(STORE_CAPACITY >= librekey_core::state::MAX_STATE_LEN) };
     assert_eq!(s.state_len(), 0);
     let mut buf = [0u8; 16];
     assert_eq!(s.read_state(0, &mut buf).unwrap(), 0);

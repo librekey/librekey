@@ -7,8 +7,9 @@
 //! Fusion Pixel Font (12px, zh_hans); see `docs/ch32v203.md`.
 
 /// UI language.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Lang {
+    #[default]
     En,
     Zh,
 }
@@ -23,12 +24,6 @@ impl Lang {
         } else {
             self
         }
-    }
-}
-
-impl Default for Lang {
-    fn default() -> Self {
-        Lang::En
     }
 }
 

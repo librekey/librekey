@@ -26,13 +26,6 @@ impl Value {
             _ => None,
         }
     }
-
-    pub fn as_bool(&self) -> Option<bool> {
-        match self {
-            Value::Bool(b) => Some(*b),
-            _ => None,
-        }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -50,18 +43,6 @@ impl KNode {
 
     pub fn arg_str(&self, index: usize) -> Option<&str> {
         self.args.get(index).and_then(Value::as_str)
-    }
-
-    pub fn prop(&self, key: &str) -> Option<&Value> {
-        self.props.iter().find(|(k, _)| k == key).map(|(_, v)| v)
-    }
-
-    pub fn child(&self, name: &str) -> Option<&KNode> {
-        self.children.iter().find(|n| n.name == name)
-    }
-
-    pub fn children_named<'a>(&'a self, name: &'a str) -> impl Iterator<Item = &'a KNode> + 'a {
-        self.children.iter().filter(move |n| n.name == name)
     }
 }
 
