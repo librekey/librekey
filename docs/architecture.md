@@ -131,13 +131,17 @@ wiring, not new logic:
 * `Board` trait: `type Storage`, `type Platform`, `info() -> &'static
   BoardInfo`, `into_router() -> (Storage, Platform)`.
 
-Concrete boards (`boards/*`) only wire pins and drivers. The ESP32 family
+Concrete boards (`boards/*`) only wire pins and drivers. Every board crate now
 decouples chip and board with KDL v2 profiles (`boards/*.kdl`) parsed by
 `crates/librekey-board-config`: a chip feature selects the MCU, an optional
 `board-*` feature selects the profile (defaults: `luatos-core-esp32c3` for C3,
-`<chip>-devkit` otherwise), `boards/esp32-devkit/build.rs` generates
-`board_gen.rs` (`BOARD_INFO`, flash mode, banner, pin macros), and the
-`justfile`/`scripts/package.sh`/host tools query the same files via the CLI.
+`<chip>-devkit` otherwise for ESP32, `ch32v203-ref` / `stm32f411-blackpill` /
+`rp2040-pico` for the USB boards), each board's `build.rs` generates
+`board_gen.rs` (`BOARD_INFO`, flash/pairing/storage constants, banner, pin-wiring
+macros), and the `justfile`/`scripts/package.sh`/host tools query the same
+files via the CLI. USB boards also share `crates/librekey-usb`
+(`UsbIdentity`, `TransportBuffers`, `run_ctaphid`), so the three firmwares only
+supply pins, drivers and the post-init hook.
 
 | Board crate | Chip crate | Wires | Board platform | Firmware |
 | --- | --- | --- | --- | --- |

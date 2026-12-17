@@ -6,11 +6,16 @@ license.workspace = true
 description = "LibreKey board: Raspberry Pi Pico (RP2040, credential store in last 2 sectors of QSPI flash, UID-seeded entropy, GPIO15 confirm button, GPIO25 LED, USB device)"
 
 [features]
-default = ["rp2040"]
+default = ["rp2040", "board-rp2040-pico"]
 rp2040 = [
   "librekey-rp/rp2040",
   "embassy-rp/rp2040",
 ]
+
+board-rp2040-pico = []
+
+[build-dependencies]
+librekey-board-config = { workspace = true }
 
 [dependencies]
 librekey-board = { workspace = true }

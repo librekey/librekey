@@ -64,7 +64,11 @@ crates/
                      headless Chrome (official `kdl` crate); renders docs/schematics
   librekey-board-config/ Host+CLI crate: parses/validates KDL board profiles
                      (boards/*.kdl), queries fields for scripts/host tools and
-                     generates Rust constants/macros for the ESP32 board crate
+                     generates Rust constants/macros for every board crate
+                     (ESP32 and the CH32V203/STM32F411/RP2040 USB boards)
+  librekey-usb/      Shared USB CTAPHID stack (embassy-usb): UsbIdentity,
+                     TransportBuffers and run_ctaphid() used by the
+                     CH32V203 / STM32F411 / RP2040 firmwares
 chips/
   ch32v203/          CH32V203 chip layer: flash store shim (re-exports
                      librekey-store) and hardware bindings (ch32-hal flash,
@@ -88,7 +92,8 @@ boards/
   ch32v203-ref/      CH32V203 reference board: Ch32v203RefPins/Board wiring
                      flash store, ADC-jitter entropy, 4x3 keypad PC0..PC6,
                      buttons PA0/PA2, SSD1306 OLED I2C1 PB8/PB9, LED PC13 and
-                     a KeypadOledPlatform (onboard PIN, settings menu)
+                     a KeypadOledPlatform (onboard PIN, settings menu);
+                     BOARD_INFO/pin macros generated from boards/ch32v203-ref.kdl
   esp32-devkit/      ESP32 RISC-V board crate (chip features + `board-*`
                      profile features): build.rs generates BOARD_INFO/
                      BOARD_FLASH_MODE/READY_BANNER and pin macros from the
@@ -98,9 +103,11 @@ boards/
                      C3 profile is luatos-core-esp32c3: DIO flash, USB + UART0
                      GPIO21/20, D4/D5 LEDs)
   stm32f411-blackpill/ STM32F411CEU6 Black Pill: FlashStore in sectors 5–7,
-                     UID+jitter DRBG, KEY button PA0, LED PC13, ButtonPlatform
+                     UID+jitter DRBG, KEY button PA0, LED PC13, ButtonPlatform;
+                     BOARD_INFO/pin macros generated from its KDL profile
   rp2040-pico/       Raspberry Pi Pico: FlashStore in top 12 KiB, flash-UID
-                     DRBG, confirm GPIO15, LED GPIO25, ButtonPlatform
+                     DRBG, confirm GPIO15, LED GPIO25, ButtonPlatform;
+                     BOARD_INFO/pin macros generated from its KDL profile
 firmware/
   ch32v203/          Bare-metal firmware: embassy-executor + embassy-usb HID,
                      5 ms/event loop; all pins/UI live in the board crate

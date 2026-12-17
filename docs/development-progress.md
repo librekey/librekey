@@ -369,3 +369,11 @@ just package            # 打包 9 个 ELF + 文档
 * **体积预算**：CH32V203 release 代码区 123242 B / 123392 B（余量 150 B；清理前基线 123384 B，净减 142 B）；新增 `scripts/check_ch32_size.py`、`just check-size`，CI 在 CH32 固件任务中校验。
 * **CI 门禁**：host job 增加 `cargo fmt --all -- --check`、宿主 crate `cargo clippy ... -- -D warnings`、`librekey-board-config check`；固件矩阵从 4 个扩展到 9 个（CH32V203、STM32F411、RP2040、ESP32-C2/C3/C5/C6/C61/H2）；`README.md`、`docs/roadmap.md`、`docs/security-limitations.md` 同步 BLE 绑定持久化 / RPA / Just Works、C3 烧录进展与签名计数现状。
 * **验证**：`cargo test --workspace --offline --exclude librekey-fw-esp32`（177 项通过）；CH32V203、STM32F411、RP2040 与 ESP32 六款 release 固件构建通过。
+
+
+## USB 初始化合并与 KDL 板型推广（2026-12-17）
+
+* **共享 USB 栈 `librekey-usb`**：新增 crate 封装 `embassy-usb` 的 CTAPHID 设备初始化与主循环（`UsbIdentity`、`TransportBuffers`、`run_ctaphid(driver, identity, buffers, router, after_event)`），统一 HID 报告描述符（`librekey_core::usb::HID_REPORT_DESCRIPTOR`）、poll 间隔 1 ms、报文通道与 5 ms tick/on_report 调度；CH32V203 / STM32F411 / RP2040 固件的 `main.rs` 只保留引脚、驱动、身份信息与初始化后钩子，USB 相关代码合并到单一实现。`UiPlatform` 增加默认空实现 `set_time()`，UI 板级平台覆写以驱动屏幕超时。
+* **KDL 板型推广**：`crates/librekey-board-config` 支持 `ch32v203` / `stm32f411` / `rp2040` 芯片与命名引脚（`Pin::Gpio(u8)` / `Pin::Named(String)`，如 `PA0`、`GPIO15`），支持多个 `button` 节点、`keypad { rows; cols }`、`i2c-display { bus; scl; sda }`、`entropy { noise }` 以及 USB-only 板型（`bond-bytes 0`、`pairing io "none"`、禁止 console）；校验引脚风格（ESP32 数字 / RP `GPIOx` / CH32·STM32 `Pxy`）、必需按键（confirm，CH32 另需 cancel）、恰好一个 status LED、外设与 keypad/i2c-display/entropy 一致性及全引脚冲突。ESP32 生成内容保持兼容；USB 板型生成 `BOARD_CONFIRM_ACTIVE_LOW` / `BOARD_LED_ACTIVE_HIGH` / `BOARD_CANCEL_ACTIVE_LOW` / keypad 行列常量与导出的引脚宏（`board_flash_pin!`、`board_confirm_pin!`、`board_cancel_pin!`、`board_led_pin!`，CH32 另有 `board_adc_pin!`、`board_noise_pin!`、`board_keypad_pins!`、`board_oled_pins!`）。
+* **新增板型与板级接入**：`boards/ch32v203-ref.kdl`、`boards/stm32f411-blackpill.kdl`、`boards/rp2040-pico.kdl`（现共 10 个 profile）；三个板级 crate 新增 `build.rs`、`board-*` feature 并移除手写 `BOARD_NAME` / `BOARD_INFO`，改为 `include!(OUT_DIR/board_gen.rs)`；三个固件 `main.rs` 改用生成宏装配 `Pins`。
+* **验证**：`librekey-board-config` 9 项单测（新增 CH32 宏生成、引脚风格/USB 板 console 校验、三款 USB 板默认 profile）；宿主 workspace 测试全部通过、CI 范围 clippy（新增 `librekey-usb`）`-D warnings` 0 警告；CH32V203 / STM32F411 / RP2040 与 ESP32 六款 release 固件构建通过；CH32V203 体积 123220 / 123392 B（余 172 B）。

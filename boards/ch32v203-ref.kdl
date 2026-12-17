@@ -1,0 +1,63 @@
+// LibreKey CH32V203RBT6 reference board: USB HID, 4x3 keypad, SSD1306 OLED.
+// ADC noise pin PA1 seeds the DRBG together with the factory UID.
+schema-version 1
+
+board "ch32v203-ref" {
+    name "LibreKey CH32V203 reference board"
+    chip "ch32v203"
+    target "riscv32imc-unknown-none-elf"
+
+    flash {
+        size "128kb"
+    }
+
+    transports {
+        usb-hid
+    }
+
+    button "confirm" {
+        pin "PA0"
+        active "high"
+    }
+    button "cancel" {
+        pin "PA2"
+        active "high"
+    }
+
+    led "status" {
+        pin "PC13"
+        active "low"
+        role "status"
+    }
+
+    keypad {
+        rows "PC0" "PC1" "PC2" "PC3"
+        cols "PC4" "PC5" "PC6"
+    }
+
+    i2c-display {
+        bus "i2c1"
+        scl "PB8"
+        sda "PB9"
+    }
+
+    entropy {
+        noise "PA1"
+    }
+
+    peripherals {
+        display "mono128x64"
+        keypad #true
+        fingerprint #false
+    }
+
+    storage {
+        partition "internal"
+        credential-bytes 7680
+        bond-bytes 0
+    }
+
+    pairing {
+        io "none"
+    }
+}

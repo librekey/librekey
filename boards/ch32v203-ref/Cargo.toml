@@ -6,9 +6,14 @@ license.workspace = true
 description = "LibreKey board: CH32V203RBT6 reference board (flash store, 4x3 keypad, SSD1306 OLED, buttons, LED)"
 
 [features]
-default = ["ch32v203rbt6"]
+default = ["ch32v203rbt6", "board-ch32v203-ref"]
 ch32v203rbt6 = ["librekey-ch32v203/ch32v203rbt6", "ch32-hal/ch32v203rbt6"]
 ch32v203c8t6 = ["librekey-ch32v203/ch32v203c8t6", "ch32-hal/ch32v203c8t6"]
+
+board-ch32v203-ref = []
+
+[build-dependencies]
+librekey-board-config = { workspace = true }
 
 [dependencies]
 librekey-board = { workspace = true, default-features = false }

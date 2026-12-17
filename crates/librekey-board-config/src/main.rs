@@ -24,9 +24,10 @@ FIELDS:
     id, name, chip, chip-name, target, feature, flash.size, flash.mode,
     flash.has-uart-bridge, console.usb.dp, console.usb.dm,
     console.uart0.tx, console.uart0.rx, console.uart0.baud,
-    button.boot.pin, button.boot.active, leds.count, led.heartbeat.pin,
-    led.ble-status.pin, storage.partition, storage.credential-bytes,
-    storage.bond-bytes, pairing.io, transports.ble, transports.usb-hid";
+    button.<name>.pin, button.<name>.active, leds.count, led.<role>.pin
+    (e.g. led.status.pin, led.heartbeat.pin, led.ble-status.pin),
+    storage.partition, storage.credential-bytes, storage.bond-bytes,
+    pairing.io, transports.ble, transports.usb-hid";
 
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();

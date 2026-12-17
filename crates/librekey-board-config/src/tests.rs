@@ -124,3 +124,117 @@ fn default_board_selection() {
     let b = select_profile(&dir, "esp32c6", &[]).unwrap();
     assert_eq!(b.id, "esp32c6-devkit");
 }
+
+const CH32_SAMPLE: &str = r#"
+schema-version 1
+
+board "ch32v203-ref" {
+name "LibreKey CH32V203 reference board"
+chip "ch32v203"
+target "riscv32imc-unknown-none-elf"
+flash {
+    size "128kb"
+}
+transports {
+    usb-hid
+}
+button "confirm" {
+    pin "PA0"
+    active "high"
+}
+button "cancel" {
+    pin "PA2"
+    active "high"
+}
+led "status" {
+    pin "PC13"
+    active "low"
+    role "status"
+}
+keypad {
+    rows "PC0" "PC1" "PC2" "PC3"
+    cols "PC4" "PC5" "PC6"
+}
+i2c-display {
+    bus "i2c1"
+    scl "PB8"
+    sda "PB9"
+}
+entropy {
+    noise "PA1"
+}
+peripherals {
+    display "mono128x64"
+    keypad #true
+    fingerprint #false
+}
+storage {
+    partition "internal"
+    credential-bytes 7680
+    bond-bytes 0
+}
+pairing {
+    io "none"
+}
+}
+"#;
+
+#[test]
+fn generates_ch32_board_macros() {
+    let b = parse_profile(CH32_SAMPLE).unwrap();
+    assert_eq!(b.buttons.len(), 2);
+    assert_eq!(b.button("confirm").unwrap().pin.field_string(), "PA0");
+    let code = generate_rust(&b).unwrap();
+    assert!(code.contains("macro_rules! board_confirm_pin {\n    ($p:expr) => { $p.PA0 };"));
+    assert!(code.contains("macro_rules! board_cancel_pin {\n    ($p:expr) => { $p.PA2 };"));
+    assert!(code.contains("macro_rules! board_led_pin {\n    ($p:expr) => { $p.PC13 };"));
+    assert!(code.contains(
+        "macro_rules! board_keypad_pins {\n    ($p:expr) => { ($p.PC0, $p.PC1, $p.PC2, $p.PC3, $p.PC4, $p.PC5, $p.PC6) };"
+    ));
+    assert!(code.contains(
+        "macro_rules! board_oled_pins {\n    ($p:expr) => { ($p.I2C1, $p.PB8, $p.PB9) };"
+    ));
+    assert!(code.contains("macro_rules! board_noise_pin {\n    ($p:expr) => { $p.PA1 };"));
+    assert!(code.contains("macro_rules! board_adc_pin {\n    ($p:expr) => { $p.ADC1 };"));
+    assert!(code.contains("hardware_rng: false"));
+    assert!(code.contains("DisplayKind::Mono128x64"));
+    assert!(code.contains("capacity: 7680"));
+    assert_eq!(field_value(&b, "button.confirm.pin").unwrap(), "PA0");
+    assert_eq!(field_value(&b, "button.cancel.active").unwrap(), "high");
+    assert_eq!(field_value(&b, "led.status.pin").unwrap(), "PC13");
+    assert!(field_value(&b, "button.missing.pin").is_err());
+}
+
+#[test]
+fn rejects_pin_style_and_console_on_usb_board() {
+    let bad = CH32_SAMPLE.replace("pin \"PA0\"", "pin \"GPIO0\"");
+    let err = parse_profile(&bad).unwrap_err().to_string();
+    assert!(
+        err.contains("confirm pin") && err.contains("port pin"),
+        "{err}"
+    );
+
+    let with_console = CH32_SAMPLE.replace(
+        "transports {\n    usb-hid\n}",
+        "transports {\n    usb-hid\n}\nconsole {\n    usb-serial-jtag {\n        dp \"PA11\"\n        dm \"PA12\"\n    }\n}",
+    );
+    let err = parse_profile(&with_console).unwrap_err().to_string();
+    assert!(err.contains("console"), "{err}");
+}
+
+#[test]
+fn usb_board_default_selection() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../boards");
+    assert_eq!(
+        select_profile(&dir, "ch32v203", &[]).unwrap().id,
+        "ch32v203-ref"
+    );
+    assert_eq!(
+        select_profile(&dir, "stm32f411", &[]).unwrap().id,
+        "stm32f411-blackpill"
+    );
+    assert_eq!(
+        select_profile(&dir, "rp2040", &[]).unwrap().id,
+        "rp2040-pico"
+    );
+}

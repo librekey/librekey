@@ -26,7 +26,10 @@ use embassy_stm32::peripherals::USB_OTG_FS;
 use embassy_stm32::rcc::{Pll, PllMul, PllPDiv, PllPreDiv, PllQDiv, PllSource, Sysclk};
 use embassy_stm32::usb;
 use librekey_board::Led;
-use librekey_board_stm32f411_blackpill::{Stm32f411BlackPillBoard, Stm32f411BlackPillPins};
+use librekey_board_stm32f411_blackpill::{
+    Stm32f411BlackPillBoard, Stm32f411BlackPillPins, board_confirm_pin, board_flash_pin,
+    board_led_pin,
+};
 use librekey_core::authenticator::Activity;
 use librekey_core::router::Router;
 use librekey_stm32f4::hw::usb as usb_ident;
@@ -56,9 +59,9 @@ async fn main(_spawner: Spawner) {
 
     // --- board: flash store (sectors 6/7) + entropy + KEY button + LED -----
     let board = Stm32f411BlackPillBoard::new(Stm32f411BlackPillPins {
-        flash: p.FLASH,
-        confirm: p.PA0,
-        led: p.PC13,
+        flash: board_flash_pin!(p),
+        confirm: board_confirm_pin!(p),
+        led: board_led_pin!(p),
     });
     let librekey_board_stm32f411_blackpill::BoardParts {
         storage,

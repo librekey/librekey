@@ -6,11 +6,16 @@ license.workspace = true
 description = "LibreKey board: STM32F411CEU6 Black Pill (flash store in sectors 6/7, TRNG, KEY button, PC13 LED, USB OTG FS)"
 
 [features]
-default = ["stm32f411ce"]
+default = ["stm32f411ce", "board-stm32f411-blackpill"]
 stm32f411ce = [
   "librekey-stm32f4/stm32f411ce",
   "embassy-stm32/stm32f411ce",
 ]
+
+board-stm32f411-blackpill = []
+
+[build-dependencies]
+librekey-board-config = { workspace = true }
 
 [dependencies]
 librekey-board = { workspace = true }

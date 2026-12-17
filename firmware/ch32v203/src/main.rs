@@ -28,7 +28,10 @@ use ch32_hal::bind_interrupts;
 use ch32_hal::usbd::Driver;
 use embassy_executor::Spawner;
 use librekey_board::{Board, MsgTag};
-use librekey_board_ch32v203_ref::{Ch32v203RefBoard, Ch32v203RefPins};
+use librekey_board_ch32v203_ref::{
+    Ch32v203RefBoard, Ch32v203RefPins, board_adc_pin, board_cancel_pin, board_confirm_pin,
+    board_flash_pin, board_keypad_pins, board_led_pin, board_noise_pin, board_oled_pins,
+};
 use librekey_ch32v203::hw::usb as usb_ident;
 use librekey_core::authenticator::Activity;
 use librekey_core::error::CtapError;
@@ -62,14 +65,14 @@ async fn main(_spawner: Spawner) {
     // The board owns FLASH, ADC1/PA1, the keypad, buttons, I2C1 OLED and LED;
     // USB (USBD, PA11/PA12) stays with the transport below.
     let board = Ch32v203RefBoard::new(Ch32v203RefPins {
-        flash: p.FLASH,
-        adc: p.ADC1,
-        noise: p.PA1,
-        keypad: (p.PC0, p.PC1, p.PC2, p.PC3, p.PC4, p.PC5, p.PC6),
-        confirm: p.PA0,
-        cancel: p.PA2,
-        oled: (p.I2C1, p.PB8, p.PB9),
-        led: p.PC13,
+        flash: board_flash_pin!(p),
+        adc: board_adc_pin!(p),
+        noise: board_noise_pin!(p),
+        keypad: board_keypad_pins!(p),
+        confirm: board_confirm_pin!(p),
+        cancel: board_cancel_pin!(p),
+        oled: board_oled_pins!(p),
+        led: board_led_pin!(p),
     });
     let _ = board.info();
 

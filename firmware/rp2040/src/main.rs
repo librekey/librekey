@@ -23,7 +23,9 @@
 use cortex_m_rt as _;
 use embassy_executor::Spawner;
 use librekey_board::Led;
-use librekey_board_rp2040_pico::{BoardParts, Rp2040PicoBoard, Rp2040PicoPins};
+use librekey_board_rp2040_pico::{
+    BoardParts, Rp2040PicoBoard, Rp2040PicoPins, board_confirm_pin, board_flash_pin, board_led_pin,
+};
 use librekey_core::authenticator::Activity;
 use librekey_core::router::Router;
 use librekey_rp::hw::usb as usb_ident;
@@ -40,9 +42,9 @@ async fn main(_spawner: Spawner) {
 
     // --- board: QSPI flash store (last 12 KiB) + entropy + button + LED ---
     let board = Rp2040PicoBoard::new(Rp2040PicoPins {
-        flash: p.FLASH,
-        confirm: p.PIN_15,
-        led: p.PIN_25,
+        flash: board_flash_pin!(p),
+        confirm: board_confirm_pin!(p),
+        led: board_led_pin!(p),
     });
     let BoardParts {
         storage,

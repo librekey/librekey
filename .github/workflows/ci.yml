@@ -24,6 +24,7 @@ jobs:
           cargo clippy
           -p librekey-core -p librekey-host -p librekey-ble -p librekey-ui
           -p librekey-store -p librekey-board -p librekey-schematic -p librekey-board-config
+          -p librekey-usb
           --all-targets -- -D warnings
       - name: Validate KDL board profiles
         run: cargo run --quiet -p librekey-board-config -- check

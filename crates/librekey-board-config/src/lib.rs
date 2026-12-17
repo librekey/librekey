@@ -60,6 +60,7 @@
 mod kdl_tree;
 
 use std::collections::BTreeMap;
+use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -69,42 +70,122 @@ use kdl_tree::{KNode, Value};
 pub const SCHEMA_VERSION: i128 = 1;
 pub const BOARD_FILE_EXT: &str = "kdl";
 pub const CHIPS: &[&str] = &[
-    "esp32c2", "esp32c3", "esp32c5", "esp32c6", "esp32c61", "esp32h2",
+    "esp32c2",
+    "esp32c3",
+    "esp32c5",
+    "esp32c6",
+    "esp32c61",
+    "esp32h2",
+    "ch32v203",
+    "stm32f411",
+    "rp2040",
 ];
 
-/// Supported pairing IO capabilities (SMP).
-pub const PAIRING_IO: &[&str] = &["just-works", "passkey", "numeric-comparison"];
+/// Chips with a hardware true random number generator.
+pub fn chip_has_hardware_rng(chip: &str) -> bool {
+    chip.starts_with("esp32")
+}
+
+/// Supported pairing IO capabilities (SMP); `none` marks USB-only boards.
+pub const PAIRING_IO: &[&str] = &["just-works", "passkey", "numeric-comparison", "none"];
 /// Supported flash modes (`default` leaves espflash's default untouched).
 pub const FLASH_MODES: &[&str] = &["default", "dio", "qio", "qout", "dout"];
 /// Supported display values in `peripherals`.
 pub const DISPLAY_KINDS: &[&str] = &["none", "mono128x64"];
 
+/// A board pin: either an ESP32 GPIO number (`pin 9`) or a named MCU pin
+/// (`pin "PA0"`, `pin "GPIO15"`).
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Pin {
+    Gpio(u8),
+    Named(String),
+}
+
+impl Pin {
+    /// Human-readable label used in validation errors (`GPIO9`, `PA0`).
+    pub fn label(&self) -> String {
+        match self {
+            Pin::Gpio(n) => format!("GPIO{n}"),
+            Pin::Named(s) => s.clone(),
+        }
+    }
+
+    /// Raw field value for the `field` CLI (`9` or `PA0`).
+    pub fn field_string(&self) -> String {
+        match self {
+            Pin::Gpio(n) => n.to_string(),
+            Pin::Named(s) => s.clone(),
+        }
+    }
+
+    /// embassy peripheral identifier used in generated pin macros.
+    pub fn peripheral(&self) -> String {
+        match self {
+            Pin::Gpio(n) => format!("GPIO{n}"),
+            Pin::Named(s) => match s.strip_prefix("GPIO") {
+                Some(n) if !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()) => {
+                    format!("PIN_{n}")
+                }
+                _ => s.clone(),
+            },
+        }
+    }
+
+    pub fn as_gpio(&self) -> Option<u8> {
+        match self {
+            Pin::Gpio(n) => Some(*n),
+            Pin::Named(_) => None,
+        }
+    }
+}
+
+impl fmt::Display for Pin {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.field_string())
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UsbConsole {
-    pub dp: u8,
-    pub dm: u8,
+    pub dp: Pin,
+    pub dm: Pin,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UartConsole {
-    pub tx: u8,
-    pub rx: u8,
+    pub tx: Pin,
+    pub rx: Pin,
     pub baud: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ButtonConfig {
     pub name: String,
-    pub pin: u8,
+    pub pin: Pin,
     pub active_low: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LedConfig {
     pub name: String,
-    pub pin: u8,
+    pub pin: Pin,
     pub active_high: bool,
     pub role: Option<String>,
+}
+
+/// Keypad matrix wiring (rows × columns).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeypadConfig {
+    pub rows: Vec<Pin>,
+    pub cols: Vec<Pin>,
+}
+
+/// I2C display wiring (e.g. SSD1306 OLED).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct I2cDisplayConfig {
+    pub bus: String,
+    pub scl: Pin,
+    pub sda: Pin,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -148,8 +229,11 @@ pub struct BoardConfig {
     pub transports: TransportConfig,
     pub console_usb: Option<UsbConsole>,
     pub console_uart0: Option<UartConsole>,
-    pub button: Option<ButtonConfig>,
+    pub buttons: Vec<ButtonConfig>,
     pub leds: Vec<LedConfig>,
+    pub keypad_pins: Option<KeypadConfig>,
+    pub i2c_display: Option<I2cDisplayConfig>,
+    pub entropy_noise: Option<Pin>,
     pub peripherals: PeripheralsConfig,
     pub storage: StorageConfig,
     pub pairing: PairingConfig,
@@ -165,6 +249,26 @@ impl BoardConfig {
     pub fn has_console(&self) -> bool {
         self.console_usb.is_some() || self.console_uart0.is_some()
     }
+
+    /// Button with the given KDL name (`boot`, `confirm`, `cancel`, ...).
+    pub fn button(&self, name: &str) -> Option<&ButtonConfig> {
+        self.buttons.iter().find(|b| b.name == name)
+    }
+
+    /// The primary confirm/boot button of the board.
+    pub fn primary_button(&self) -> Option<&ButtonConfig> {
+        self.button("boot")
+            .or_else(|| self.button("confirm"))
+            .or_else(|| self.buttons.first())
+    }
+
+    /// The single status LED of a USB board (role `status`), if any.
+    pub fn status_led(&self) -> Option<&LedConfig> {
+        self.leds
+            .iter()
+            .find(|l| l.role.as_deref() == Some("status"))
+            .or_else(|| self.leds.first())
+    }
 }
 
 pub fn board_feature(id: &str) -> String {
@@ -179,6 +283,9 @@ pub fn chip_display_name(chip: &str) -> Option<&'static str> {
         "esp32c6" => "ESP32-C6",
         "esp32c61" => "ESP32-C61",
         "esp32h2" => "ESP32-H2",
+        "ch32v203" => "CH32V203",
+        "stm32f411" => "STM32F411",
+        "rp2040" => "RP2040",
         _ => return None,
     })
 }
@@ -187,6 +294,9 @@ pub fn chip_target(chip: &str) -> Option<&'static str> {
     Some(match chip {
         "esp32c2" | "esp32c3" => "riscv32imc-unknown-none-elf",
         "esp32c5" | "esp32c6" | "esp32c61" | "esp32h2" => "riscv32imac-unknown-none-elf",
+        "ch32v203" => "riscv32imc-unknown-none-elf",
+        "stm32f411" => "thumbv7em-none-eabihf",
+        "rp2040" => "thumbv6m-none-eabi",
         _ => return None,
     })
 }
@@ -196,6 +306,9 @@ pub fn default_board_id(chip: &str) -> String {
     match chip {
         // The LuatOS CORE-ESP32-C3 is the reference C3 board.
         "esp32c3" => "luatos-core-esp32c3".to_string(),
+        "ch32v203" => "ch32v203-ref".to_string(),
+        "stm32f411" => "stm32f411-blackpill".to_string(),
+        "rp2040" => "rp2040-pico".to_string(),
         other => format!("{other}-devkit"),
     }
 }
@@ -348,22 +461,31 @@ fn expect_string_arg(node: &KNode, context: &str) -> Result<String, Error> {
     })
 }
 
-fn expect_u8(node: &KNode, context: &str, what: &str) -> Result<u8, Error> {
+fn parse_pin_value(v: &Value, context: &str, what: &str) -> Result<Pin, Error> {
+    match v {
+        Value::Integer(n) if (0..=255).contains(n) => Ok(Pin::Gpio(*n as u8)),
+        Value::Integer(n) => Err(Error::new(format!(
+            "{context}: `{what}` = {n} is not a GPIO number (0..=255)"
+        ))),
+        Value::String(name)
+            if !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') =>
+        {
+            Ok(Pin::Named(name.clone()))
+        }
+        _ => Err(Error::new(format!(
+            "{context}: `{what}` must be a GPIO number or a pin name like \"PA0\""
+        ))),
+    }
+}
+
+fn expect_pin(node: &KNode, context: &str, what: &str) -> Result<Pin, Error> {
     expect_leaf(node, context)?;
     if node.args.len() != 1 {
         return Err(Error::new(format!(
-            "{context}: `{what}` expects one integer argument"
+            "{context}: `{what}` expects one pin name or GPIO number"
         )));
     }
-    match node.arg(0).and_then(Value::as_i128) {
-        Some(v) if (0..=255).contains(&v) => Ok(v as u8),
-        Some(v) => Err(Error::new(format!(
-            "{context}: `{what}` = {v} is not a GPIO number (0..=255)"
-        ))),
-        None => Err(Error::new(format!(
-            "{context}: `{what}` must be an integer"
-        ))),
-    }
+    parse_pin_value(node.arg(0).unwrap(), context, what)
 }
 
 fn expect_u32(node: &KNode, context: &str, what: &str) -> Result<u32, Error> {
@@ -456,6 +578,9 @@ fn parse_board_node(node: &KNode) -> Result<BoardConfig, Error> {
         "peripherals",
         "storage",
         "pairing",
+        "keypad",
+        "i2c-display",
+        "entropy",
     ];
     check_children(node, &context, &allowed)?;
 
@@ -466,8 +591,11 @@ fn parse_board_node(node: &KNode) -> Result<BoardConfig, Error> {
     let mut transports = None;
     let mut console_usb = None;
     let mut console_uart0 = None;
-    let mut button = None;
+    let mut buttons: Vec<ButtonConfig> = Vec::new();
     let mut leds = Vec::new();
+    let mut keypad_pins: Option<KeypadConfig> = None;
+    let mut i2c_display: Option<I2cDisplayConfig> = None;
+    let mut entropy_noise: Option<Pin> = None;
     let mut peripherals = PeripheralsConfig {
         display: "none".to_string(),
         keypad: false,
@@ -583,8 +711,8 @@ fn parse_board_node(node: &KNode) -> Result<BoardConfig, Error> {
                             let mut dm = None;
                             for f in &c.children {
                                 match f.name.as_str() {
-                                    "dp" => dp = Some(expect_u8(f, &sub, "dp")?),
-                                    "dm" => dm = Some(expect_u8(f, &sub, "dm")?),
+                                    "dp" => dp = Some(expect_pin(f, &sub, "dp")?),
+                                    "dm" => dm = Some(expect_pin(f, &sub, "dm")?),
                                     other => {
                                         return Err(Error::new(format!(
                                             "{sub}: unknown node `{other}`"
@@ -613,8 +741,8 @@ fn parse_board_node(node: &KNode) -> Result<BoardConfig, Error> {
                             let mut baud = 115200u32;
                             for f in &c.children {
                                 match f.name.as_str() {
-                                    "tx" => tx = Some(expect_u8(f, &sub, "tx")?),
-                                    "rx" => rx = Some(expect_u8(f, &sub, "rx")?),
+                                    "tx" => tx = Some(expect_pin(f, &sub, "tx")?),
+                                    "rx" => rx = Some(expect_pin(f, &sub, "rx")?),
                                     "baud" => baud = expect_u32(f, &sub, "baud")?,
                                     other => {
                                         return Err(Error::new(format!(
@@ -644,11 +772,6 @@ fn parse_board_node(node: &KNode) -> Result<BoardConfig, Error> {
                 }
             }
             "button" => {
-                if button.is_some() {
-                    return Err(Error::new(format!(
-                        "{cctx}: duplicate button (only one is supported)"
-                    )));
-                }
                 if child.args.len() != 1 {
                     return Err(Error::new(format!(
                         "{cctx}: expects one string name argument"
@@ -666,7 +789,7 @@ fn parse_board_node(node: &KNode) -> Result<BoardConfig, Error> {
                 let mut active = "low".to_string();
                 for f in &child.children {
                     match f.name.as_str() {
-                        "pin" => pin = Some(expect_u8(f, &cctx, "pin")?),
+                        "pin" => pin = Some(expect_pin(f, &cctx, "pin")?),
                         "active" => {
                             let a = expect_string_arg(f, &format!("{cctx} active"))?;
                             if a != "low" && a != "high" {
@@ -680,7 +803,7 @@ fn parse_board_node(node: &KNode) -> Result<BoardConfig, Error> {
                     }
                 }
                 let pin = pin.ok_or_else(|| Error::new(format!("{cctx}: missing `pin`")))?;
-                button = Some(ButtonConfig {
+                buttons.push(ButtonConfig {
                     name: bname,
                     pin,
                     active_low: active == "low",
@@ -705,7 +828,7 @@ fn parse_board_node(node: &KNode) -> Result<BoardConfig, Error> {
                 let mut role = None;
                 for f in &child.children {
                     match f.name.as_str() {
-                        "pin" => pin = Some(expect_u8(f, &cctx, "pin")?),
+                        "pin" => pin = Some(expect_pin(f, &cctx, "pin")?),
                         "active" => {
                             let a = expect_string_arg(f, &format!("{cctx} active"))?;
                             if a != "low" && a != "high" {
@@ -783,9 +906,9 @@ fn parse_board_node(node: &KNode) -> Result<BoardConfig, Error> {
                     .ok_or_else(|| Error::new(format!("{cctx}: missing `credential-bytes`")))?;
                 let bond_bytes = bond_bytes
                     .ok_or_else(|| Error::new(format!("{cctx}: missing `bond-bytes`")))?;
-                if credential_bytes == 0 || bond_bytes == 0 {
+                if credential_bytes == 0 {
                     return Err(Error::new(format!(
-                        "{cctx}: storage sizes must be non-zero"
+                        "{cctx}: credential-bytes must be non-zero"
                     )));
                 }
                 storage = Some(StorageConfig {
@@ -821,6 +944,84 @@ fn parse_board_node(node: &KNode) -> Result<BoardConfig, Error> {
                 let io = io.ok_or_else(|| Error::new(format!("{cctx}: missing `io`")))?;
                 pairing = Some(PairingConfig { io });
             }
+            "keypad" => {
+                if keypad_pins.is_some() {
+                    return Err(Error::new(format!("{cctx}: duplicate")));
+                }
+                if !child.args.is_empty() || !child.props.is_empty() {
+                    return Err(Error::new(format!("{cctx}: expects child nodes only")));
+                }
+                check_children(child, &cctx, &["rows", "cols"])?;
+                let mut rows = None;
+                let mut cols = None;
+                for f in &child.children {
+                    let fctx = format!("{cctx} `{}`", f.name);
+                    if !f.props.is_empty() || !f.children.is_empty() || f.args.is_empty() {
+                        return Err(Error::new(format!(
+                            "{fctx}: expects one or more pin arguments"
+                        )));
+                    }
+                    let pins = f
+                        .args
+                        .iter()
+                        .map(|v| parse_pin_value(v, &fctx, &f.name))
+                        .collect::<Result<Vec<Pin>, Error>>()?;
+                    match f.name.as_str() {
+                        "rows" => rows = Some(pins),
+                        "cols" => cols = Some(pins),
+                        _ => unreachable!(),
+                    }
+                }
+                let rows = rows.ok_or_else(|| Error::new(format!("{cctx}: missing `rows`")))?;
+                let cols = cols.ok_or_else(|| Error::new(format!("{cctx}: missing `cols`")))?;
+                keypad_pins = Some(KeypadConfig { rows, cols });
+            }
+            "i2c-display" => {
+                if i2c_display.is_some() {
+                    return Err(Error::new(format!("{cctx}: duplicate")));
+                }
+                if !child.args.is_empty() || !child.props.is_empty() {
+                    return Err(Error::new(format!("{cctx}: expects child nodes only")));
+                }
+                check_children(child, &cctx, &["bus", "scl", "sda"])?;
+                let mut bus = "i2c1".to_string();
+                let mut scl = None;
+                let mut sda = None;
+                for f in &child.children {
+                    match f.name.as_str() {
+                        "bus" => bus = expect_string_arg(f, &format!("{cctx} bus"))?,
+                        "scl" => scl = Some(expect_pin(f, &cctx, "scl")?),
+                        "sda" => sda = Some(expect_pin(f, &cctx, "sda")?),
+                        _ => unreachable!(),
+                    }
+                }
+                let scl = scl.ok_or_else(|| Error::new(format!("{cctx}: missing `scl`")))?;
+                let sda = sda.ok_or_else(|| Error::new(format!("{cctx}: missing `sda`")))?;
+                if scl == sda {
+                    return Err(Error::new(format!(
+                        "{cctx}: scl and sda cannot be the same pin"
+                    )));
+                }
+                i2c_display = Some(I2cDisplayConfig { bus, scl, sda });
+            }
+            "entropy" => {
+                if entropy_noise.is_some() {
+                    return Err(Error::new(format!("{cctx}: duplicate")));
+                }
+                if !child.args.is_empty() || !child.props.is_empty() {
+                    return Err(Error::new(format!("{cctx}: expects child nodes only")));
+                }
+                check_children(child, &cctx, &["noise"])?;
+                for f in &child.children {
+                    match f.name.as_str() {
+                        "noise" => entropy_noise = Some(expect_pin(f, &cctx, "noise")?),
+                        _ => unreachable!(),
+                    }
+                }
+                if entropy_noise.is_none() {
+                    return Err(Error::new(format!("{cctx}: missing `noise`")));
+                }
+            }
             _ => unreachable!(),
         }
     }
@@ -835,8 +1036,11 @@ fn parse_board_node(node: &KNode) -> Result<BoardConfig, Error> {
             .ok_or_else(|| Error::new(format!("{context}: missing `transports`")))?,
         console_usb,
         console_uart0,
-        button,
+        buttons,
         leds,
+        keypad_pins,
+        i2c_display,
+        entropy_noise,
         peripherals,
         storage: storage.ok_or_else(|| Error::new(format!("{context}: missing `storage`")))?,
         pairing: pairing.ok_or_else(|| Error::new(format!("{context}: missing `pairing`")))?,
@@ -844,6 +1048,41 @@ fn parse_board_node(node: &KNode) -> Result<BoardConfig, Error> {
     };
     validate_board(&board)?;
     Ok(board)
+}
+
+fn is_port_pin(s: &str) -> bool {
+    let b = s.as_bytes();
+    b.len() >= 3
+        && b[0] == b'P'
+        && b[1].is_ascii_uppercase()
+        && b[2..].iter().all(|c| c.is_ascii_digit())
+}
+
+fn is_rp_gpio(s: &str) -> bool {
+    s.strip_prefix("GPIO")
+        .is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
+}
+
+fn validate_pin_style(ctx: &str, chip: &str, pin: &Pin, what: &str) -> Result<(), Error> {
+    let ok = match chip {
+        c if c.starts_with("esp32") => pin.as_gpio().is_some(),
+        "rp2040" => matches!(pin, Pin::Named(s) if is_rp_gpio(s)),
+        "ch32v203" | "stm32f411" => matches!(pin, Pin::Named(s) if is_port_pin(s)),
+        _ => true,
+    };
+    if ok {
+        Ok(())
+    } else {
+        let expected = match chip {
+            c if c.starts_with("esp32") => "a GPIO number (e.g. pin 9)",
+            "rp2040" => "an RP2040 pin name like \"GPIO15\"",
+            _ => "an MCU port pin like \"PA0\"",
+        };
+        Err(Error::new(format!(
+            "{ctx}: {what} `{}` must be {expected}",
+            pin.label()
+        )))
+    }
 }
 
 fn validate_board(b: &BoardConfig) -> Result<(), Error> {
@@ -870,9 +1109,6 @@ fn validate_board(b: &BoardConfig) -> Result<(), Error> {
             "{ctx}: at least one transport (ble or usb-hid) is required"
         )));
     }
-    if b.flash.mode.eq_ignore_ascii_case("default") {
-        // ok: leave the toolchain default
-    }
     if b.flash.size_bytes == 0 {
         return Err(Error::new(format!("{ctx}: flash size must be non-zero")));
     }
@@ -881,8 +1117,23 @@ fn validate_board(b: &BoardConfig) -> Result<(), Error> {
             "{ctx}: storage partition must not be empty"
         )));
     }
+    if b.storage.credential_bytes == 0 {
+        return Err(Error::new(format!(
+            "{ctx}: storage credential-bytes must be non-zero"
+        )));
+    }
+    if b.transports.ble && b.storage.bond_bytes == 0 {
+        return Err(Error::new(format!(
+            "{ctx}: BLE boards require a non-zero bond-bytes"
+        )));
+    }
+    if !b.transports.ble && b.storage.bond_bytes != 0 {
+        return Err(Error::new(format!(
+            "{ctx}: USB-only boards must set bond-bytes 0"
+        )));
+    }
 
-    // Board/console combinations supported by the current ESP32 board crate.
+    // Board/console combinations supported by the current board crates.
     let has_usb = b.console_usb.is_some();
     let has_uart = b.console_uart0.is_some();
     match b.chip.as_str() {
@@ -900,7 +1151,7 @@ fn validate_board(b: &BoardConfig) -> Result<(), Error> {
                 )));
             }
         }
-        _ => {
+        c if c.starts_with("esp32") => {
             if !has_usb || has_uart {
                 return Err(Error::new(format!(
                     "{ctx}: {} console only supports usb-serial-jtag",
@@ -908,77 +1159,258 @@ fn validate_board(b: &BoardConfig) -> Result<(), Error> {
                 )));
             }
         }
-    }
-    if b.pairing.io != "just-works" {
-        return Err(Error::new(format!(
-            "{ctx}: ESP32 firmware currently supports pairing io \"just-works\" only (got \"{}\")",
-            b.pairing.io
-        )));
+        "ch32v203" | "stm32f411" | "rp2040" => {
+            if has_usb || has_uart {
+                return Err(Error::new(format!(
+                    "{ctx}: {chip_display} is a USB-only board; omit the console block"
+                )));
+            }
+        }
+        _ => unreachable!(),
     }
 
-    // LEDs are currently wired for ESP32-C3 only, in heartbeat/ble-status pairs.
-    if !b.leds.is_empty() {
-        if b.chip != "esp32c3" {
+    // BLE boards use Just Works; USB-only boards have no SMP pairing.
+    match (b.transports.ble, b.pairing.io.as_str()) {
+        (true, "just-works") => {}
+        (true, other) => {
+            return Err(Error::new(format!(
+                "{ctx}: {chip_display} firmware currently supports pairing io \"just-works\" only (got \"{other}\")"
+            )));
+        }
+        (false, "none") => {}
+        (false, other) => {
+            return Err(Error::new(format!(
+                "{ctx}: USB-only boards require pairing io \"none\" (got \"{other}\")"
+            )));
+        }
+    }
+
+    // Every pin must use the naming style of its chip family.
+    if let Some(u) = &b.console_usb {
+        validate_pin_style(&ctx, &b.chip, &u.dp, "console usb dp")?;
+        validate_pin_style(&ctx, &b.chip, &u.dm, "console usb dm")?;
+    }
+    if let Some(u) = &b.console_uart0 {
+        validate_pin_style(&ctx, &b.chip, &u.tx, "console uart0 tx")?;
+        validate_pin_style(&ctx, &b.chip, &u.rx, "console uart0 rx")?;
+    }
+    for btn in &b.buttons {
+        validate_pin_style(&ctx, &b.chip, &btn.pin, &format!("button {} pin", btn.name))?;
+    }
+    for led in &b.leds {
+        validate_pin_style(&ctx, &b.chip, &led.pin, &format!("LED {} pin", led.name))?;
+    }
+    if let Some(kp) = &b.keypad_pins {
+        for (i, p) in kp.rows.iter().enumerate() {
+            validate_pin_style(&ctx, &b.chip, p, &format!("keypad row {i}"))?;
+        }
+        for (i, p) in kp.cols.iter().enumerate() {
+            validate_pin_style(&ctx, &b.chip, p, &format!("keypad col {i}"))?;
+        }
+    }
+    if let Some(d) = &b.i2c_display {
+        validate_pin_style(&ctx, &b.chip, &d.scl, "display scl")?;
+        validate_pin_style(&ctx, &b.chip, &d.sda, "display sda")?;
+    }
+    if let Some(p) = &b.entropy_noise {
+        validate_pin_style(&ctx, &b.chip, p, "entropy noise")?;
+    }
+
+    // Button names must be unique and match what the board firmware expects.
+    let mut button_names = BTreeMap::new();
+    for btn in &b.buttons {
+        if button_names.insert(btn.name.as_str(), ()).is_some() {
+            return Err(Error::new(format!(
+                "{ctx}: duplicate button `{}`",
+                btn.name
+            )));
+        }
+    }
+    match b.chip.as_str() {
+        "ch32v203" => {
+            for name in ["confirm", "cancel"] {
+                if b.button(name).is_none() {
+                    return Err(Error::new(format!(
+                        "{ctx}: CH32V203 firmware requires a \"{name}\" button"
+                    )));
+                }
+            }
+        }
+        "stm32f411" | "rp2040" => {
+            if b.button("confirm").is_none() {
+                return Err(Error::new(format!(
+                    "{ctx}: {} firmware requires a \"confirm\" button",
+                    chip_display
+                )));
+            }
+        }
+        _ => {
+            if b.button("boot").is_none() {
+                return Err(Error::new(format!(
+                    "{ctx}: ESP32 firmware requires a boot button"
+                )));
+            }
+        }
+    }
+
+    // LED rules: ESP32-C3 status pair, or one `status` LED on USB boards.
+    if b.chip == "esp32c3" {
+        if !b.leds.is_empty() {
+            if b.leds.len() != 2 {
+                return Err(Error::new(format!(
+                    "{ctx}: ESP32-C3 status LED support requires exactly two LEDs (heartbeat + ble-status)"
+                )));
+            }
+            let mut roles = BTreeMap::new();
+            for led in &b.leds {
+                let role = led.role.as_deref().ok_or_else(|| {
+                    Error::new(format!("{ctx}: LED `{}` is missing `role`", led.name))
+                })?;
+                if role != "heartbeat" && role != "ble-status" {
+                    return Err(Error::new(format!(
+                        "{ctx}: LED `{}` has unknown role `{role}` (expected heartbeat or ble-status)",
+                        led.name
+                    )));
+                }
+                if roles.insert(role, led).is_some() {
+                    return Err(Error::new(format!("{ctx}: duplicate LED role `{role}`")));
+                }
+            }
+            // GPIO12/13 are the QIO flash IO pins; on ESP32-C3 they are only free
+            // (and usable as the LuatOS LEDs) when the flash runs in DIO mode.
+            let uses_qio_pin = b
+                .leds
+                .iter()
+                .any(|l| matches!(l.pin, Pin::Gpio(12) | Pin::Gpio(13)));
+            if uses_qio_pin && b.flash.mode != "dio" {
+                return Err(Error::new(format!(
+                    "{ctx}: LEDs on GPIO12/13 require flash mode \"dio\" (got \"{}\")",
+                    b.flash.mode
+                )));
+            }
+        }
+    } else if b.chip.starts_with("esp32") {
+        if !b.leds.is_empty() {
             return Err(Error::new(format!(
                 "{ctx}: LEDs are currently supported on ESP32-C3 only"
             )));
         }
-        if b.leds.len() != 2 {
+    } else {
+        if b.leds.len() != 1 {
             return Err(Error::new(format!(
-                "{ctx}: ESP32-C3 status LED support requires exactly two LEDs (heartbeat + ble-status)"
+                "{ctx}: USB boards require exactly one status LED"
             )));
         }
-        let mut roles = BTreeMap::new();
-        for led in &b.leds {
-            let role = led.role.as_deref().ok_or_else(|| {
-                Error::new(format!("{ctx}: LED `{}` is missing `role`", led.name))
-            })?;
-            if role != "heartbeat" && role != "ble-status" {
-                return Err(Error::new(format!(
-                    "{ctx}: LED `{}` has unknown role `{role}` (expected heartbeat or ble-status)",
-                    led.name
-                )));
-            }
-            if roles.insert(role, led).is_some() {
-                return Err(Error::new(format!("{ctx}: duplicate LED role `{role}`")));
-            }
-        }
-        // GPIO12/13 are the QIO flash IO pins; on ESP32-C3 they are only free
-        // (and usable as the LuatOS LEDs) when the flash runs in DIO mode.
-        let uses_qio_pin = b.leds.iter().any(|l| l.pin == 12 || l.pin == 13);
-        if uses_qio_pin && b.flash.mode != "dio" {
+        let led = &b.leds[0];
+        if led.role.as_deref() != Some("status") {
             return Err(Error::new(format!(
-                "{ctx}: LEDs on GPIO12/13 require flash mode \"dio\" (got \"{}\")",
-                b.flash.mode
+                "{ctx}: LED `{}` must have role \"status\"",
+                led.name
             )));
         }
     }
 
-    // Pin conflicts: no GPIO may be used by two functions.
-    let mut used: BTreeMap<u8, String> = BTreeMap::new();
-    let mut claim = |pin: u8, what: &str| -> Result<(), Error> {
-        if let Some(prev) = used.insert(pin, what.to_string()) {
+    // Peripheral blocks must agree with the profile booleans.
+    match (&b.keypad_pins, b.peripherals.keypad) {
+        (Some(kp), true) => {
+            if b.chip != "ch32v203" {
+                return Err(Error::new(format!(
+                    "{ctx}: keypad pin wiring is currently supported on ch32v203 only"
+                )));
+            }
+            if kp.rows.is_empty() || kp.cols.is_empty() {
+                return Err(Error::new(format!(
+                    "{ctx}: keypad rows and cols must be non-empty"
+                )));
+            }
+        }
+        (Some(_), false) => {
             return Err(Error::new(format!(
-                "{ctx}: GPIO{pin} used by both {prev} and {what}"
+                "{ctx}: keypad pin wiring requires peripherals.keypad #true"
+            )));
+        }
+        (None, true) => {
+            return Err(Error::new(format!(
+                "{ctx}: peripherals.keypad #true requires a keypad block"
+            )));
+        }
+        (None, false) => {}
+    }
+    match (&b.i2c_display, b.peripherals.display.as_str()) {
+        (Some(_), "none") => {
+            return Err(Error::new(format!(
+                "{ctx}: i2c-display requires a display other than \"none\""
+            )));
+        }
+        (Some(_), _) => {
+            if b.chip != "ch32v203" {
+                return Err(Error::new(format!(
+                    "{ctx}: i2c-display is currently supported on ch32v203 only"
+                )));
+            }
+        }
+        (None, "none") => {}
+        (None, other) => {
+            return Err(Error::new(format!(
+                "{ctx}: display \"{other}\" requires an i2c-display block"
+            )));
+        }
+    }
+    match (&b.entropy_noise, b.chip.as_str()) {
+        (Some(_), "ch32v203") => {}
+        (Some(_), _) => {
+            return Err(Error::new(format!(
+                "{ctx}: entropy noise pin is currently supported on ch32v203 only"
+            )));
+        }
+        (None, "ch32v203") => {
+            return Err(Error::new(format!(
+                "{ctx}: CH32V203 board requires an entropy block"
+            )));
+        }
+        (None, _) => {}
+    }
+
+    // Pin conflicts: no pin may be used by two functions.
+    let mut used: BTreeMap<Pin, String> = BTreeMap::new();
+    let mut claim = |pin: &Pin, what: &str| -> Result<(), Error> {
+        if let Some(prev) = used.insert(pin.clone(), what.to_string()) {
+            return Err(Error::new(format!(
+                "{ctx}: {} used by both {prev} and {what}",
+                pin.label()
             )));
         }
         Ok(())
     };
     if let Some(u) = &b.console_usb {
-        claim(u.dp, "console usb dp")?;
-        claim(u.dm, "console usb dm")?;
+        claim(&u.dp, "console usb dp")?;
+        claim(&u.dm, "console usb dm")?;
     }
     if let Some(u) = &b.console_uart0 {
-        claim(u.tx, "console uart0 tx")?;
-        claim(u.rx, "console uart0 rx")?;
+        claim(&u.tx, "console uart0 tx")?;
+        claim(&u.rx, "console uart0 rx")?;
     }
-    if let Some(btn) = &b.button {
-        claim(btn.pin, "boot button")?;
+    for btn in &b.buttons {
+        claim(&btn.pin, &format!("button {}", btn.name))?;
     }
     for led in &b.leds {
-        claim(led.pin, &format!("LED {}", led.name))?;
+        claim(&led.pin, &format!("LED {}", led.name))?;
     }
-    let _ = chip_display;
+    if let Some(kp) = &b.keypad_pins {
+        for (i, p) in kp.rows.iter().enumerate() {
+            claim(p, &format!("keypad row {i}"))?;
+        }
+        for (i, p) in kp.cols.iter().enumerate() {
+            claim(p, &format!("keypad col {i}"))?;
+        }
+    }
+    if let Some(d) = &b.i2c_display {
+        claim(&d.scl, "display scl")?;
+        claim(&d.sda, "display sda")?;
+    }
+    if let Some(p) = &b.entropy_noise {
+        claim(p, "entropy noise")?;
+    }
     Ok(())
 }
 
@@ -1057,23 +1489,7 @@ fn rust_bytes(s: &str) -> String {
 pub fn generate_rust(b: &BoardConfig) -> Result<String, Error> {
     validate_board(b)?;
     let chip_display = chip_display_name(&b.chip).unwrap();
-    let boot_pin = b.button.as_ref().map(|b| b.pin).ok_or_else(|| {
-        Error::new(format!(
-            "board `{}`: ESP32 firmware requires a boot button",
-            b.id
-        ))
-    })?;
-    let heartbeat = b
-        .leds
-        .iter()
-        .find(|l| l.role.as_deref() == Some("heartbeat"));
-    let ble_status = b
-        .leds
-        .iter()
-        .find(|l| l.role.as_deref() == Some("ble-status"));
-    let banner = format!(
-        "\r\nLibreKey {chip_display} ready. Press BOOT (GPIO{boot_pin}) to open the 60 s BLE discovery window.\r\n"
-    );
+    let is_esp32 = b.chip.starts_with("esp32");
 
     let mut out = String::new();
     out.push_str("// @generated by librekey-board-config from boards/");
@@ -1104,63 +1520,9 @@ pub fn generate_rust(b: &BoardConfig) -> Result<String, Error> {
         "pub const BOARD_FLASH_MODE: &str = {};\n",
         rust_str(&b.flash.mode)
     ));
-    out.push_str(&format!("pub const BOARD_BOOT_PIN: u8 = {boot_pin};\n"));
-    out.push_str(&format!(
-        "pub const BOARD_BOOT_ACTIVE_LOW: bool = {};\n",
-        b.button.as_ref().is_some_and(|btn| btn.active_low)
-    ));
-    out.push_str(&format!(
-        "pub const BOOT_GPIO_NAME: &str = \"GPIO{boot_pin}\";\n"
-    ));
-    out.push_str(&format!(
-        "pub const BOARD_LED_COUNT: usize = {};\n",
-        b.leds.len()
-    ));
-    out.push_str(&format!(
-        "pub const BOARD_HAS_USB_CONSOLE: bool = {};\n",
-        b.console_usb.is_some()
-    ));
-    out.push_str(&format!(
-        "pub const BOARD_HAS_UART0_CONSOLE: bool = {};\n",
-        b.console_uart0.is_some()
-    ));
-    out.push_str(&format!(
-        "pub const BOARD_UART0_TX: Option<u8> = {};\n",
-        b.console_uart0
-            .as_ref()
-            .map(|u| format!("Some({})", u.tx))
-            .unwrap_or_else(|| "None".to_string())
-    ));
-    out.push_str(&format!(
-        "pub const BOARD_UART0_RX: Option<u8> = {};\n",
-        b.console_uart0
-            .as_ref()
-            .map(|u| format!("Some({})", u.rx))
-            .unwrap_or_else(|| "None".to_string())
-    ));
-    out.push_str(&format!(
-        "pub const BOARD_UART0_BAUD: u32 = {};\n",
-        b.console_uart0.as_ref().map(|u| u.baud).unwrap_or(0)
-    ));
     out.push_str(&format!(
         "pub const BOARD_PAIRING_IO: &str = {};\n",
         rust_str(&b.pairing.io)
-    ));
-    out.push_str(&format!(
-        "pub const READY_BANNER: &[u8] = {};\n",
-        rust_bytes(&banner)
-    ));
-    out.push_str(&format!(
-        "pub const BOARD_LED_HEARTBEAT_PIN: Option<u8> = {};\n",
-        heartbeat
-            .map(|l| format!("Some({})", l.pin))
-            .unwrap_or_else(|| "None".to_string())
-    ));
-    out.push_str(&format!(
-        "pub const BOARD_LED_BLE_STATUS_PIN: Option<u8> = {};\n",
-        ble_status
-            .map(|l| format!("Some({})", l.pin))
-            .unwrap_or_else(|| "None".to_string())
     ));
     out.push_str(&format!(
         "pub const BOARD_STORAGE_PARTITION: &str = {};\n",
@@ -1171,15 +1533,254 @@ pub fn generate_rust(b: &BoardConfig) -> Result<String, Error> {
         b.storage.credential_bytes
     ));
     out.push_str(&format!(
-        "pub const BOARD_STORAGE_BOND_BYTES: usize = {};\n\n",
+        "pub const BOARD_STORAGE_BOND_BYTES: usize = {};\n",
         b.storage.bond_bytes
     ));
 
+    if is_esp32 {
+        let boot = b.button("boot").ok_or_else(|| {
+            Error::new(format!(
+                "board `{}`: ESP32 firmware requires a boot button",
+                b.id
+            ))
+        })?;
+        let boot_pin = boot.pin.as_gpio().ok_or_else(|| {
+            Error::new(format!("board `{}`: boot pin must be a GPIO number", b.id))
+        })?;
+        let heartbeat = b
+            .leds
+            .iter()
+            .find(|l| l.role.as_deref() == Some("heartbeat"));
+        let ble_status = b
+            .leds
+            .iter()
+            .find(|l| l.role.as_deref() == Some("ble-status"));
+        let banner = format!(
+            "\r\nLibreKey {chip_display} ready. Press BOOT (GPIO{boot_pin}) to open the 60 s BLE discovery window.\r\n"
+        );
+        out.push_str(&format!("pub const BOARD_BOOT_PIN: u8 = {boot_pin};\n"));
+        out.push_str(&format!(
+            "pub const BOARD_BOOT_ACTIVE_LOW: bool = {};\n",
+            boot.active_low
+        ));
+        out.push_str(&format!(
+            "pub const BOOT_GPIO_NAME: &str = \"GPIO{boot_pin}\";\n"
+        ));
+        out.push_str(&format!(
+            "pub const BOARD_LED_COUNT: usize = {};\n",
+            b.leds.len()
+        ));
+        out.push_str(&format!(
+            "pub const BOARD_HAS_USB_CONSOLE: bool = {};\n",
+            b.console_usb.is_some()
+        ));
+        out.push_str(&format!(
+            "pub const BOARD_HAS_UART0_CONSOLE: bool = {};\n",
+            b.console_uart0.is_some()
+        ));
+        out.push_str(&format!(
+            "pub const BOARD_UART0_TX: Option<u8> = {};\n",
+            b.console_uart0
+                .as_ref()
+                .map(|u| format!("Some({})", u.tx.field_string()))
+                .unwrap_or_else(|| "None".to_string())
+        ));
+        out.push_str(&format!(
+            "pub const BOARD_UART0_RX: Option<u8> = {};\n",
+            b.console_uart0
+                .as_ref()
+                .map(|u| format!("Some({})", u.rx.field_string()))
+                .unwrap_or_else(|| "None".to_string())
+        ));
+        out.push_str(&format!(
+            "pub const BOARD_UART0_BAUD: u32 = {};\n",
+            b.console_uart0.as_ref().map(|u| u.baud).unwrap_or(0)
+        ));
+        out.push_str(&format!(
+            "pub const READY_BANNER: &[u8] = {};\n",
+            rust_bytes(&banner)
+        ));
+        out.push_str(&format!(
+            "pub const BOARD_LED_HEARTBEAT_PIN: Option<u8> = {};\n",
+            heartbeat
+                .map(|l| format!("Some({})", l.pin.field_string()))
+                .unwrap_or_else(|| "None".to_string())
+        ));
+        out.push_str(&format!(
+            "pub const BOARD_LED_BLE_STATUS_PIN: Option<u8> = {};\n\n",
+            ble_status
+                .map(|l| format!("Some({})", l.pin.field_string()))
+                .unwrap_or_else(|| "None".to_string())
+        ));
+
+        emit_board_info(&mut out, b, chip_display)?;
+
+        // Pin-wiring macros, expanded inside `Esp32DevkitBoard::new` where
+        // `Console` and `StatusLeds` are in scope and `peripherals` is partially
+        // moved field by field.
+        out.push_str(
+            "#[allow(unused_macros)]\nmacro_rules! board_boot_pin {\n    ($p:expr) => { $p.GPIO",
+        );
+        out.push_str(&boot_pin.to_string());
+        out.push_str(" };\n}\n\n");
+
+        let usb = b.console_usb.as_ref();
+        let uart = b.console_uart0.as_ref();
+        out.push_str(
+            "#[allow(unused_macros)]\nmacro_rules! board_console {\n    ($p:expr) => {{\n",
+        );
+        if b.chip == "esp32c3" {
+            let (usb, uart) = (usb.unwrap(), uart.unwrap());
+            out.push_str(&format!(
+                "        Console::new($p.USB_DEVICE, $p.{}, $p.{}, $p.UART0, $p.{}, $p.{})?\n",
+                usb.dp.peripheral(),
+                usb.dm.peripheral(),
+                uart.tx.peripheral(),
+                uart.rx.peripheral()
+            ));
+        } else if b.chip == "esp32c2" {
+            let uart = uart.unwrap();
+            out.push_str(&format!(
+                "        Console::new($p.UART0, $p.{}, $p.{})?\n",
+                uart.tx.peripheral(),
+                uart.rx.peripheral()
+            ));
+        } else {
+            let usb = usb.unwrap();
+            out.push_str(&format!(
+                "        Console::new($p.USB_DEVICE, $p.{}, $p.{})?\n",
+                usb.dp.peripheral(),
+                usb.dm.peripheral()
+            ));
+        }
+        out.push_str("    }};\n}\n\n");
+
+        out.push_str("#[allow(unused_macros)]\nmacro_rules! board_leds {\n    ($p:expr) => {\n");
+        if let (Some(hb), Some(bs)) = (heartbeat, ble_status) {
+            out.push_str(&format!(
+                "        StatusLeds::new($p.{}, $p.{}, {}, {})\n",
+                hb.pin.peripheral(),
+                bs.pin.peripheral(),
+                hb.active_high,
+                bs.active_high
+            ));
+        } else {
+            out.push_str("        StatusLeds::none()\n");
+        }
+        out.push_str("    };\n}\n");
+    } else {
+        // USB boards (CH32V203 / STM32F411 / RP2040): generated constants and
+        // exported pin-wiring macros consumed by the firmware main.
+        let confirm = b.button("confirm").ok_or_else(|| {
+            Error::new(format!(
+                "board `{}`: USB firmware requires a \"confirm\" button",
+                b.id
+            ))
+        })?;
+        let led = b.status_led().ok_or_else(|| {
+            Error::new(format!(
+                "board `{}`: USB firmware requires a status LED",
+                b.id
+            ))
+        })?;
+        out.push_str(&format!(
+            "pub const BOARD_CONFIRM_ACTIVE_LOW: bool = {};\n",
+            confirm.active_low
+        ));
+        out.push_str(&format!(
+            "pub const BOARD_LED_ACTIVE_HIGH: bool = {};\n",
+            led.active_high
+        ));
+        if let Some(cancel) = b.button("cancel") {
+            out.push_str(&format!(
+                "pub const BOARD_CANCEL_ACTIVE_LOW: bool = {};\n",
+                cancel.active_low
+            ));
+        }
+        if let Some(kp) = &b.keypad_pins {
+            out.push_str(&format!(
+                "pub const BOARD_KEYPAD_ROWS: usize = {};\n",
+                kp.rows.len()
+            ));
+            out.push_str(&format!(
+                "pub const BOARD_KEYPAD_COLS: usize = {};\n",
+                kp.cols.len()
+            ));
+        }
+        out.push('\n');
+        emit_board_info(&mut out, b, chip_display)?;
+        out.push('\n');
+
+        out.push_str(
+            "#[macro_export]\nmacro_rules! board_flash_pin {\n    ($p:expr) => { $p.FLASH };\n}\n\n",
+        );
+        out.push_str(&format!(
+            "#[macro_export]\nmacro_rules! board_confirm_pin {{\n    ($p:expr) => {{ $p.{} }};\n}}\n\n",
+            confirm.pin.peripheral()
+        ));
+        if let Some(cancel) = b.button("cancel") {
+            out.push_str(&format!(
+                "#[macro_export]\nmacro_rules! board_cancel_pin {{\n    ($p:expr) => {{ $p.{} }};\n}}\n\n",
+                cancel.pin.peripheral()
+            ));
+        }
+        out.push_str(&format!(
+            "#[macro_export]\nmacro_rules! board_led_pin {{\n    ($p:expr) => {{ $p.{} }};\n}}\n\n",
+            led.pin.peripheral()
+        ));
+        if b.chip == "ch32v203" {
+            let noise = b.entropy_noise.as_ref().ok_or_else(|| {
+                Error::new(format!(
+                    "board `{}`: CH32V203 board requires an entropy block",
+                    b.id
+                ))
+            })?;
+            let kp = b.keypad_pins.as_ref().ok_or_else(|| {
+                Error::new(format!(
+                    "board `{}`: CH32V203 board requires a keypad block",
+                    b.id
+                ))
+            })?;
+            let disp = b.i2c_display.as_ref().ok_or_else(|| {
+                Error::new(format!(
+                    "board `{}`: CH32V203 board requires an i2c-display block",
+                    b.id
+                ))
+            })?;
+            let bus = disp.bus.to_ascii_uppercase();
+            out.push_str("#[macro_export]\nmacro_rules! board_adc_pin {\n    ($p:expr) => { $p.ADC1 };\n}\n\n");
+            out.push_str(&format!(
+                "#[macro_export]\nmacro_rules! board_noise_pin {{\n    ($p:expr) => {{ $p.{} }};\n}}\n\n",
+                noise.peripheral()
+            ));
+            let pins = kp
+                .rows
+                .iter()
+                .chain(kp.cols.iter())
+                .map(|p| format!("$p.{}", p.peripheral()))
+                .collect::<Vec<_>>()
+                .join(", ");
+            out.push_str(&format!(
+                "#[macro_export]\nmacro_rules! board_keypad_pins {{\n    ($p:expr) => {{ ({pins}) }};\n}}\n\n"
+            ));
+            out.push_str(&format!(
+                "#[macro_export]\nmacro_rules! board_oled_pins {{\n    ($p:expr) => {{ ($p.{bus}, $p.{}, $p.{}) }};\n}}\n",
+                disp.scl.peripheral(),
+                disp.sda.peripheral()
+            ));
+        }
+    }
+    Ok(out)
+}
+
+/// Emit the `BOARD_INFO` constant derived from the profile.
+fn emit_board_info(out: &mut String, b: &BoardConfig, chip_display: &str) -> Result<(), Error> {
     out.push_str("pub const BOARD_INFO: BoardInfo = BoardInfo {\n");
     out.push_str("    name: BOARD_NAME,\n");
-    out.push_str(
-        "    chip: ChipInfo { name: CHIP_NAME, hardware_rng: true, flash_bytes: FLASH_BYTES },\n",
-    );
+    out.push_str(&format!(
+        "    chip: ChipInfo {{ name: CHIP_NAME, hardware_rng: {}, flash_bytes: FLASH_BYTES }},\n",
+        chip_has_hardware_rng(&b.chip)
+    ));
     out.push_str(&format!(
         "    transports: Transports {{ usb_hid: {}, ble: {} }},\n",
         b.transports.usb_hid, b.transports.ble
@@ -1192,7 +1793,7 @@ pub fn generate_rust(b: &BoardConfig) -> Result<String, Error> {
             other => return Err(Error::new(format!("unsupported display `{other}`"))),
         },
         b.peripherals.keypad,
-        b.button.is_some(),
+        !b.buttons.is_empty(),
         !b.leds.is_empty(),
         b.peripherals.fingerprint,
         b.has_console(),
@@ -1201,56 +1802,36 @@ pub fn generate_rust(b: &BoardConfig) -> Result<String, Error> {
         "    storage: StorageInfo {{ kind: StorageKind::InternalFlash, capacity: {} }},\n",
         b.storage.credential_bytes
     ));
-    out.push_str("};\n\n");
-
-    // Pin-wiring macros, expanded inside `Esp32DevkitBoard::new` where
-    // `Console` and `StatusLeds` are in scope and `peripherals` is partially
-    // moved field by field.
-    out.push_str(
-        "#[allow(unused_macros)]\nmacro_rules! board_boot_pin {\n    ($p:expr) => { $p.GPIO",
-    );
-    out.push_str(&boot_pin.to_string());
-    out.push_str(" };\n}\n\n");
-
-    let usb = b.console_usb.as_ref();
-    let uart = b.console_uart0.as_ref();
-    out.push_str("#[allow(unused_macros)]\nmacro_rules! board_console {\n    ($p:expr) => {{\n");
-    if b.chip == "esp32c3" {
-        let (usb, uart) = (usb.unwrap(), uart.unwrap());
-        out.push_str(&format!(
-            "        Console::new($p.USB_DEVICE, $p.GPIO{}, $p.GPIO{}, $p.UART0, $p.GPIO{}, $p.GPIO{})?\n",
-            usb.dp, usb.dm, uart.tx, uart.rx
-        ));
-    } else if b.chip == "esp32c2" {
-        let uart = uart.unwrap();
-        out.push_str(&format!(
-            "        Console::new($p.UART0, $p.GPIO{}, $p.GPIO{})?\n",
-            uart.tx, uart.rx
-        ));
-    } else {
-        let usb = usb.unwrap();
-        out.push_str(&format!(
-            "        Console::new($p.USB_DEVICE, $p.GPIO{}, $p.GPIO{})?\n",
-            usb.dp, usb.dm
-        ));
-    }
-    out.push_str("    }};\n}\n\n");
-
-    out.push_str("#[allow(unused_macros)]\nmacro_rules! board_leds {\n    ($p:expr) => {\n");
-    if let (Some(hb), Some(bs)) = (heartbeat, ble_status) {
-        out.push_str(&format!(
-            "        StatusLeds::new($p.GPIO{}, $p.GPIO{}, {}, {})\n",
-            hb.pin, bs.pin, hb.active_high, bs.active_high
-        ));
-    } else {
-        out.push_str("        StatusLeds::none()\n");
-    }
-    out.push_str("    };\n}\n");
-    Ok(out)
+    out.push_str("};\n");
+    let _ = chip_display;
+    Ok(())
 }
 
 /// Query a single field for scripts/host tools (`field <profile> <name>`).
 pub fn field_value(b: &BoardConfig, field: &str) -> Result<String, Error> {
+    // `button.<name>.pin|active` and `led.<role>.pin` are resolved by name.
+    if let Some(rest) = field.strip_prefix("button.")
+        && let Some((name, attr)) = rest.rsplit_once('.')
+    {
+        let btn = b
+            .button(name)
+            .ok_or_else(|| Error::new(format!("unknown field `{field}`")))?;
+        return Ok(match attr {
+            "pin" => btn.pin.field_string(),
+            "active" => if btn.active_low { "low" } else { "high" }.to_string(),
+            _ => return Err(Error::new(format!("unknown field `{field}`"))),
+        });
+    }
+    if let Some(rest) = field.strip_prefix("led.")
+        && let Some(role) = rest.strip_suffix(".pin")
+    {
+        return Ok(b
+            .leds
+            .iter()
+            .find(|l| l.role.as_deref() == Some(role) || l.name == role)
+            .map(|l| l.pin.field_string())
+            .unwrap_or_default());
+    }
     let v = match field {
         "id" => b.id.clone(),
         "name" => b.name.clone(),
@@ -1267,50 +1848,46 @@ pub fn field_value(b: &BoardConfig, field: &str) -> Result<String, Error> {
         "console.usb.dp" => b
             .console_usb
             .as_ref()
-            .map(|u| u.dp.to_string())
+            .map(|u| u.dp.field_string())
             .unwrap_or_default(),
         "console.usb.dm" => b
             .console_usb
             .as_ref()
-            .map(|u| u.dm.to_string())
+            .map(|u| u.dm.field_string())
             .unwrap_or_default(),
         "console.uart0.tx" => b
             .console_uart0
             .as_ref()
-            .map(|u| u.tx.to_string())
+            .map(|u| u.tx.field_string())
             .unwrap_or_default(),
         "console.uart0.rx" => b
             .console_uart0
             .as_ref()
-            .map(|u| u.rx.to_string())
+            .map(|u| u.rx.field_string())
             .unwrap_or_default(),
         "console.uart0.baud" => b
             .console_uart0
             .as_ref()
             .map(|u| u.baud.to_string())
             .unwrap_or_else(|| "0".to_string()),
-        "button.boot.pin" => b
-            .button
-            .as_ref()
-            .map(|x| x.pin.to_string())
-            .unwrap_or_default(),
-        "button.boot.active" => b
-            .button
-            .as_ref()
-            .map(|x| if x.active_low { "low" } else { "high" }.to_string())
-            .unwrap_or_default(),
         "leds.count" => b.leds.len().to_string(),
         "led.heartbeat.pin" => b
             .leds
             .iter()
             .find(|l| l.role.as_deref() == Some("heartbeat"))
-            .map(|l| l.pin.to_string())
+            .map(|l| l.pin.field_string())
             .unwrap_or_default(),
         "led.ble-status.pin" => b
             .leds
             .iter()
             .find(|l| l.role.as_deref() == Some("ble-status"))
-            .map(|l| l.pin.to_string())
+            .map(|l| l.pin.field_string())
+            .unwrap_or_default(),
+        "led.status.pin" => b
+            .leds
+            .iter()
+            .find(|l| l.role.as_deref() == Some("status"))
+            .map(|l| l.pin.field_string())
             .unwrap_or_default(),
         "storage.partition" => b.storage.partition.clone(),
         "storage.credential-bytes" => b.storage.credential_bytes.to_string(),

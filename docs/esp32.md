@@ -75,6 +75,9 @@ Current profiles:
 | `esp32c6-devkit` | `esp32c6` | 8 MiB | USB Serial/JTAG GPIO13/12 | GPIO9 | none | |
 | `esp32c61-devkit` | `esp32c61` | 4 MiB | USB Serial/JTAG GPIO13/12 | GPIO9 | none | |
 | `esp32h2-devkit` | `esp32h2` | 4 MiB | USB Serial/JTAG GPIO27/26 | GPIO9 | none | |
+| `ch32v203-ref` (CH32V203 default) | `ch32v203` | 128 KiB | none (USB HID only) | confirm PA0 + cancel PA2, active high | status PC13, active low | 4×3 keypad PC0..PC3 × PC4..PC6, SSD1306 I2C1 PB8/PB9, ADC noise PA1, 7.5 KiB storage |
+| `stm32f411-blackpill` (STM32F411 default) | `stm32f411` | 512 KiB | none (USB HID only) | confirm PA0, active high | status PC13, active low | 12 KiB storage |
+| `rp2040-pico` (RP2040 default) | `rp2040` | 2 MiB | none (USB HID only) | confirm GPIO15, active low | status GPIO25, active high | 12 KiB storage |
 
 A profile declares `name`, `chip`, `target`, `flash { size; mode }`,
 `transports { ble; usb-hid }`, `console` (`usb-serial-jtag { dp; dm }` and/or
@@ -94,11 +97,18 @@ Selection and code generation:
   `board-*` feature the chip default is used (`luatos-core-esp32c3` for C3,
   `<chip>-devkit` otherwise). Enabling a board feature for another chip is a
   build error.
-* `boards/esp32-devkit/build.rs` generates `OUT_DIR/board_gen.rs` containing
-  `BOARD_ID`, `BOARD_NAME`, `CHIP_NAME`, `FLASH_BYTES`, `BOARD_FLASH_MODE`,
-  `BOARD_BOOT_PIN`/`BOARD_BOOT_ACTIVE_LOW`, LED/console/storage/pairing
-  constants, `READY_BANNER`, `BOARD_INFO` and the pin macros used by
-  `Esp32DevkitBoard::new` (`board_console!`, `board_boot_pin!`, `board_leds!`).
+* Every board crate's `build.rs` selects its KDL profile and generates
+  `OUT_DIR/board_gen.rs`. ESP32 emits `BOARD_ID`, `BOARD_NAME`, `CHIP_NAME`,
+  `FLASH_BYTES`, `BOARD_FLASH_MODE`, `BOARD_BOOT_PIN`/`BOARD_BOOT_ACTIVE_LOW`,
+  LED/console/storage/pairing constants, `READY_BANNER`, `BOARD_INFO` and the
+  macros used by `Esp32DevkitBoard::new` (`board_console!`, `board_boot_pin!`,
+  `board_leds!`). CH32V203/STM32F411/RP2040 emit `BOARD_ID`, `BOARD_NAME`,
+  `CHIP_NAME`, `FLASH_BYTES`, flash/pairing/storage constants,
+  `BOARD_CONFIRM_ACTIVE_LOW`/`BOARD_LED_ACTIVE_HIGH` (plus cancel/keypad
+  constants), `BOARD_INFO` and `#[macro_export]` pin macros
+  (`board_flash_pin!`, `board_confirm_pin!`, optional `board_cancel_pin!`,
+  `board_led_pin!`, and for CH32V203 `board_adc_pin!`, `board_noise_pin!`,
+  `board_keypad_pins!`, `board_oled_pins!`) expanded by the firmware `main`.
 * Host tools query the same files:
 
 ```sh
