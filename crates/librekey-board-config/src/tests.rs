@@ -255,3 +255,90 @@ fn usb_board_default_selection() {
     assert!(code.contains("macro_rules! board_confirm_pin {\n    ($p:expr) => { $p.GPIO35 };"));
     assert!(code.contains("macro_rules! board_led_pin {\n    ($p:expr) => { $p.GPIO2 };"));
 }
+
+const PN532_SAMPLE: &str = r#"
+schema-version 1
+
+board "ch32v307-pn532" {
+name "LibreKey CH32V307 + PN532 NFC"
+chip "ch32v307"
+target "riscv32imafc-unknown-none-elf"
+flash {
+    size "480kb"
+}
+transports {
+    usb-hid
+}
+nfc {
+    controller "pn532"
+    bus "uart"
+    tx "PB10"
+    rx "PB11"
+    baud 115200
+}
+button "confirm" {
+    pin "PA0"
+    active "high"
+}
+led "status" {
+    pin "PE11"
+    active "low"
+    role "status"
+}
+peripherals {
+    display "none"
+    keypad #false
+    fingerprint #false
+}
+storage {
+    partition "internal"
+    credential-bytes 20480
+    bond-bytes 0
+}
+pairing {
+    io "none"
+}
+}
+"#;
+
+#[test]
+fn parses_and_generates_nfc_extension_board() {
+    let b = parse_profile(PN532_SAMPLE).unwrap();
+    let nfc = b.nfc.as_ref().expect("nfc block parsed");
+    assert_eq!(nfc.controller, "pn532");
+    assert_eq!(nfc.bus, "uart");
+    assert_eq!(nfc.tx.field_string(), "PB10");
+    assert_eq!(nfc.rx.field_string(), "PB11");
+    assert_eq!(nfc.baud, 115200);
+    let code = generate_rust(&b).unwrap();
+    assert!(code.contains("pub const BOARD_HAS_NFC: bool = true;"));
+    assert!(code.contains("pub const BOARD_NFC_CONTROLLER: &str = \"pn532\";"));
+    assert!(code.contains("pub const BOARD_NFC_BAUD: u32 = 115200;"));
+    assert!(code.contains("macro_rules! board_nfc_tx_pin {\n    ($p:expr) => { $p.PB10 };"));
+    assert!(code.contains("macro_rules! board_nfc_rx_pin {\n    ($p:expr) => { $p.PB11 };"));
+    assert!(code.contains("usb_hid: true, ble: false, nfc: true"));
+    assert_eq!(field_value(&b, "transports.nfc").unwrap(), "true");
+    assert_eq!(field_value(&b, "nfc.tx").unwrap(), "PB10");
+    assert_eq!(field_value(&b, "nfc.rx").unwrap(), "PB11");
+    assert_eq!(field_value(&b, "nfc.baud").unwrap(), "115200");
+}
+
+#[test]
+fn rejects_bad_nfc_blocks() {
+    let bad = PN532_SAMPLE.replace("controller \"pn532\"", "controller \"rc522\"");
+    let err = parse_profile(&bad).unwrap_err().to_string();
+    assert!(err.contains("unsupported nfc controller"), "{err}");
+
+    let bad = PN532_SAMPLE.replace("bus \"uart\"", "bus \"spi\"");
+    let err = parse_profile(&bad).unwrap_err().to_string();
+    assert!(err.contains("unsupported nfc bus"), "{err}");
+
+    // Pin conflict with the confirm button is caught by validate_board.
+    let bad = PN532_SAMPLE.replace("tx \"PB10\"", "tx \"PA0\"");
+    let err = parse_profile(&bad).unwrap_err().to_string();
+    assert!(err.contains("PA0") && err.contains("both"), "{err}");
+
+    let bad = PN532_SAMPLE.replace("baud 115200", "baud 0");
+    let err = parse_profile(&bad).unwrap_err().to_string();
+    assert!(err.contains("baud"), "{err}");
+}

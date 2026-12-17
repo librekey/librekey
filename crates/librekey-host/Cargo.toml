@@ -11,3 +11,4 @@ p256.workspace = true
 
 [dev-dependencies]
 librekey-ble = { workspace = true }
+librekey-nfc = { workspace = true }

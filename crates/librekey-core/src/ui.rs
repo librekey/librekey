@@ -106,6 +106,7 @@ fn transport_tag(t: TransportId) -> &'static str {
     match t {
         TransportId::Usb => "USB",
         TransportId::Ble => "BLE",
+        TransportId::Nfc => "NFC",
         TransportId::Other(_) => "---",
     }
 }

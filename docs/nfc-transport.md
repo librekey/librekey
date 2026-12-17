@@ -1,7 +1,7 @@
 # NFC（ISO 7816-4 / CTAP2 over NFC）传输设计
 
 更新日期：2026-12-17
-当前状态：**纯逻辑层已完成**（`crates/librekey-nfc`，29 项 host 测试）；**尚未接入任何 NFC 硬件，也未接入 `librekey-core` 的 `Router`**。
+当前状态：**协议层、`Router`/`librekey-core` 集成、PN532 驱动与 CH32V307 + PN532 扩展板均已落地**（`crates/librekey-nfc` 34 项测试、`crates/librekey-pn532` 14 项测试、host NFC 集成测试 4 项；尚未在真机上与手机 WebAuthn 联调）。
 
 ## 1. 协议要点（CTAP 2.2 §11.3）
 
@@ -37,32 +37,37 @@ NFC 传输不使用 CTAPHID 分片/通道，CTAP2 命令（命令字节 + CBOR�
   * `select(now, out)`、`begin_message(payload, extended, getresponse, now, out)`、`feed(resp_apdu, now, out) -> Result<ClientStep, NfcError>`；自动完成 `0x90` 命令 chaining、`9100` 轮询（`NFCCTAP_GETRESPONSE`）与 `61XX` 响应 chaining（`GET RESPONSE`）。
   * 默认整次交换超时 `RESPONSE_TIMEOUT_MS = 30 s`（含等待用户确认）；`response()` 返回 `CTAP status || data`，`ctap_status()` 为首字节，`last_status()` 为最近一次 `9100` 数据。
 * 状态字与 APDU 解析错误映射为统一的 `NfcError`（`Status(u16)`、`Timeout`、`InvalidState`、`GetResponseUnsupported` 等）。
+* `service::NfcService`（设备侧桥接，泛型 `CtapBackend`）：
+  * 首次 SELECT 成功自动调用 `backend.nfc_tap(now)`（贴场即作为 user presence，窗口 120 s）；`on_activated` 也可直接 tap。
+  * `handle_apdu` 返回 `NfcStep::Respond(len)`：同步 CTAP 响应直接 `respond`；异步（等待用户确认）且客户端 P1 置位 `0x80` 时回 `9100` + `STATUS_UP_NEEDED`，`tick` 轮询 `backend.poll_response` 后用 `finish` 完成；客户端不支持 `9100` 时 `cancel` + `reset` 并回 ISO `6985`。
+  * `on_released` 取消 pending 并 `reset`；`status_hint` 提供 UI 提示。`CtapBackend::{dispatch, poll_response, nfc_tap, nfc_cancel}` 由固件/测试适配到 `Router`。
 
 设备侧内存开销：`NfcServer` 约为 `2 × 1024 B` 收发缓冲 + 少量状态字段；只有真正接线 NFC 的固件才需要实例化。
 
-## 3. 测试（29 项）
+## 3. 测试（34 项）
 
 `cargo test -p librekey-nfc --offline`：
 
 * `apdu`（7 项）：短/扩展 case 解析、畸形长度拒绝、SELECT/DESELECT/MSG/chaining/GET RESPONSE 字节格式、响应编码与 `61XX` 边界、缓冲区上限。
 * `server`（13 项）：SELECT 版本串/错误 AID/P1P2、未选择拒绝、短/扩展往返、短响应 `61XX` + `GET RESPONSE`、`0x90` 命令 chaining、链溢出与超时边界、非 MSG 命令中止链、DESELECT 后忽略命令、未知 CLA/INS 与畸形 APDU、同步/异步 `9100` 轮询与 `finish`、异步 + 短/扩展响应、P1 未置位拒绝 `9100`、待处理超时与 `reset()`。
 * `client`（9 项）：SELECT 字节与状态映射、参数校验与失败后重试、短/命令 chaining/扩展往返、700 字节短响应重组（256/257 边界）、CTAP 错误字在正常响应内返回、`9100` 轮询全流程、异步 + 响应 chaining、轮询超时、未置位 P1 的 `9100` 拒绝与错误状态字映射。
+* `service`（5 项）：SELECT tap + 同步往返（后续 APDU 不重复 tap）、异步 `9100` → `tick` finish、无 getresp 支持回 `6985`、release 取消并 reset、`on_activated` 直接 tap。
+* `librekey-host/tests/nfc.rs`（4 项集成）：`getInfo` 含 `"nfc"` 且 SELECT tap 满足 makeCredential 的 presence；延迟 tap + `9100` 轮询完成；release 取消 pending 且 USB 继续工作；NFC tap 不会确认 USB-origin pending、`poll_nfc_response` 不偷 USB 响应。
 
-## 4. 与 `librekey-core` Router 的集成（下一步，未做）
+## 4. `librekey-core` Router 集成（已完成）
 
-当前 `Router` 只消费 CTAPHID 帧（`Inbound { cid, cmd, len }` + `TransportId::{Usb, Ble, Other}`）；NFC 没有 CTAPHID 通道/INIT/PING，需要一条直接承载 CTAP2 的链路，而不是复用 `CtapHidLink`：
+* `TransportId::Nfc` + `TRANSPORT_NFC = 0x04`；`getInfo` 的 `transports` 数组按 mask 输出 `"nfc"`（与 `"usb"`/`"ble"` 并列）；`ui::transport_tag` / `KeypadOledPlatform` 显示 `[NFC]`。
+* `Router::on_nfc_ctap(payload, now)`：直接把 `CTAP 命令字节 || CBOR` 送入 `Authenticator`（transport = `Nfc`、cid = 0），再执行 NFC presence 检查并排空 outbox；`note_nfc_tap(now)` 记录贴场时间；`poll_nfc_response(out)` 取走 NFC 的 CBOR 响应（非 CBOR 仍走 USB/BLE 链路）；`cancel_nfc()` 取消该 origin 的 pending。
+* 自动 UP：`NFC_PRESENCE_WINDOW_MS = 120_000`；`try_nfc_confirm` 仅在 pending origin 为 `Nfc` 且状态非 `Pending::Uv` 时消费 tap（消费后清零）；NFC origin 不排 CTAPHID `KEEPALIVE`。
+* 固件侧 `NfcService` + `CtapBackend` 把 `Router` 暴露给 APDU 层（见上节）；host 集成测试 `crates/librekey-host/tests/nfc.rs` 用 `Bridge` 适配真实 `Router<MemoryStorage, HostPlatform>` 验证。
 
-1. Router 增加 NFC 入口（例如 `Router::on_nfc_ctap(transport, payload)` 或独立的 `NfcLink`），把 `NfcServer::request()` 得到的 `CTAP 命令字节 || CBOR` 直接交给 `Authenticator` 的消息处理路径（相当于 CTAPHID `CBOR` 消息的负载，但无通道号）。
-2. 响应从 `outbox` 取回后交给 `NfcServer::respond` / `respond_status` + `finish`；需要把"等待用户确认"映射为 `9100 STATUS_UP_NEEDED` 轮询（规范建议 800 ms 内回复每个 APDU，因此不能用阻塞式等待）。
-3. NFC 的 UP 语义：CTAP 2.2 将“贴场”本身视为 user presence（`NFC userPresent flag`，上电后两分钟内有效），与板载按键/内置 PIN 的 UI 提示路径需要对齐，并补充 `TransportId`（当前可用 `Other(u8)`，或新增 `Nfc` 并同步 UI 标签/测试）。
-4. 并发：NFC 与 USB/BLE 共用同一 `Authenticator` 与存储；pending 期间后到请求按现有 busy 规则处理。
+## 5. 硬件接入（CH32V307 + PN532，已完成驱动与板级接入）
 
-## 5. 硬件接入（待定）
+选用 **CH32V307 DevKit + PN532 HSU/UART** 原型路线：
 
-尚未决定采用外置 NFC 前端（如 ST25R/I2C-SPI NFC 控制器 + 外置天线）还是带 NFC 的 MCU（如 ST25DV/NFC 系列或 CH/NXP 带 NFC 目标）；确定后只需实现一层"收 APDU 字节 → `NfcServer::handle_apdu` → 发响应字节"的薄驱动，并处理：
+* **接线**：CH32 PB10 (`USART3_TX`) → PN532 `RXD`，PB11 (`USART3_RX`) ← PN532 `TXD`，115200 8N1；PN532 DIP `I0=0 / I1=0` 选择 HSU 模式；IRQ 不接，主循环 5 ms 轮询；PN532 3.3 V 峰值约 100 mA，就近 10 µF + 100 nF 去耦。
+* **驱动 `crates/librekey-pn532`**（`no_std`、零依赖）：PN532 帧编解码与 ACK 状态机（`frame.rs`）、命令编码/解析（`commands.rs`：`GetFirmwareVersion 0x02`、`SAMConfiguration 0x14`、`SetParameters 0x12`、`TgInitAsTarget 0x8C`、`TgGetData 0x86`、`TgSetData 0x8E`）、target-mode 状态机（`target.rs`：ISO14443-4 PICC，ATQA `04 00`、SAK `0x20`、`PARAM_ISO14443_4_PICC = 0x30`，支持 258 字节扩展帧、超时退避重试、释放/重启握手）。
+* **板级配置/固件**：`boards/ch32v307-pn532.kdl` 增加 `nfc { controller "pn532"; bus "uart"; tx "PB10"; rx "PB11"; baud 115200 }`；`librekey-board-config` 解析/校验（仅 ch32v307 + pn532 + uart、引脚冲突检查）并生成 `BOARD_HAS_NFC` / `BOARD_NFC_CONTROLLER` / `BOARD_NFC_BAUD` / `board_nfc_tx_pin!` / `board_nfc_rx_pin!`，`BoardInfo.transports.nfc`；新板 crate `boards/ch32v307-pn532`（`Pn532Uart` 直接读写 USART3 寄存器实现 `ByteIo`）；`firmware/ch32v307` 新增 `pn532` feature，`run_pn532` 在 CTAPHID 循环 `after_event` 中依次 `NfcService::tick` 与 `Pn532Target::poll`。
+* **原理图**：`docs/schematics/ch32v307-pn532-schematic.kdl` 及渲染的 `.svg`/`.png`；构建/烧录 recipe：`just build-ch32v307-pn532` / `check-size-ch32v307-pn532` / `flash-ch32v307-pn532`（产物独立放 `target/ch32v307-pn532/`）。
 
-* ISO 14443-A 被动/主动模拟与场丢失检测（调用 `reset()`）；
-* 800 ms APDU 应答预算（主循环不能长阻塞；OLED 刷新等需拆分）；
-* 天线/PCB 布局与射频认证（产品化阶段）。
-
-未完成清单：Router/固件接线、硬件驱动、真机 WebAuthn 联调（Android Chrome / iOS Safari）、`docs/roadmap.md` 的 NFC 状态更新。
+未完成：真机 WebAuthn 联调（Android Chrome / iOS Safari）、天线/PCB 射频与认证（产品化阶段）、`docs/roadmap.md` 的 NFC 状态同步。

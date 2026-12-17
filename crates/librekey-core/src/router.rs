@@ -7,6 +7,9 @@
 //! * [`Router`] owns the single [`Authenticator`] engine and the links for
 //!   USB and BLE, routes incoming reports to the right link, and drains the
 //!   engine's outbox back into the originating link.
+//! * NFC carries raw CTAP2 CBOR messages in ISO7816-4 APDUs (no CTAPHID);
+//!   [`Router::on_nfc_ctap`] / [`Router::poll_nfc_response`] bridge that
+//!   transport without allocating a CTAPHID link.
 //!
 //! CTAPHID channel IDs are scoped per transport, so a USB response can never
 //! be delivered on the BLE link even if the channel IDs collide.
@@ -16,7 +19,7 @@ use crate::authenticator::{
     DEVICE_VERSION_MAJOR, DEVICE_VERSION_MINOR, HID_PACKET_SIZE, MAX_CHANNELS, MAX_MSG, MAX_TX,
     hid_cmd, hid_err,
 };
-use crate::platform::{Platform, TRANSPORT_BLE, TRANSPORT_USB, TransportId};
+use crate::platform::{Platform, TRANSPORT_BLE, TRANSPORT_NFC, TRANSPORT_USB, TransportId};
 use crate::storage::Storage;
 
 #[derive(Clone, Copy)]
@@ -319,12 +322,14 @@ impl CtapHidLink {
 }
 
 const LINK_COUNT: usize = 2;
+/// NFC has no CTAPHID channel; responses are stored under this private id.
+const NFC_CHANNEL_ID: u32 = 0;
 
 fn link_index(t: TransportId) -> Option<usize> {
     match t {
         TransportId::Usb => Some(0),
         TransportId::Ble => Some(1),
-        TransportId::Other(_) => None,
+        TransportId::Nfc | TransportId::Other(_) => None,
     }
 }
 
@@ -340,7 +345,7 @@ impl<S: Storage, P: Platform> Router<S, P> {
     pub fn new(storage: S, platform: P) -> Self {
         let mut engine = Authenticator::new(storage, platform);
         let mut mask = engine.platform_ref().transport_mask();
-        if mask & (TRANSPORT_USB | TRANSPORT_BLE) == 0 {
+        if mask & (TRANSPORT_USB | TRANSPORT_BLE | TRANSPORT_NFC) == 0 {
             // Platforms that predate masks or report only unknown transports
             // default to USB, matching getInfo's fallback.
             mask |= TRANSPORT_USB;
@@ -401,6 +406,69 @@ impl<S: Storage, P: Platform> Router<S, P> {
         }
     }
 
+    /// Feed one raw CTAP2 CBOR message (command byte + CBOR) received over
+    /// NFC. The response is not sent anywhere yet: collect it with
+    /// [`Self::poll_nfc_response`] once ready (usually immediately; async
+    /// operations wait for `confirm`/timeout and are reported via
+    /// `NFCCTAP_GETRESPONSE` by the NFC layer).
+    ///
+    /// A touch on the NFC reader is itself the user-presence gesture, so
+    /// call [`Self::note_nfc_tap`] when the applet is selected or the target
+    /// is activated.
+    pub fn on_nfc_ctap(&mut self, payload: &[u8], now_ms: u64) {
+        self.engine.handle_message(
+            TransportId::Nfc,
+            NFC_CHANNEL_ID,
+            hid_cmd::CBOR,
+            payload,
+            now_ms,
+        );
+        let _ = self.engine.try_nfc_confirm(now_ms);
+        let Self { engine, links } = self;
+        Self::drain(engine, links);
+    }
+
+    /// Record an NFC tap (`nfcUserPresent`, valid for 120 s).
+    pub fn note_nfc_tap(&mut self, now_ms: u64) {
+        self.engine.note_nfc_tap(now_ms);
+    }
+
+    /// Pop the CTAP2 response (`CTAP status || CBOR`) for the most recent
+    /// NFC request, if ready. Returns the number of bytes written to `out`.
+    pub fn poll_nfc_response(&mut self, out: &mut [u8]) -> Option<usize> {
+        let mut got = None;
+        let Self { engine, links } = self;
+        engine.flush_outbox(|transport, cid, cmd, payload| {
+            if transport == TransportId::Nfc {
+                // Only CBOR responses belong on the NFC wire; stray CTAPHID
+                // messages are dropped. Keep queued if the caller buffer is
+                // too small so no response is silently lost.
+                if cmd != hid_cmd::CBOR {
+                    return true;
+                }
+                if payload.len() > out.len() {
+                    return false;
+                }
+                out[..payload.len()].copy_from_slice(payload);
+                got = Some(payload.len());
+                true
+            } else {
+                match link_index(transport).and_then(|i| links[i].as_mut()) {
+                    None => true,
+                    Some(link) => link.queue_tx(cid, cmd, payload),
+                }
+            }
+        });
+        got
+    }
+
+    /// Abort a pending NFC operation and discard its queued responses
+    /// (field released / applet deselected).
+    pub fn cancel_nfc(&mut self) {
+        self.engine.cancel_transport(TransportId::Nfc);
+        self.engine.drop_outgoing(TransportId::Nfc);
+    }
+
     /// Periodically poll the user, drive timeouts / keepalives and flush the
     /// engine outbox into the links. Call every few milliseconds.
     ///
@@ -421,6 +489,11 @@ impl<S: Storage, P: Platform> Router<S, P> {
 
     fn drain(engine: &mut Authenticator<S, P>, links: &mut [Option<CtapHidLink>; LINK_COUNT]) {
         engine.flush_outbox(|transport, cid, cmd, payload| {
+            if transport == TransportId::Nfc {
+                // Keep NFC responses queued until `poll_nfc_response` picks
+                // them up; `tick` must not drop them.
+                return false;
+            }
             match link_index(transport).and_then(|i| links[i].as_mut()) {
                 // No link for this transport (e.g. `Other`, or a transport the
                 // platform does not advertise): drop instead of misrouting.

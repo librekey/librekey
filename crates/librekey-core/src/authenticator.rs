@@ -38,6 +38,8 @@ pub const UP_TIMEOUT_MS: u64 = 30_000;
 pub const ASSERTION_SEQUENCE_TIMEOUT_MS: u64 = 30_000;
 /// CTAPHID keepalive (UPNEEDED) cadence while waiting for the user.
 pub const KEEPALIVE_INTERVAL_MS: u64 = 100;
+/// CTAP 2.2 §11.3: an NFC tap grants `nfcUserPresent` for 120 s.
+pub const NFC_PRESENCE_WINDOW_MS: u64 = 120_000;
 
 /// Minimum onboard PIN length.
 pub const MIN_PIN_LEN: u8 = 4;
@@ -429,6 +431,9 @@ pub struct Authenticator<S: Storage, P: Platform> {
     cooldown_until_ms: [u64; 3],
 
     wink_until_ms: u64,
+    /// CTAP 2.2 §11.3 NFC `nfcUserPresent` flag: set by a tap/activation and
+    /// valid for 120 s; consumed by the next user-presence test.
+    nfc_presence_until_ms: u64,
     /// Set when authenticatorReset completed, consumed by the platform/firmware
     /// so transport-level state (BLE bonds, pairing) can be cleared too.
     reset_performed: bool,
@@ -447,7 +452,7 @@ fn transport_index(t: TransportId) -> usize {
     match t {
         TransportId::Usb => 0,
         TransportId::Ble => 1,
-        TransportId::Other(_) => 2,
+        TransportId::Nfc | TransportId::Other(_) => 2,
     }
 }
 
@@ -494,6 +499,7 @@ impl<S: Storage, P: Platform> Authenticator<S, P> {
             deny_streak: [0; 3],
             cooldown_until_ms: [0; 3],
             wink_until_ms: 0,
+            nfc_presence_until_ms: 0,
             reset_performed: false,
             state_corrupt,
         }
@@ -1060,6 +1066,11 @@ impl<S: Storage, P: Platform> Authenticator<S, P> {
         if self.pending.is_none() {
             return;
         }
+        // An NFC tap is itself the user-presence gesture (CTAP 2.2 §11.3).
+        self.try_nfc_confirm(now_ms);
+        if self.pending.is_none() {
+            return;
+        }
         let event = self.platform.poll_user();
         match event {
             UserEvent::None => {}
@@ -1127,8 +1138,59 @@ impl<S: Storage, P: Platform> Authenticator<S, P> {
             self.clear_prompt();
             self.respond_ctap_error(origin, CtapError::UserActionTimeout);
         } else if let Some(origin) = keepalive {
-            self.queue_tx(origin, hid_cmd::KEEPALIVE, &[keepalive_status::UPNEEDED]);
+            // NFC clients poll with NFCCTAP_GETRESPONSE; CTAPHID keepalives
+            // would only fill the shared outbox.
+            if origin.transport() != TransportId::Nfc {
+                self.queue_tx(origin, hid_cmd::KEEPALIVE, &[keepalive_status::UPNEEDED]);
+            }
         }
+    }
+
+    /// Record an NFC tap: the touch gesture satisfies user presence for the
+    /// next presence test within 120 s (CTAP 2.2 §11.3 `nfcUserPresent`).
+    pub fn note_nfc_tap(&mut self, now_ms: u64) {
+        self.nfc_presence_until_ms = now_ms.saturating_add(NFC_PRESENCE_WINDOW_MS);
+    }
+
+    /// Confirm a pending operation that arrived over NFC if the tap-derived
+    /// presence flag is still valid. Returns true when a pending operation
+    /// was confirmed (and the flag consumed).
+    pub(crate) fn try_nfc_confirm(&mut self, now_ms: u64) -> bool {
+        if now_ms > self.nfc_presence_until_ms {
+            return false;
+        }
+        let Some(p) = self.pending.as_ref() else {
+            return false;
+        };
+        if p.origin().transport() != TransportId::Nfc || matches!(p, Pending::Uv { .. }) {
+            return false;
+        }
+        self.handle_confirm(now_ms);
+        if self.pending.is_none() {
+            self.nfc_presence_until_ms = 0;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Drop a pending operation and its queued responses that originated on
+    /// `transport` (used when an NFC field is released or the applet is
+    /// deselected).
+    pub(crate) fn cancel_transport(&mut self, transport: TransportId) {
+        let matches = matches!(
+            self.pending.as_ref(),
+            Some(p) if p.origin().transport() == transport
+        );
+        if matches {
+            self.pending = None;
+            self.clear_prompt();
+        }
+    }
+
+    /// Drop every queued outgoing message addressed to `transport`.
+    pub(crate) fn drop_outgoing(&mut self, transport: TransportId) {
+        self.outbox.drain(|t, _, _, _| t == transport);
     }
 
     fn handle_confirm(&mut self, now_ms: u64) {

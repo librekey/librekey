@@ -26,15 +26,18 @@
 //! and [`client::NfcClient`] is the host-side state machine used by tests and
 //! host tooling.
 //!
-//! Wiring to `librekey-core`'s `Router` (which currently consumes CTAPHID
-//! frames only) is intentionally left as the next step; see
-//! `docs/nfc-transport.md`.
+//! [`service::NfcService`] glues [`server::NfcServer`] to a CTAP2 backend
+//! (implemented by `librekey-core`'s `Router` through [`service::CtapBackend`])
+//! and handles the tap-as-user-presence (`nfcUserPresent`) flag and `9100`
+//! async completion. Concrete NFC controllers (e.g. the PN532 target driver)
+//! only move APDUs and call the service.
 
 #![no_std]
 
 pub mod apdu;
 pub mod client;
 pub mod server;
+pub mod service;
 
 pub use apdu::{
     AID, ApduError, CHAIN_CHUNK, CLA_CHAINING, CLA_ISO, CLA_PROPRIETARY, CommandApdu,
@@ -52,6 +55,7 @@ pub use server::{
     ApduAction, CHAIN_TIMEOUT_MS, MAX_MSG, NfcServer, PENDING_TIMEOUT_MS, STATUS_MAX,
     STATUS_PROCESSING, STATUS_UP_NEEDED,
 };
+pub use service::{CtapBackend, NfcService, NfcStep};
 
 /// Errors surfaced by the NFC transport state machines.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

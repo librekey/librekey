@@ -22,7 +22,7 @@ jobs:
       - name: Clippy (host crates)
         run: >
           cargo clippy
-          -p librekey-core -p librekey-host -p librekey-ble -p librekey-nfc -p librekey-ui
+          -p librekey-core -p librekey-host -p librekey-ble -p librekey-nfc -p librekey-pn532 -p librekey-ui
           -p librekey-store -p librekey-board -p librekey-schematic -p librekey-board-config
           -p librekey-usb
           --all-targets -- -D warnings
@@ -50,6 +50,10 @@ jobs:
             pkg: librekey-fw-ch32v307
             target: riscv32imafc-unknown-none-elf
             args: ""
+          - name: ch32v307-pn532
+            pkg: librekey-fw-ch32v307
+            target: riscv32imafc-unknown-none-elf
+            args: "--no-default-features --features ch32v307vct6,pn532"
           - name: nrf52840
             pkg: librekey-fw-nrf52840
             target: thumbv7em-none-eabihf
@@ -121,10 +125,11 @@ jobs:
           source "$HOME/export-esp.sh"
           cargo +esp build -p ${{ matrix.pkg }} --release --target ${{ matrix.target }} ${{ matrix.args }} -Zbuild-std=core,alloc
       - name: Check CH32 size budget
-        if: matrix.name == 'ch32v203' || matrix.name == 'ch32v208' || matrix.name == 'ch32v307'
+        if: matrix.name == 'ch32v203' || matrix.name == 'ch32v208' || matrix.name == 'ch32v307' || matrix.name == 'ch32v307-pn532'
         run: |
           case "${{ matrix.name }}" in
-            ch32v203|ch32v208) limit=123392 ;;
-            ch32v307) limit=241664 ;;
+            ch32v203|ch32v208) limit=123392; bin="librekey-${{ matrix.name }}" ;;
+            ch32v307) limit=241664; bin=librekey-ch32v307 ;;
+            ch32v307-pn532) limit=241664; bin=librekey-ch32v307 ;;
           esac
-          python3 scripts/check_ch32_size.py "target/${{ matrix.target }}/release/librekey-${{ matrix.name }}" "$limit"
+          python3 scripts/check_ch32_size.py "target/${{ matrix.target }}/release/$bin" "$limit"

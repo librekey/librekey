@@ -106,12 +106,14 @@ impl MsgTag {
 
 const TRANSPORT_PREFIX_USB: &str = "[USB] ";
 const TRANSPORT_PREFIX_BLE: &str = "[BLE] ";
+const TRANSPORT_PREFIX_NFC: &str = "[NFC] ";
 const TRANSPORT_PREFIX_OTHER: &str = "[---] ";
 
 fn transport_prefix(t: TransportId) -> &'static str {
     match t {
         TransportId::Usb => TRANSPORT_PREFIX_USB,
         TransportId::Ble => TRANSPORT_PREFIX_BLE,
+        TransportId::Nfc => TRANSPORT_PREFIX_NFC,
         TransportId::Other(_) => TRANSPORT_PREFIX_OTHER,
     }
 }

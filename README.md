@@ -18,7 +18,9 @@ families:
 * **WCH CH32V307** (QingKe V4F, RV32IMAFC, 480 KiB flash, 64 KiB SRAM, USB
   OTG FS HID) using `ch32-hal` — 20 KiB store at the top of the zero-wait
   `USR_1` block, **hardware TRNG** entropy, confirm PA0, LED PE11; see
-  `docs/ch32v307.md`.
+  `docs/ch32v307.md`. An optional **CH32V307 + PN532 NFC** board profile adds
+  a PN532 module on USART3 (PB10/PB11, HSU target mode, ISO14443-4 PICC) so
+  WebAuthn requests can be completed by tapping the phone (`pn532` feature).
 * **Nordic nRF52840** (ARM Cortex-M4F, 1 MiB flash, 256 KiB SRAM, USB device
   HID, hardware RNG) using the vendored `embassy-nrf` — nRF52840 Dongle
   (PCA10059) reference: 20 KiB store at the top of flash, SW1 (P1.06) confirm,
@@ -77,6 +79,9 @@ crates/
                      FIDO applet AID selection/deselection, short/extended
                      APDUs, command/response chaining, 9100 polling, timeouts
                      (device-side NfcServer + host-side NfcClient)
+  librekey-pn532/    no_std zero-dep PN532 HSU/UART driver + target-mode
+                     state machine (ISO14443-4 Type A PICC: TgInitAsTarget,
+                     TgGetData/TgSetData, 258-byte extended frames, ACK state)
   librekey-ui/       Pure-logic board UI: 4x3 keypad scanner (debounce/long
                      press), PIN entry, settings menu, SSD1306 128x64
                      framebuffer, 5x7 font and screen renderers
@@ -142,6 +147,10 @@ boards/
                      USB-only ButtonPlatform, confirm PA0, LED PE11,
                      hardware TRNG (`RngIrqs`); BOARD_INFO/pin macros from
                      boards/ch32v307-devkit.kdl
+  ch32v307-pn532/    CH32V307 + PN532 NFC board: devkit plus USART3 (PB10/PB11,
+                     115200 8N1) HSU driver (`Pn532Uart: ByteIo`), board
+                     transports USB + NFC; BOARD_INFO/pin macros from
+                     boards/ch32v307-pn532.kdl
   nrf52840-dongle/   nRF52840 Dongle (PCA10059): top-of-flash 20 KiB
                      FlashStore over NVMC, USB-only ButtonPlatform, confirm
                      SW1 P1.06 (active low), LED LD1 P0.06 (active low),
@@ -179,7 +188,8 @@ firmware/
   ch32v208/          CH32V208 firmware (riscv32imc): ch32-hal usbd + embassy-
                      usb HID via librekey-usb, 96 MHz HSI, 5 ms loop
   ch32v307/          CH32V307 firmware (riscv32imafc): ch32-hal otg_fs +
-                     embassy-usb HID via librekey-usb, hardware TRNG, 5 ms loop
+                     embassy-usb HID via librekey-usb, hardware TRNG, 5 ms loop;
+                     `pn532` feature runs NfcService + Pn532Target on USART3
   nrf52840/          nRF52840 firmware (thumbv7em-none-eabihf): embassy-nrf
                      + executor, USB device HID via librekey-usb, ExternalXtal
                      HFCLK, hardware RNG, custom memory.x copied by build.rs
@@ -242,6 +252,8 @@ cargo test -p librekey-host
 cargo test -p librekey-store
 cargo test -p librekey-ble
 cargo test -p librekey-nfc
+cargo test -p librekey-pn532
+cargo test -p librekey-host --test nfc
 
 # Whole workspace host tests (exclude the RISC-V-only ESP32 firmware: its
 # esp-hal enables critical-section/restore-state-u32, clashing with ch32-hal)
@@ -266,6 +278,7 @@ crate; SVG, then PNG via headless Chrome). Run `just schematics` to regenerate.
 | [`ch32v203-ref-schematic.kdl`](docs/schematics/ch32v203-ref-schematic.kdl) | [`PNG`](docs/schematics/ch32v203-ref-schematic.png) · [`SVG`](docs/schematics/ch32v203-ref-schematic.svg) |
 | [`esp32c3-devkit-schematic.kdl`](docs/schematics/esp32c3-devkit-schematic.kdl) | [`PNG`](docs/schematics/esp32c3-devkit-schematic.png) · [`SVG`](docs/schematics/esp32c3-devkit-schematic.svg) |
 | [`architecture-overview.kdl`](docs/schematics/architecture-overview.kdl) | [`PNG`](docs/schematics/architecture-overview.png) · [`SVG`](docs/schematics/architecture-overview.svg) |
+| [`ch32v307-pn532-schematic.kdl`](docs/schematics/ch32v307-pn532-schematic.kdl) | [`PNG`](docs/schematics/ch32v307-pn532-schematic.png) · [`SVG`](docs/schematics/ch32v307-pn532-schematic.svg) |
 
 Seven built-in themes (`paper`, `blueprint`, `dark`, `mono`, `pinout`, `sketch`, `pixel`) are selected per document
 with `style="…"` or from the CLI with `--style` / `--themes`. The documentation diagrams

@@ -2201,6 +2201,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "librekey-board-ch32v307-pn532"
+version = "0.1.0"
+dependencies = [
+ "ch32-hal",
+ "embassy-time",
+ "librekey-board",
+ "librekey-board-config",
+ "librekey-ch32v307",
+ "librekey-core",
+ "librekey-pn532",
+]
+
+[[package]]
 name = "librekey-board-config"
 version = "0.1.0"
 dependencies = [
@@ -2396,8 +2409,11 @@ dependencies = [
  "embassy-usb-driver 0.2.2",
  "librekey-board",
  "librekey-board-ch32v307-devkit",
+ "librekey-board-ch32v307-pn532",
  "librekey-ch32v307",
  "librekey-core",
+ "librekey-nfc",
+ "librekey-pn532",
  "librekey-usb",
  "panic-halt",
  "qingke",
@@ -2535,6 +2551,7 @@ version = "0.1.0"
 dependencies = [
  "librekey-ble",
  "librekey-core",
+ "librekey-nfc",
  "p256",
 ]
 
@@ -2551,6 +2568,10 @@ dependencies = [
  "librekey-core",
  "librekey-store",
 ]
+
+[[package]]
+name = "librekey-pn532"
+version = "0.1.0"
 
 [[package]]
 name = "librekey-rp"

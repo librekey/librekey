@@ -24,6 +24,8 @@ pub struct Transports {
     pub usb_hid: bool,
     /// Bluetooth LE (FIDO CTAP2 over BLE GATT service).
     pub ble: bool,
+    /// NFC (FIDO CTAP2 over ISO 14443-A / ISO 7816-4 APDUs, e.g. PN532).
+    pub nfc: bool,
 }
 
 /// Panel type attached to the board.

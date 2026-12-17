@@ -24,6 +24,8 @@
 pub enum TransportId {
     Usb,
     Ble,
+    /// Direct CTAP2 over NFC (ISO14443-4 / ISO7816-4 APDUs, no CTAPHID).
+    Nfc,
     Other(u8),
 }
 
@@ -179,6 +181,8 @@ pub enum UserEvent {
 /// Transport bitmask advertised in `authenticatorGetInfo` (key 0x09).
 pub const TRANSPORT_USB: u8 = 0x01;
 pub const TRANSPORT_BLE: u8 = 0x02;
+/// Direct CTAP2 over NFC (ISO14443-4 / ISO7816-4 APDUs, no CTAPHID).
+pub const TRANSPORT_NFC: u8 = 0x04;
 
 /// Cryptographic randomness source required by [`crate::Authenticator`].
 pub trait Rng {
@@ -211,7 +215,7 @@ pub trait UserInput {
 /// Combined user-interaction seam of a platform.
 pub trait UiPlatform: PromptSink + UserInput {
     /// Bitmask of transports this board actually exposes
-    /// ([`TRANSPORT_USB`] | [`TRANSPORT_BLE`]). Defaults to USB.
+    /// ([`TRANSPORT_USB`] | [`TRANSPORT_BLE`] | [`TRANSPORT_NFC`]). Defaults to USB.
     fn transport_mask(&self) -> u8 {
         TRANSPORT_USB
     }

@@ -58,6 +58,8 @@ pkg_name := "librekey-" + version + "-" + revision
 ch32_elf := outdir + "/librekey-ch32v203"
 ch32v208_elf := outdir + "/librekey-ch32v208"
 ch32v307_elf := imafc_outdir + "/librekey-ch32v307"
+ch32v307_pn532_target_dir := "target/ch32v307-pn532"
+ch32v307_pn532_elf := ch32v307_pn532_target_dir + "/" + riscv_imafc_target + "/release/librekey-ch32v307"
 nrf52840_elf := stm32_outdir + "/librekey-nrf52840"
 esp32_c2_elf := outdir + "/librekey-esp32c2"
 esp32_elf := outdir + "/librekey-esp32c3"
@@ -205,6 +207,10 @@ build-ch32v208:
 build-ch32v307:
     cargo build -p librekey-fw-ch32v307 --release --target {{riscv_imafc_target}} {{cargo_flags}}
 
+# Build the CH32V307 + PN532 NFC firmware (USB HID + PN532 on USART3 HSU).
+build-ch32v307-pn532:
+    cargo build -p librekey-fw-ch32v307 --release --target {{riscv_imafc_target}} --no-default-features --features ch32v307vct6,pn532 --target-dir {{ch32v307_pn532_target_dir}} {{cargo_flags}}
+
 # Build the nRF52840 firmware (USB HID + hardware RNG).
 build-nrf52840:
     cargo build -p librekey-fw-nrf52840 --release --target {{arm_stm32_target}} {{cargo_flags}}
@@ -302,6 +308,10 @@ check-size-ch32v208: build-ch32v208
 check-size-ch32v307: build-ch32v307
     python3 scripts/check_ch32_size.py {{ch32v307_elf}} 241664
 
+# Check the CH32V307 + PN532 release image fits the same code region.
+check-size-ch32v307-pn532: build-ch32v307-pn532
+    python3 scripts/check_ch32_size.py {{ch32v307_pn532_elf}} 241664
+
 # Build and package all firmwares into dist/librekey-<version>-<rev>.tar.gz.
 package: build-all
     scripts/package.sh "{{dist}}" "{{pkg_name}}" "{{ch32_elf}}" "{{esp32_elf}}" "{{partitions}}" "{{stm32_elf}}" "{{rp_elf}}" \
@@ -358,6 +368,17 @@ flash-ch32v307: build-ch32v307
         exit 1
     fi
     probe-rs download --chip {{ch32v307_chip}} "{{ch32v307_elf}}"
+    probe-rs reset --chip {{ch32v307_chip}}
+
+# Flash the CH32V307 + PN532 NFC firmware (same probe/board wiring).
+flash-ch32v307-pn532: build-ch32v307-pn532
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if ! command -v probe-rs >/dev/null 2>&1; then
+        echo "probe-rs not found. Install with: cargo install probe-rs-tools --locked" >&2
+        exit 1
+    fi
+    probe-rs download --chip {{ch32v307_chip}} "{{ch32v307_pn532_elf}}"
     probe-rs reset --chip {{ch32v307_chip}}
 
 # Flash nRF52840 with probe-rs (SWD probe, e.g. CMSIS-DAP / J-Link), then reset.

@@ -8,6 +8,7 @@
 | `ch32v203-ref-schematic.kdl` | `ch32v203-ref-schematic.{svg,png}` | CH32V203 参考板逻辑连接图（电源、USB、按键、LED、OLED、矩阵键盘、Flash 分区） |
 | `esp32c3-devkit-schematic.kdl` | `esp32c3-devkit-schematic.{svg,png}` | ESP32-C3 devkit 逻辑连接图（USB Serial/JTAG、BOOT、天线/BLE、安全策略、分区表；同系列芯片引脚差异见 docs/esp32.md） |
 | `architecture-overview.kdl` | `architecture-overview.{svg,png}` | 软件 + 板级抽象总览（主机 → 传输 → Router → Authenticator → 端口 → 板级 → 具体实现） |
+| `ch32v307-pn532-schematic.kdl` | `ch32v307-pn532-schematic.{svg,png}` | CH32V307 + PN532 NFC 板逻辑连接图（USART3 HSU 接线、DIP 配置、USB、按键/LED、供电去耦与协议要点） |
 
 > 板级图是**逻辑连接图**：按固件实际使用的 GPIO/外设映射绘制，不包含物理封装引脚号、
 > 去耦细节和调试口；精确接线与约束见 [`../ch32v203.md`](../ch32v203.md) 与
@@ -33,9 +34,9 @@ cargo run -q -p librekey-schematic -- render docs/schematics/*.kdl --out-dir doc
 ## 视觉样式（themes）
 
 渲染器内置 7 种主题，KDL 里用 `style="…"`（或 `theme="…"`）选择，未指定时默认 `paper`。
-**本仓库的三张文档图（`docs/schematics/*.kdl`）统一写入 `style="pixel"`，即文档默认采用 8-bit 像素风渲染**；
-`just schematics` 生成的 `ch32v203-ref-schematic` / `esp32c3-devkit-schematic` / `architecture-overview`
-主图因此都是 `pixel` 风格，其余样式作为对照保存在 `docs/schematics/styles/`。
+**本仓库的文档图（`docs/schematics/*.kdl`）统一写入 `style="pixel"`，即文档默认采用 8-bit 像素风渲染**；
+`just schematics` 生成的 `ch32v203-ref-schematic` / `esp32c3-devkit-schematic` / `architecture-overview` /
+`ch32v307-pn532-schematic` 主图因此都是 `pixel` 风格，其余样式作为对照保存在 `docs/schematics/styles/`。
 
 | 样式 | 别名 | 特点 |
 | --- | --- | --- |

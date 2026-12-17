@@ -4,7 +4,7 @@ use super::*;
 use crate::authenticator::Authenticator;
 use crate::cbor::Writer;
 use crate::error::CtapResult;
-use crate::platform::{Platform, TRANSPORT_BLE, TRANSPORT_USB};
+use crate::platform::{Platform, TRANSPORT_BLE, TRANSPORT_NFC, TRANSPORT_USB};
 use crate::storage::Storage;
 
 #[inline(never)]
@@ -25,7 +25,7 @@ pub(crate) fn handle<S: Storage, P: Platform>(
     // credential ID), so free discoverable capacity is the free slot count.
     let remaining = crate::state::MAX_CREDENTIALS.saturating_sub(auth.state.cred_count);
     let mask = auth.platform.transport_mask();
-    let mut transports = [""; 2];
+    let mut transports = [""; 3];
     let mut transport_count = 0usize;
     if mask & TRANSPORT_USB != 0 {
         transports[transport_count] = "usb";
@@ -33,6 +33,10 @@ pub(crate) fn handle<S: Storage, P: Platform>(
     }
     if mask & TRANSPORT_BLE != 0 {
         transports[transport_count] = "ble";
+        transport_count += 1;
+    }
+    if mask & TRANSPORT_NFC != 0 {
+        transports[transport_count] = "nfc";
         transport_count += 1;
     }
     if transport_count == 0 {

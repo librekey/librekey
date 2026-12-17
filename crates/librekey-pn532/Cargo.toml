@@ -1,0 +1,8 @@
+[package]
+name = "librekey-pn532"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "PN532 HSU/SPI/I2C frame codec and ISO14443-4 PICC target state machine for LibreKey NFC"
+
+[dependencies]

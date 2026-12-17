@@ -212,6 +212,17 @@ pub struct TransportConfig {
     pub usb_hid: bool,
 }
 
+/// Optional NFC reader/target controller wired to the board (e.g. a PN532
+/// module on a UART in HSU mode).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NfcConfig {
+    pub controller: String,
+    pub bus: String,
+    pub tx: Pin,
+    pub rx: Pin,
+    pub baud: u32,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PeripheralsConfig {
     pub display: String,
@@ -239,6 +250,7 @@ pub struct BoardConfig {
     pub target: String,
     pub flash: FlashConfig,
     pub transports: TransportConfig,
+    pub nfc: Option<NfcConfig>,
     pub console_usb: Option<UsbConsole>,
     pub console_uart0: Option<UartConsole>,
     pub buttons: Vec<ButtonConfig>,
@@ -600,6 +612,7 @@ fn parse_board_node(node: &KNode) -> Result<BoardConfig, Error> {
         "target",
         "flash",
         "transports",
+        "nfc",
         "console",
         "button",
         "led",
@@ -617,6 +630,7 @@ fn parse_board_node(node: &KNode) -> Result<BoardConfig, Error> {
     let mut target = None;
     let mut flash = None;
     let mut transports = None;
+    let mut nfc: Option<NfcConfig> = None;
     let mut console_usb = None;
     let mut console_uart0 = None;
     let mut buttons: Vec<ButtonConfig> = Vec::new();
@@ -715,6 +729,51 @@ fn parse_board_node(node: &KNode) -> Result<BoardConfig, Error> {
                     }
                 }
                 transports = Some(cfg);
+            }
+            "nfc" => {
+                if nfc.is_some() {
+                    return Err(Error::new(format!("{cctx}: duplicate")));
+                }
+                if !child.args.is_empty() || !child.props.is_empty() {
+                    return Err(Error::new(format!("{cctx}: expects child nodes only")));
+                }
+                check_children(child, &cctx, &["controller", "bus", "tx", "rx", "baud"])?;
+                let mut controller = None;
+                let mut bus = None;
+                let mut tx = None;
+                let mut rx = None;
+                let mut baud = 115200u32;
+                for f in &child.children {
+                    match f.name.as_str() {
+                        "controller" => {
+                            controller = Some(expect_string_arg(f, &format!("{cctx} controller"))?)
+                        }
+                        "bus" => bus = Some(expect_string_arg(f, &format!("{cctx} bus"))?),
+                        "tx" => tx = Some(expect_pin(f, &cctx, "tx")?),
+                        "rx" => rx = Some(expect_pin(f, &cctx, "rx")?),
+                        "baud" => baud = expect_u32(f, &cctx, "baud")?,
+                        other => {
+                            return Err(Error::new(format!("{cctx}: unknown node `{other}`")));
+                        }
+                    }
+                }
+                let controller = controller
+                    .ok_or_else(|| Error::new(format!("{cctx}: missing `controller`")))?;
+                let bus = bus.ok_or_else(|| Error::new(format!("{cctx}: missing `bus`")))?;
+                let tx = tx.ok_or_else(|| Error::new(format!("{cctx}: missing `tx`")))?;
+                let rx = rx.ok_or_else(|| Error::new(format!("{cctx}: missing `rx`")))?;
+                if tx == rx {
+                    return Err(Error::new(format!(
+                        "{cctx}: tx and rx cannot be the same pin"
+                    )));
+                }
+                nfc = Some(NfcConfig {
+                    controller,
+                    bus,
+                    tx,
+                    rx,
+                    baud,
+                });
             }
             "console" => {
                 if console_usb.is_some() || console_uart0.is_some() {
@@ -1062,6 +1121,7 @@ fn parse_board_node(node: &KNode) -> Result<BoardConfig, Error> {
         flash: flash.ok_or_else(|| Error::new(format!("{context}: missing `flash`")))?,
         transports: transports
             .ok_or_else(|| Error::new(format!("{context}: missing `transports`")))?,
+        nfc,
         console_usb,
         console_uart0,
         buttons,
@@ -1159,6 +1219,28 @@ fn validate_board(b: &BoardConfig) -> Result<(), Error> {
         return Err(Error::new(format!(
             "{ctx}: at least one transport (ble or usb-hid) is required"
         )));
+    }
+    if let Some(nfc) = &b.nfc {
+        if b.chip != "ch32v307" {
+            return Err(Error::new(format!(
+                "{ctx}: nfc controller is currently supported on ch32v307 only"
+            )));
+        }
+        if nfc.controller != "pn532" {
+            return Err(Error::new(format!(
+                "{ctx}: unsupported nfc controller `{}` (allowed: pn532)",
+                nfc.controller
+            )));
+        }
+        if nfc.bus != "uart" {
+            return Err(Error::new(format!(
+                "{ctx}: unsupported nfc bus `{}` (allowed: uart)",
+                nfc.bus
+            )));
+        }
+        if nfc.baud == 0 {
+            return Err(Error::new(format!("{ctx}: nfc baud must be non-zero")));
+        }
     }
     if b.flash.size_bytes == 0 {
         return Err(Error::new(format!("{ctx}: flash size must be non-zero")));
@@ -1272,6 +1354,10 @@ fn validate_board(b: &BoardConfig) -> Result<(), Error> {
     }
     if let Some(p) = &b.entropy_noise {
         validate_pin_style(&ctx, &b.chip, p, "entropy noise")?;
+    }
+    if let Some(nfc) = &b.nfc {
+        validate_pin_style(&ctx, &b.chip, &nfc.tx, "nfc tx")?;
+        validate_pin_style(&ctx, &b.chip, &nfc.rx, "nfc rx")?;
     }
 
     // Button names must be unique and match what the board firmware expects.
@@ -1469,6 +1555,10 @@ fn validate_board(b: &BoardConfig) -> Result<(), Error> {
     if let Some(p) = &b.entropy_noise {
         claim(p, "entropy noise")?;
     }
+    if let Some(nfc) = &b.nfc {
+        claim(&nfc.tx, "nfc tx")?;
+        claim(&nfc.rx, "nfc rx")?;
+    }
     Ok(())
 }
 
@@ -1594,6 +1684,17 @@ pub fn generate_rust(b: &BoardConfig) -> Result<String, Error> {
         "pub const BOARD_STORAGE_BOND_BYTES: usize = {};\n",
         b.storage.bond_bytes
     ));
+    out.push_str(&format!(
+        "pub const BOARD_HAS_NFC: bool = {};\n",
+        b.nfc.is_some()
+    ));
+    if let Some(nfc) = &b.nfc {
+        out.push_str(&format!(
+            "pub const BOARD_NFC_CONTROLLER: &str = {};\n",
+            rust_str(&nfc.controller)
+        ));
+        out.push_str(&format!("pub const BOARD_NFC_BAUD: u32 = {};\n", nfc.baud));
+    }
 
     if is_esp32 {
         let boot = b.button("boot").ok_or_else(|| {
@@ -1788,6 +1889,16 @@ pub fn generate_rust(b: &BoardConfig) -> Result<String, Error> {
             "#[macro_export]\nmacro_rules! board_led_pin {{\n    ($p:expr) => {{ $p.{} }};\n}}\n\n",
             led.pin.peripheral()
         ));
+        if let Some(nfc) = &b.nfc {
+            out.push_str(&format!(
+                "#[macro_export]\nmacro_rules! board_nfc_tx_pin {{\n    ($p:expr) => {{ $p.{} }};\n}}\n\n",
+                nfc.tx.peripheral()
+            ));
+            out.push_str(&format!(
+                "#[macro_export]\nmacro_rules! board_nfc_rx_pin {{\n    ($p:expr) => {{ $p.{} }};\n}}\n\n",
+                nfc.rx.peripheral()
+            ));
+        }
         if b.chip == "ch32v203" {
             let noise = b.entropy_noise.as_ref().ok_or_else(|| {
                 Error::new(format!(
@@ -1842,8 +1953,10 @@ fn emit_board_info(out: &mut String, b: &BoardConfig, chip_display: &str) -> Res
         chip_has_hardware_rng(&b.chip)
     ));
     out.push_str(&format!(
-        "    transports: Transports {{ usb_hid: {}, ble: {} }},\n",
-        b.transports.usb_hid, b.transports.ble
+        "    transports: Transports {{ usb_hid: {}, ble: {}, nfc: {} }},\n",
+        b.transports.usb_hid,
+        b.transports.ble,
+        b.nfc.is_some()
     ));
     out.push_str(&format!(
         "    peripherals: PeripheralsInfo {{ display: {}, keypad: {}, buttons: {}, led: {}, fingerprint: {}, console: {} }},\n",
@@ -1955,6 +2068,28 @@ pub fn field_value(b: &BoardConfig, field: &str) -> Result<String, Error> {
         "pairing.io" => b.pairing.io.clone(),
         "transports.ble" => b.transports.ble.to_string(),
         "transports.usb-hid" => b.transports.usb_hid.to_string(),
+        "transports.nfc" => b.nfc.is_some().to_string(),
+        "nfc.controller" => b
+            .nfc
+            .as_ref()
+            .map(|n| n.controller.clone())
+            .unwrap_or_default(),
+        "nfc.bus" => b.nfc.as_ref().map(|n| n.bus.clone()).unwrap_or_default(),
+        "nfc.tx" => b
+            .nfc
+            .as_ref()
+            .map(|n| n.tx.field_string())
+            .unwrap_or_default(),
+        "nfc.rx" => b
+            .nfc
+            .as_ref()
+            .map(|n| n.rx.field_string())
+            .unwrap_or_default(),
+        "nfc.baud" => b
+            .nfc
+            .as_ref()
+            .map(|n| n.baud.to_string())
+            .unwrap_or_else(|| "0".to_string()),
         other => return Err(Error::new(format!("unknown field `{other}`"))),
     };
     Ok(v)

@@ -11,15 +11,29 @@ path = "src/main.rs"
 test = false
 
 [features]
-default = ["ch32v307vct6"]
+default = ["ch32v307vct6", "devkit"]
+# Plain CH32V307 DevKit board (default).
+devkit = [
+  "dep:librekey-board-ch32v307-devkit",
+  "librekey-board-ch32v307-devkit/board-ch32v307-devkit",
+]
+# CH32V307 DevKit + PN532 NFC (USART3 HSU) instead of the plain DevKit.
+pn532 = [
+  "dep:librekey-board-ch32v307-pn532",
+  "dep:librekey-nfc",
+  "dep:librekey-pn532",
+  "librekey-board-ch32v307-pn532/board-ch32v307-pn532",
+]
 ch32v307vct6 = [
   "librekey-ch32v307/ch32v307vct6",
-  "librekey-board-ch32v307-devkit/ch32v307vct6",
+  "librekey-board-ch32v307-devkit?/ch32v307vct6",
+  "librekey-board-ch32v307-pn532?/ch32v307vct6",
   "ch32-hal/ch32v307vct6",
 ]
 ch32v307rct6 = [
   "librekey-ch32v307/ch32v307rct6",
-  "librekey-board-ch32v307-devkit/ch32v307rct6",
+  "librekey-board-ch32v307-devkit?/ch32v307rct6",
+  "librekey-board-ch32v307-pn532?/ch32v307rct6",
   "ch32-hal/ch32v307rct6",
 ]
 
@@ -28,7 +42,10 @@ librekey-core = { workspace = true }
 librekey-usb = { workspace = true }
 librekey-ch32v307 = { workspace = true, default-features = false }
 librekey-board = { workspace = true, default-features = false }
-librekey-board-ch32v307-devkit = { workspace = true, default-features = false }
+librekey-board-ch32v307-devkit = { workspace = true, optional = true, default-features = false }
+librekey-board-ch32v307-pn532 = { workspace = true, optional = true, default-features = false }
+librekey-nfc = { workspace = true, optional = true }
+librekey-pn532 = { workspace = true, optional = true }
 
 ch32-hal = { git = "https://github.com/ch32-rs/ch32-hal", rev = "5bf44fe1ddbe653b28d6b40e231182de283be25b", default-features = false, features = [
     "embassy",

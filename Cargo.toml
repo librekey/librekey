@@ -5,6 +5,7 @@ members = [
     "crates/librekey-host",
     "crates/librekey-ble",
     "crates/librekey-nfc",
+    "crates/librekey-pn532",
     "crates/librekey-ui",
     "crates/librekey-store",
     "crates/librekey-board",
@@ -24,6 +25,7 @@ members = [
     "boards/ch32v203-ref",
     "boards/ch32v208-devkit",
     "boards/ch32v307-devkit",
+    "boards/ch32v307-pn532",
     "boards/nrf52840-dongle",
     "boards/esp32-devkit",
     "boards/esp32p4-devkit",
@@ -50,12 +52,15 @@ license = "MIT OR Apache-2.0"
 librekey-core = { path = "crates/librekey-core" }
 librekey-store = { path = "crates/librekey-store" }
 librekey-ble = { path = "crates/librekey-ble" }
+librekey-nfc = { path = "crates/librekey-nfc" }
+librekey-pn532 = { path = "crates/librekey-pn532" }
 librekey-board = { path = "crates/librekey-board" }
 librekey-usb = { path = "crates/librekey-usb" }
 librekey-board-config = { path = "crates/librekey-board-config" }
 librekey-board-ch32v203-ref = { path = "boards/ch32v203-ref" }
 librekey-board-ch32v208-devkit = { path = "boards/ch32v208-devkit" }
 librekey-board-ch32v307-devkit = { path = "boards/ch32v307-devkit" }
+librekey-board-ch32v307-pn532 = { path = "boards/ch32v307-pn532" }
 librekey-board-nrf52840-dongle = { path = "boards/nrf52840-dongle" }
 librekey-board-esp32-devkit = { path = "boards/esp32-devkit" }
 librekey-board-esp32p4-devkit = { path = "boards/esp32p4-devkit" }
