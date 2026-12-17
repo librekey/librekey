@@ -887,8 +887,7 @@ impl<S: Storage, P: Platform> Authenticator<S, P> {
         // Deadlines, keepalives.
         let mut expired: Option<Origin> = None;
         let mut keepalive: Option<Origin> = None;
-        {
-            let p = self.pending.as_mut().expect("checked above");
+        if let Some(p) = self.pending.as_mut() {
             let origin = p.origin();
             let (deadline, last_keepalive) = match p {
                 Pending::MakeCredential {
@@ -929,21 +928,21 @@ impl<S: Storage, P: Platform> Authenticator<S, P> {
     }
 
     fn handle_confirm(&mut self, now_ms: u64) {
-        match self.pending.as_ref() {
-            Some(Pending::Uv { .. }) => {
-                // A confirm key press does not answer a PIN prompt.
-                return;
-            }
-            Some(_) => {}
-            None => return,
+        let Some(p) = self.pending.take() else {
+            return;
+        };
+        if matches!(p, Pending::Uv { .. }) {
+            // A confirm key press does not answer a PIN prompt.
+            self.pending = Some(p);
+            return;
         }
         // Anti-hammering cooldown after repeated explicit denials.
-        let idx = transport_index(self.pending.as_ref().unwrap().origin().transport());
+        let idx = transport_index(p.origin().transport());
         if now_ms < self.cooldown_until_ms[idx] {
+            self.pending = Some(p);
             return;
         }
         self.deny_streak[idx] = 0;
-        let p = self.pending.take().unwrap();
         self.clear_prompt();
         self.finish_pending(p);
     }
@@ -1030,7 +1029,7 @@ impl<S: Storage, P: Platform> Authenticator<S, P> {
                 }
             }
             PinStage::SetFirst => {
-                let first = PinBuffer::new(pin.as_bytes()).unwrap();
+                let first = pin.clone();
                 self.set_pin_prompt(PinPurpose::ConfirmNew, origin.transport());
                 self.pending = Some(Pending::Uv {
                     origin,
@@ -1085,7 +1084,7 @@ impl<S: Storage, P: Platform> Authenticator<S, P> {
                 }
             }
             PinStage::ChangeNew => {
-                let first = PinBuffer::new(pin.as_bytes()).unwrap();
+                let first = pin.clone();
                 self.set_pin_prompt(PinPurpose::ChangeNewConfirm, origin.transport());
                 self.pending = Some(Pending::Uv {
                     origin,

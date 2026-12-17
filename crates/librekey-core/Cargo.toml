@@ -15,3 +15,5 @@ aes.workspace = true
 default = []
 # Enable `storage::MemoryStorage` (needs alloc; host/test builds).
 memory-storage = []
+# Enable `crypto::verify_der` (host tests / simulator only; firmware omits it).
+verify = []

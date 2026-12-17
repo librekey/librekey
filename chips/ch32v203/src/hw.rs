@@ -8,7 +8,7 @@
 
 use ch32_hal as hal;
 use hal::flash::{Blocking, Flash};
-use librekey_core::crypto::{Drbg, sha256};
+use librekey_core::crypto::{Drbg, fold_drbg_seed};
 
 use crate::store::{FLASH_PAGE_SIZE, PageFlash, STORE_OFFSET};
 
@@ -68,38 +68,13 @@ pub struct Entropy {
 impl Entropy {
     pub fn new(boot_jitter: &[u8]) -> Self {
         let uid = hal::signature::unique_id();
-        let mut seed_input = [0u8; 64];
-        let mut n = 0;
-        let tag = b"librekey-ch32v203-entropy-v1";
-        seed_input[..tag.len()].copy_from_slice(tag);
-        n += tag.len();
-        seed_input[n..n + uid.len()].copy_from_slice(&uid);
-        n += uid.len();
-        seed_input[n..n + 4].copy_from_slice(&(crate::store::FLASH_BYTES as u32).to_le_bytes());
-        n += 4;
-        // Fold boot jitter with SHA-256 if it is longer than the seed buffer.
-        let digest = {
-            let mut buf = [0u8; 96];
-            let mut len = 0;
-            buf[..n].copy_from_slice(&seed_input[..n]);
-            len += n;
-            let take = core::cmp::min(boot_jitter.len(), buf.len() - len);
-            buf[len..len + take].copy_from_slice(&boot_jitter[..take]);
-            len += take;
-            let mut folded = sha256(&buf[..len]);
-            let mut off = take;
-            while off < boot_jitter.len() {
-                let chunk = core::cmp::min(32, boot_jitter.len() - off);
-                let mut h_in = [0u8; 64];
-                h_in[..32].copy_from_slice(&folded);
-                h_in[32..32 + chunk].copy_from_slice(&boot_jitter[off..off + chunk]);
-                folded = sha256(&h_in[..32 + chunk]);
-                off += chunk;
-            }
-            folded
-        };
+        let flash = (crate::store::FLASH_BYTES as u32).to_le_bytes();
+        let seed = fold_drbg_seed(
+            &[b"librekey-ch32v203-entropy-v1", &uid, &flash],
+            boot_jitter,
+        );
         Self {
-            drbg: Drbg::from_seed(&digest),
+            drbg: Drbg::from_seed(&seed),
         }
     }
 
@@ -125,32 +100,10 @@ pub fn flash_size_kb() -> u16 {
 
 /// USB device identity and HID descriptors for the passkey authenticator.
 pub mod usb {
-    /// pid.codes open-source VID. The PID below is a development placeholder
-    /// and must be registered before distributing hardware.
-    pub const VID: u16 = 0x1209;
+    pub use librekey_core::usb::{MAX_POWER_MA, VID};
+
     pub const PID: u16 = 0x0002;
     pub const MANUFACTURER: &str = "LibreKey";
     pub const PRODUCT: &str = "LibreKey Passkey (CH32V203)";
-    pub const MAX_POWER_MA: u16 = 100;
-
-    /// HID report descriptor for CTAPHID: FIDO usage page 0xF1D0, application
-    /// usage 0x01, 64-byte input and 64-byte output reports, no report IDs.
-    pub const HID_REPORT_DESCRIPTOR: &[u8] = &[
-        0x06, 0xD0, 0xF1, // Usage Page (FIDO Alliance 0xF1D0)
-        0x09, 0x01, // Usage (CTAPHID 0x01)
-        0xA1, 0x01, // Collection (Application)
-        0x09, 0x20, //   Usage (Input Report Data 0x20)
-        0x15, 0x00, //   Logical Minimum (0)
-        0x26, 0xFF, 0x00, //   Logical Maximum (255)
-        0x75, 0x08, //   Report Size (8 bits)
-        0x95, 0x40, //   Report Count (64)
-        0x81, 0x02, //   Input (Data, Var, Abs)
-        0x09, 0x21, //   Usage (Output Report Data 0x21)
-        0x15, 0x00, //   Logical Minimum (0)
-        0x26, 0xFF, 0x00, //   Logical Maximum (255)
-        0x75, 0x08, //   Report Size (8 bits)
-        0x95, 0x40, //   Report Count (64)
-        0x91, 0x02, //   Output (Data, Var, Abs)
-        0xC0, // End Collection
-    ];
+    pub const HID_REPORT_DESCRIPTOR: &[u8] = &librekey_core::usb::HID_REPORT_DESCRIPTOR;
 }

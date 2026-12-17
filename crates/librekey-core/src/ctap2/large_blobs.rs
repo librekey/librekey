@@ -91,7 +91,7 @@ pub(crate) fn handle<S: Storage, P: Platform>(
     }
 
     // set
-    let set = set.unwrap();
+    let set = set.ok_or(CtapError::InvalidParameter)?;
     let offset = offset.ok_or(CtapError::MissingParameter)?;
     let length = length.ok_or(CtapError::MissingParameter)?;
     if set.is_empty() || set.len() > MAX_FRAGMENT_LENGTH {

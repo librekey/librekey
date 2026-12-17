@@ -6,7 +6,7 @@ license.workspace = true
 description = "Host-side test harness for librekey-core (VirtualAuthenticator, HostPlatform)"
 
 [dependencies]
-librekey-core = { workspace = true, features = ["memory-storage"] }
+librekey-core = { workspace = true, features = ["memory-storage", "verify"] }
 p256.workspace = true
 
 [dev-dependencies]

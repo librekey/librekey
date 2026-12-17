@@ -119,6 +119,15 @@ impl PinBuffer {
     }
 }
 
+impl Clone for PinBuffer {
+    fn clone(&self) -> Self {
+        Self {
+            buf: self.buf,
+            len: self.len,
+        }
+    }
+}
+
 impl Drop for PinBuffer {
     fn drop(&mut self) {
         for b in self.buf.iter_mut() {

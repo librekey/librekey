@@ -167,16 +167,19 @@ fn session_keys<S: Storage, P: Platform>(
     protocol: Option<u64>,
     peer: Option<([u8; 32], [u8; 32])>,
     key_agreement_required: bool,
-) -> CtapResult<SessionKeys> {
+) -> CtapResult<(u8, SessionKeys)> {
     let protocol = protocol.ok_or(CtapError::MissingParameter)?;
     if protocol != 1 && protocol != 2 {
         return Err(CtapError::InvalidParameter);
     }
     if !key_agreement_required {
-        return Ok(SessionKeys {
-            enc_key: [0; 32],
-            auth_key: [0; 32],
-        });
+        return Ok((
+            protocol as u8,
+            SessionKeys {
+                enc_key: [0; 32],
+                auth_key: [0; 32],
+            },
+        ));
     }
     let (px, py) = peer.ok_or(CtapError::MissingParameter)?;
     let priv_key = auth.key_agreement.ok_or(CtapError::InvalidParameter)?;
@@ -194,10 +197,10 @@ fn session_keys<S: Storage, P: Platform>(
         }
     };
     crypto::zeroize(&mut shared_x);
-    Ok(keys)
+    Ok((protocol as u8, keys))
 }
 
-fn verify_param(protocol: u64, auth_key: &[u8; 32], parts: &[&[u8]], param: &[u8]) -> bool {
+fn verify_param(protocol: u8, auth_key: &[u8; 32], parts: &[&[u8]], param: &[u8]) -> bool {
     let mut mac = crypto::HmacCtx::new(auth_key);
     for p in parts {
         mac.update(p);
@@ -310,8 +313,7 @@ fn set_pin<S: Storage, P: Platform>(
     if auth.state.pin_set {
         return Err(CtapError::PinAuthInvalid);
     }
-    let keys = session_keys(auth, protocol, peer, true)?;
-    let protocol = protocol.unwrap();
+    let (protocol, keys) = session_keys(auth, protocol, peer, true)?;
     let new_pin_enc = new_pin_enc.ok_or(CtapError::MissingParameter)?;
     let param = pin_param.ok_or(CtapError::MissingParameter)?;
     if !verify_param(protocol, &keys.auth_key, &[new_pin_enc], param) {
@@ -357,8 +359,7 @@ fn change_pin<S: Storage, P: Platform>(
     if auth.state.pin_retries == 0 {
         return Err(CtapError::PinBlocked);
     }
-    let keys = session_keys(auth, protocol, peer, true)?;
-    let protocol = protocol.unwrap();
+    let (protocol, keys) = session_keys(auth, protocol, peer, true)?;
     let new_pin_enc = new_pin_enc.ok_or(CtapError::MissingParameter)?;
     let pin_hash_enc = pin_hash_enc.ok_or(CtapError::MissingParameter)?;
     let param = pin_param.ok_or(CtapError::MissingParameter)?;
@@ -398,15 +399,14 @@ fn verify_pin_for_token<S: Storage, P: Platform>(
     peer: Option<([u8; 32], [u8; 32])>,
     pin_param: Option<&[u8]>,
     pin_hash_enc: Option<&[u8]>,
-) -> CtapResult<SessionKeys> {
+) -> CtapResult<(u8, SessionKeys)> {
     if !auth.state.pin_set {
         return Err(CtapError::PinNotSet);
     }
     if auth.state.pin_retries == 0 {
         return Err(CtapError::PinBlocked);
     }
-    let keys = session_keys(auth, protocol, peer, true)?;
-    let protocol = protocol.unwrap();
+    let (protocol, keys) = session_keys(auth, protocol, peer, true)?;
     let pin_hash_enc = pin_hash_enc.ok_or(CtapError::MissingParameter)?;
     let param = pin_param.ok_or(CtapError::MissingParameter)?;
     if !verify_param(protocol, &keys.auth_key, &[pin_hash_enc], param) {
@@ -419,7 +419,7 @@ fn verify_pin_for_token<S: Storage, P: Platform>(
     if auth.state.force_pin_change {
         return Err(CtapError::PinPolicyViolation);
     }
-    Ok(keys)
+    Ok((protocol, keys))
 }
 
 fn encrypt_token(keys: &SessionKeys, token: [u8; 32], out: &mut [u8]) -> CtapResult<usize> {
@@ -442,8 +442,8 @@ fn get_pin_token<S: Storage, P: Platform>(
     out: &mut [u8],
     now_ms: u64,
 ) -> CtapResult<usize> {
-    let keys = verify_pin_for_token(auth, protocol, peer, pin_param, pin_hash_enc)?;
-    let token = auth.issue_pin_token(perm::LEGACY_DEFAULT, None, now_ms, protocol.unwrap() as u8);
+    let (protocol, keys) = verify_pin_for_token(auth, protocol, peer, pin_param, pin_hash_enc)?;
+    let token = auth.issue_pin_token(perm::LEGACY_DEFAULT, None, now_ms, protocol);
     encrypt_token(&keys, token, out)
 }
 
@@ -479,7 +479,7 @@ fn get_pin_token_with_permissions<S: Storage, P: Platform>(
         }
         None => None,
     };
-    let keys = verify_pin_for_token(auth, protocol, peer, pin_param, pin_hash_enc)?;
-    let token = auth.issue_pin_token(permissions, rp_id_hash, now_ms, protocol.unwrap() as u8);
+    let (protocol, keys) = verify_pin_for_token(auth, protocol, peer, pin_param, pin_hash_enc)?;
+    let token = auth.issue_pin_token(permissions, rp_id_hash, now_ms, protocol);
     encrypt_token(&keys, token, out)
 }

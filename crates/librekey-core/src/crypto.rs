@@ -288,7 +288,9 @@ pub fn ecdh(
 }
 
 /// Verify an ASN.1 DER encoded ECDSA P-256 / SHA-256 signature.
-/// Used by the host simulator and tests; firmware does not call it.
+/// Used by the host simulator and tests; firmware does not call it, so it is
+/// compiled out unless the `verify` feature (or a test build) is enabled.
+#[cfg(any(test, feature = "verify"))]
 pub fn verify_der(x: &[u8; 32], y: &[u8; 32], msg: &[u8], der: &[u8]) -> bool {
     use p256::ecdsa::signature::Verifier;
     use p256::ecdsa::{Signature, VerifyingKey};
@@ -304,6 +306,36 @@ pub fn verify_der(x: &[u8; 32], y: &[u8; 32], msg: &[u8], der: &[u8]) -> bool {
         return false;
     };
     vk.verify(msg, &sig).is_ok()
+}
+
+/// Fold an arbitrary prefix (chip/board identifiers and tags) and boot-time
+/// jitter into a 32-byte DRBG seed.
+///
+/// The prefix and the leading jitter bytes share a 96-byte initial hash;
+/// remaining jitter is folded in 32-byte chunks so no boot entropy is
+/// silently truncated.
+pub fn fold_drbg_seed(prefix: &[&[u8]], jitter: &[u8]) -> [u8; 32] {
+    let mut buf = [0u8; 96];
+    let mut len = 0;
+    for part in prefix {
+        let take = core::cmp::min(part.len(), buf.len() - len);
+        buf[len..len + take].copy_from_slice(&part[..take]);
+        len += take;
+    }
+    let take = core::cmp::min(jitter.len(), buf.len() - len);
+    buf[len..len + take].copy_from_slice(&jitter[..take]);
+    len += take;
+    let mut folded = sha256(&buf[..len]);
+    let mut off = take;
+    while off < jitter.len() {
+        let chunk = core::cmp::min(32, jitter.len() - off);
+        let mut h_in = [0u8; 64];
+        h_in[..32].copy_from_slice(&folded);
+        h_in[32..32 + chunk].copy_from_slice(&jitter[off..off + chunk]);
+        folded = sha256(&h_in[..32 + chunk]);
+        off += chunk;
+    }
+    folded
 }
 
 /// SHA-256 based deterministic random bit generator (counter mode).
