@@ -1,0 +1,116 @@
+//! ESP32-P4 hardware glue: flash region backed store, hardware entropy and
+//! USB device identity.
+
+use core::cell::RefCell;
+
+use esp_hal::rng::Rng;
+
+use librekey_core::error::StorageError;
+use librekey_store::{FLASH_PAGE_SIZE, PageFlash};
+
+use crate::store::{SECTOR_SIZE, STORE_BYTES};
+
+/// Hardware RNG wrapper for the core's entropy needs.
+///
+/// The ESP32-P4 RNG is seeded by internal noise; `Rng::random` blocks only for
+/// the few cycles needed to produce a 32-bit word, so it is safe to call from
+/// the synchronous platform callbacks.
+pub struct Entropy {
+    rng: Rng,
+}
+
+impl Entropy {
+    pub fn new() -> Self {
+        Self { rng: Rng::new() }
+    }
+
+    /// Fill `out` with hardware random bytes.
+    pub fn fill(&mut self, out: &mut [u8]) {
+        let (chunks, rem) = out.as_chunks_mut::<4>();
+        for c in chunks {
+            *c = self.rng.random().to_le_bytes();
+        }
+        if !rem.is_empty() {
+            let word = self.rng.random().to_le_bytes();
+            rem.copy_from_slice(&word[..rem.len()]);
+        }
+    }
+}
+
+impl Default for Entropy {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// Shared flash region backing the credential store inside the `storage`
+/// partition.
+///
+/// `FlashRegion` needs `&mut self` for every operation, so the board places it
+/// in a `RefCell` and hands the [`HwFlash`] view to the store.
+pub struct HwFlash {
+    region: &'static RefCell<esp_bootloader_esp_idf::partitions::FlashRegion<'static, 'static>>,
+    base: usize,
+}
+
+impl HwFlash {
+    pub fn new(
+        region: &'static RefCell<esp_bootloader_esp_idf::partitions::FlashRegion<'static, 'static>>,
+        base: usize,
+    ) -> Self {
+        debug_assert!(base.is_multiple_of(SECTOR_SIZE));
+        Self { region, base }
+    }
+
+    pub fn capacity(&self) -> usize {
+        self.region.borrow().capacity().saturating_sub(self.base)
+    }
+}
+
+impl PageFlash for HwFlash {
+    fn read(&mut self, offset: usize, out: &mut [u8]) {
+        // Reads inside the partition after boot are expected to succeed; a
+        // failed read leaves the buffer untouched and the store's CRC check
+        // rejects the snapshot.
+        if let Ok(mut region) = self.region.try_borrow_mut() {
+            let _ = region.read((self.base + offset) as u32, out);
+        }
+    }
+
+    fn program(&mut self, offset: usize, data: &[u8; FLASH_PAGE_SIZE]) -> Result<(), StorageError> {
+        let Ok(mut region) = self.region.try_borrow_mut() else {
+            return Err(StorageError::Io);
+        };
+        region
+            .write((self.base + offset) as u32, data)
+            .map_err(|_| StorageError::Io)
+    }
+
+    fn erase(&mut self, offset: usize) -> Result<(), StorageError> {
+        let sector = ((self.base + offset) & !(SECTOR_SIZE - 1)) as u32;
+        let Ok(mut region) = self.region.try_borrow_mut() else {
+            return Err(StorageError::Io);
+        };
+        region
+            .erase(sector, sector + SECTOR_SIZE as u32)
+            .map_err(|_| StorageError::Io)
+    }
+
+    fn erase_size(&self) -> usize {
+        SECTOR_SIZE
+    }
+}
+
+const _: () = {
+    assert!(STORE_BYTES <= 16 * 1024);
+};
+
+/// USB device identity for the ESP32-P4 authenticator (HID CTAPHID).
+pub mod usb {
+    /// OpenMoko/pid.codes allocated LibreKey USB vendor ID.
+    pub const VID: u16 = librekey_core::usb::VID;
+    pub const PID: u16 = 0x0005;
+    pub const MANUFACTURER: &str = "LibreKey";
+    pub const PRODUCT: &str = "LibreKey Passkey (ESP32-P4)";
+    pub const MAX_POWER_MA: u16 = librekey_core::usb::MAX_POWER_MA;
+}

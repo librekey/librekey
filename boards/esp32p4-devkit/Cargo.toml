@@ -1,0 +1,28 @@
+[package]
+name = "librekey-board-esp32p4-devkit"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "LibreKey board: Espressif ESP32-P4 devkit (flash storage partition, GPIO35 confirm button, status LED, USB OTG transport)"
+
+[features]
+default = ["esp32p4", "board-esp32p4-devkit"]
+esp32p4 = [
+  "librekey-esp32p4/esp32p4",
+  "esp-hal/esp32p4",
+  "esp-bootloader-esp-idf/esp32p4",
+]
+
+board-esp32p4-devkit = []
+
+[build-dependencies]
+librekey-board-config = { workspace = true }
+
+[dependencies]
+librekey-board = { workspace = true }
+librekey-esp32p4 = { workspace = true, default-features = false }
+
+[target.'cfg(target_arch = "riscv32")'.dependencies]
+esp-hal = { version = "1.3.0", features = ["unstable"] }
+esp-bootloader-esp-idf = { version = "0.7.0", features = ["unstable-hal"] }
+static_cell = "2.1.1"

@@ -1,7 +1,7 @@
 //! Shared USB CTAPHID transport for LibreKey USB firmwares.
 //!
-//! The CH32V203, STM32F411 and RP2040 ports differ only in how the USB
-//! driver is constructed and how the board reacts to events. Everything
+//! The CH32V203, STM32F411, RP2040, RP2350 and ESP32-P4 ports differ only in
+//! how the USB driver is constructed and how the board reacts to events. Everything
 //! else is identical and lives here:
 //!
 //! * the USB device configuration ([`UsbIdentity`]: VID/PID, strings,
@@ -209,3 +209,6 @@ pub async fn run_ctaphid<'d, D, S, P, F>(
 
     join(usb_fut, join(reader_fut, device_fut)).await;
 }
+
+#[cfg(feature = "usb-next")]
+pub mod next;

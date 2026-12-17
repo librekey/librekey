@@ -1,14 +1,18 @@
-# ESP32 RISC-V family port — native BLE authenticator
+# ESP32 port — native BLE authenticator family + ESP32-P4 USB HID
 
-LibreKey's BLE-only port family: a passkey authenticator for the Espressif
-**ESP32 RISC-V** MCUs using `esp-hal` 1.3 + `esp-radio`'s BLE controller +
-[`trouble-host`](https://github.com/embassy-rs/trouble) for the BLE host stack
-(GATT server, SMP with LE Secure Connections and bonding).
+LibreKey's Espressif port family covers two architectures:
 
-None of these RISC-V parts has a USB-OTG controller (only a fixed-function
-**USB Serial/JTAG** controller on C3/C5/C6/C61/H2, and none on C2), so a
-USB-HID CTAPHID transport is impossible; the host transport is **BLE**
-(CTAP2 over BLE) and USB/UART is only a console for logs and pairing codes.
+* **ESP32 BLE RISC-V family** (C2/C3/C5/C6/C61/H2): `esp-hal` 1.3 +
+  `esp-radio`'s BLE controller + [`trouble-host`](https://github.com/embassy-rs/trouble)
+  (GATT server, SMP with LE Secure Connections and bonding). None of these
+  parts has a USB-OTG controller (only a fixed-function **USB Serial/JTAG**
+  controller on C3/C5/C6/C61/H2, and none on C2), so the host transport is
+  **BLE** (CTAP2 over BLE) and USB/UART is only a console for logs and
+  pairing codes.
+* **ESP32-P4 USB HID port**: dual-core RV32IMAFC with USB 2.0 OTG and
+  **no BLE radio**, so it uses the shared USB HID CTAPHID transport
+  (`librekey-usb::next` on `embassy-usb` 0.7 + `esp-hal` 1.3 USB OTG driver)
+  and a dedicated `storage` flash partition.
 
 ## Supported chips
 
@@ -51,10 +55,10 @@ Notes:
   `esp-println` and `esp-bootloader-esp-idf` all take the same chip feature;
   see `chips/esp32/Cargo.toml`, `boards/esp32-devkit/Cargo.toml` and
   `firmware/esp32/Cargo.toml`.
-* Not covered: **ESP32-H4** (preview part, `riscv32imafc` plus a USB OTG FS
-  peripheral) and **ESP32-P4** (RISC-V with USB 2.0 OTG but **no BLE radio**;
-  it would need a USB-HID CTAPHID port instead of this BLE stack). The
-  Xtensa ESP32/S2/S3 are outside this RISC-V family.
+* Not covered by the BLE stack: **ESP32-H4** (preview part, `riscv32imafc`
+  plus a USB OTG FS peripheral) and the Xtensa ESP32/S2/S3. **ESP32-P4** is
+  supported by its own USB-HID port described below (`chips/esp32p4`,
+  `boards/esp32p4-devkit`, `firmware/esp32p4`, target `riscv32imafc-unknown-none-elf`).
 
 ## Board profiles (KDL)
 
@@ -79,6 +83,7 @@ Current profiles:
 | `stm32f411-blackpill` (STM32F411 default) | `stm32f411` | 512 KiB | none (USB HID only) | confirm PA0, active high | status PC13, active low | 12 KiB storage |
 | `rp2040-pico` (RP2040 default) | `rp2040` | 2 MiB | none (USB HID only) | confirm GPIO15, active low | status GPIO25, active high | 12 KiB storage |
 | `rp2350-pico` (RP2350 default) | `rp2350` | 4 MiB | none (USB HID only) | confirm GPIO15, active low | status GPIO25, active high | 12 KiB storage, hardware TRNG |
+| `esp32p4-devkit` (ESP32-P4 default) | `esp32p4` | 16 MiB | none (USB HID only) | confirm GPIO35, active low | status GPIO2, active high | 12 KiB storage in 16 KiB custom partition, hardware RNG, USB FS GPIO26/27 |
 
 A profile declares `name`, `chip`, `target`, `flash { size; mode }`,
 `transports { ble; usb-hid }`, `console` (`usb-serial-jtag { dp; dm }` and/or
@@ -540,6 +545,31 @@ cargo build -p librekey-fw-ch32v203 --release --target riscv32imc-unknown-none-e
 dependency enables `critical-section/restore-state-u32`, which conflicts with
 `ch32-hal`'s feature on the host target, and the firmware is `no_main` RISC-V
 only.
+
+
+## ESP32-P4 USB HID port
+
+| Item | Value |
+| --- | --- |
+| Chip / target | ESP32-P4 (dual-core RV32IMAFC, 768 KiB SRAM, USB 2.0 OTG FS/HS, hardware RNG, no BLE/Wi-Fi) · `riscv32imafc-unknown-none-elf` |
+| Chip crate | `chips/esp32p4` — 4 KiB flash-sector store geometry, `HwFlash<FlashRegion>`, `Entropy` over `esp-hal::rng::Rng`, USB PID `0x0005`, product `LibreKey Passkey (ESP32-P4)` |
+| Board crate | `boards/esp32p4-devkit` — KDL-generated `BOARD_INFO`/pin macros; finds the 16 KiB `storage` partition (custom type `0x40`, subtype `0x00`) via `esp-bootloader-esp-idf` + `esp-hal::flash::Flash`, `ButtonPlatform`, status LED; hands `USB_FS` + GPIO26/27 to firmware |
+| Firmware | `firmware/esp32p4` — `esp-hal` 1.3 + `esp-rtos` 0.5 (`#[esp_hal::main]`, `TimerGroup`), `Usb::new_fs(USB_FS, GPIO27, GPIO26)` (D+ = GPIO27, D− = GPIO26), `esp_hal::usb::otg::embassy_usb_device::Driver`, `librekey-usb::next::run_ctaphid`, `esp_bootloader_esp_idf::esp_app_desc!()`, `linkall.x` |
+| Partition table | `firmware/esp32p4/partitions.csv` — 16 KiB `storage` partition at the end, 2 MiB app region (`0x1D0000`), fits 2/4/8/16 MiB flash |
+| USB stack | `esp-hal` 1.3's OTG driver implements `embassy-usb-driver` 0.3, so `librekey-usb` has a `usb-next` feature enabling `librekey-usb::next` built on `embassy-usb` 0.7; legacy CH32/STM32/RP ports keep the pinned `embassy-usb` 0.6 git revision |
+| Status LED | lit while the engine is waiting for user presence (`Activity != Idle`) or on WINK |
+
+Default board profile (`boards/esp32p4-devkit.kdl`): confirm/BOOT on GPIO35
+(active low, common on ESP32-P4 devkits), status LED on GPIO2 (active high —
+adjust the KDL profile if your board differs), no console, pairing `none`,
+12 KiB credential store + 4 KiB spare sector. The dedicated USB FS pins are
+GPIO26 (D−) / GPIO27 (D+); there is no USB Serial/JTAG console on the P4.
+
+```sh
+cargo build -p librekey-fw-esp32p4 --release --target riscv32imafc-unknown-none-elf
+espflash flash --chip esp32p4 --partition-table firmware/esp32p4/partitions.csv \
+    target/riscv32imafc-unknown-none-elf/release/librekey-esp32p4
+```
 
 ## Resource usage (release)
 

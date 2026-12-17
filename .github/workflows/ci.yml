@@ -78,6 +78,10 @@ jobs:
             pkg: librekey-fw-esp32
             target: riscv32imac-unknown-none-elf
             args: "--no-default-features --features esp32h2"
+          - name: esp32p4
+            pkg: librekey-fw-esp32p4
+            target: riscv32imafc-unknown-none-elf
+            args: ""
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable

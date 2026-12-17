@@ -387,3 +387,12 @@ just package            # 打包 9 个 ELF + 文档
 * **构建/CI/文档**：workspace 注册 `librekey-rp2350`、`librekey-board-rp2350-pico`、`librekey-fw-rp2350`；`just build-rp2350` 并纳入 `build-all`；CI 固件矩阵新增 `rp2350`；README、`docs/architecture.md`、`docs/esp32.md` 板型表同步。
 * **验证**：`librekey-board-rp2350-pico` 1 项单测、`librekey-board-config` 9 项单测通过；`cargo build -p librekey-fw-rp2350 --release --target thumbv8m.main-none-eabihf --offline` 成功（ELF 84,132 B，首段 `0x10000000` 处为 `IMAGE_DEF` 块，向量表位于 `0x10000200`）。
 * **ESP32-S3 / ESP32-P4 评估**：ESP32-S3 需 Xtensa 工具链（本机未安装 `xtensa-esp32s3-none-elf` / espup，无法离线编译验证）；ESP32-P4 为 RISC-V（`riscv32imac` 已安装）且 `esp-hal` 1.3 支持其 USB OTG，但无 BLE 射频，需要新增独立的 USB-HID 固件（`librekey-usb` + `esp-hal` OTG 驱动）及外置 flash 分区布局，暂未开始。
+
+## ESP32-P4（USB HID）移植（2026-12-17）
+
+* **芯片层 `chips/esp32p4`**：ESP32-P4 双核 RV32IMAFC，4 KiB flash 扇区几何；`HwFlash` 复用 `esp-bootloader-esp-idf` 的 `FlashRegion`，熵源使用硬件 RNG（`esp-hal::rng::Rng`），USB PID `0x0005`、产品名 `LibreKey Passkey (ESP32-P4)`。
+* **板级与 KDL**：新增 `boards/esp32p4-devkit` 与 `boards/esp32p4-devkit.kdl`（chip `esp32p4`、target `riscv32imafc-unknown-none-elf`、flash 16 MiB、USB HID-only、confirm GPIO35 低有效、status LED GPIO2 高有效、12 KiB storage、pairing `none`）；`librekey-board-config` 增加 `esp32p4` 映射与 USB-only 校验分支，现共 12 个 profile。板级从 16 KiB `storage` 分区（custom `0x40/0x00`）挂载 `FlashStore`，并把 `USB_FS`、GPIO26/27 交还固件。
+* **固件 `firmware/esp32p4`**：`esp-hal` 1.3 + `esp-rtos` 0.5，`Usb::new_fs(USB_FS, GPIO27, GPIO26)`（D+/D−）经 `esp_hal::usb::otg::embassy_usb_device::Driver` 接入；因 esp-hal 1.3 USB OTG 实现 `embassy-usb-driver` 0.3，`librekey-usb` 新增 `usb-next` feature 与 `next::run_ctaphid`（基于 `embassy-usb` 0.7），既有 CH32/STM32/RP 固件仍走 `embassy-usb` 0.6 git 固定版本；分区表 `firmware/esp32p4/partitions.csv` 提供 16 KiB storage 分区。
+* **构建/CI/文档**：workspace 注册 `librekey-esp32p4`、`librekey-board-esp32p4-devkit`、`librekey-fw-esp32p4`；`just build-esp32p4` 并纳入 `build-all`/`size`/`package`；CI 固件矩阵新增 `esp32p4`（`riscv32imafc-unknown-none-elf`）；`scripts/package.sh` 支持 `esp32p4`/`rp2350` ELF 与 P4 合并镜像；README、`docs/esp32.md`、`docs/architecture.md` 同步。
+* **验证**：`cargo build -p librekey-fw-esp32p4 --release --target riscv32imafc-unknown-none-elf --offline` 成功（ELF 约 190 KiB）；P4 target clippy `-D warnings` 通过；`librekey-usb --features usb-next` 宿主 clippy 通过；宿主 workspace 测试全部通过；`just board-check` 12 个 profile 通过。
+* **待验证**：ESP32-P4 真机枚举/WebAuthn 联调未做；`boards/esp32p4-devkit.kdl` 的 LED（GPIO2）与按键（GPIO35）引脚为参考板配置，需按实际开发板调整；ESP32-S3 仍缺 Xtensa 工具链（`xtensa-esp32s3-none-elf` / espup），未实现。

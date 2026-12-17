@@ -4,7 +4,7 @@ A hardware **passkey / FIDO2 authenticator** written in Rust: a portable,
 `no_std` CTAPHID + CTAP2 protocol core (`librekey-core`) plus chip ports that
 only have to provide flash storage, randomness and user presence.
 
-Nine firmwares are supported across two ISAs (RISC-V and ARM), on six board
+Eleven firmwares are supported across two ISAs (RISC-V and ARM), on six MCU
 families:
 
 * **WCH CH32V203** (QingKe V4B, RV32IMAC, USB HID) using
@@ -19,6 +19,10 @@ families:
   (RV32IMAC, USB Serial/JTAG, BOOT GPIO28), **ESP32-C6** (RV32IMAC, USB
   Serial/JTAG, GPIO9), **ESP32-C61** (RV32IMAC, USB Serial/JTAG, GPIO9) and
   **ESP32-H2** (RV32IMAC, USB Serial/JTAG, GPIO9). See `docs/esp32.md`.
+* **Espressif ESP32-P4** (dual-core RV32IMAFC, USB 2.0 OTG, no BLE radio)
+  using `esp-hal` 1.3 USB OTG + `librekey-usb` — USB HID CTAPHID transport on
+  the dedicated USB Full-Speed pins (GPIO26/27), hardware RNG, credential
+  store in a dedicated 16 KiB `storage` flash partition; see `docs/esp32.md`.
 * **STM32F411CE** (ARM Cortex-M4F, 512 KiB flash, USB OTG FS HID) using
   `embassy-stm32` — "Black Pill" board: credential store in two dedicated
   128 KiB flash sectors, UID+jitter DRBG entropy, KEY button + PC13 LED
@@ -29,7 +33,7 @@ families:
   GPIO15 button + GPIO25 LED (`ButtonPlatform`, see `docs/rp2040.md`).
 
 > Status: working prototype. The protocol core passes the host end-to-end
-> test suite; all nine firmwares build and link. ESP32-C3 on the LuatOS
+> test suite; all eleven firmwares build and link. ESP32-C3 on the LuatOS
 > CORE-ESP32-C3 board has been flashed and its console boot log verified, but
 > end-to-end host pairing/WebAuthn and the CH32V203 / STM32F411 / RP2040
 > boards still await real-hardware validation (see `docs/ch32v203.md`,
@@ -65,10 +69,13 @@ crates/
   librekey-board-config/ Host+CLI crate: parses/validates KDL board profiles
                      (boards/*.kdl), queries fields for scripts/host tools and
                      generates Rust constants/macros for every board crate
-                     (ESP32 and the CH32V203/STM32F411/RP2040 USB boards)
+                     (ESP32 BLE family, ESP32-P4 and the CH32V203/STM32F411/
+                     RP2040/RP2350 USB boards)
   librekey-usb/      Shared USB CTAPHID stack (embassy-usb): UsbIdentity,
                      TransportBuffers and run_ctaphid() used by the
-                     CH32V203 / STM32F411 / RP2040 firmwares
+                     CH32V203 / STM32F411 / RP2040 / RP2350 firmwares, plus
+                     `next::run_ctaphid` for embassy-usb 0.7 / esp-hal 1.3
+                     USB OTG on ESP32-P4
 chips/
   ch32v203/          CH32V203 chip layer: flash store shim (re-exports
                      librekey-store) and hardware bindings (ch32-hal flash,
@@ -87,6 +94,9 @@ chips/
   rp2350/            RP2350 (ARM Cortex-M33) chip layer: store in top 12 KiB
                      of 4 MiB QSPI flash, HwFlash over embassy-rp (rp235xa),
                      hardware TRNG entropy, USB IDs + HID desc
+  esp32p4/           ESP32-P4 (dual-core RV32IMAFC) chip layer: 4 KiB flash
+                     sector store in the 16 KiB `storage` partition, hardware
+                     RNG, USB identity (PID 0x0005)
 boards/
   *.kdl              KDL v2 board profiles (chip, target, flash size/mode,
                      transports, console/BOOT/LED pins, storage, pairing IO);
@@ -114,6 +124,10 @@ boards/
   rp2350-pico/       Raspberry Pi Pico 2 (RP2350): FlashStore in top 12 KiB
                      of 4 MiB flash, hardware TRNG, confirm GPIO15, LED GPIO25,
                      ButtonPlatform; BOARD_INFO/pin macros from its KDL profile
+  esp32p4-devkit/    ESP32-P4 reference board: 16 KiB `storage` flash
+                     partition, confirm GPIO35 (active low), status LED GPIO2,
+                     ButtonPlatform; board hands USB_FS/GPIO27/GPIO26 to the
+                     firmware; BOARD_INFO/pin macros from boards/esp32p4-devkit.kdl
 firmware/
   ch32v203/          Bare-metal firmware: embassy-executor + embassy-usb HID,
                      5 ms/event loop; all pins/UI live in the board crate
@@ -128,6 +142,9 @@ firmware/
   rp2350/            RP2350 firmware: embassy-rp (rp235xa) + embassy-executor,
                      USB device HID via librekey-usb, IMAGE_DEF + custom
                      memory.x, hardware TRNG, 5 ms loop
+  esp32p4/           ESP32-P4 USB-HID firmware: esp-hal 1.3 + esp-rtos,
+                     Usb::new_fs(GPIO26/27) + esp-hal embassy-usb OTG driver +
+                     librekey-usb::next, hardware RNG, 5 ms loop
 vendor/              Minimal USB-driver API shims for embassy-stm32 /
                      embassy-rp crates.io releases (see vendor/README.md)
 docs/                Architecture, porting guide, CH32V203 / ESP32 RISC-V
@@ -215,7 +232,8 @@ Everyday build / test / package / flash tasks are wrapped in a
 | `just build-esp32-all` / `build-esp32c2` / `build-esp32c5` / `build-esp32c6` / `build-esp32c61` / `build-esp32h2` | Build every ESP32 RISC-V chip firmware, or one chip alone (chip/target/board feature come from `boards/*.kdl`) |
 | `just boards` / `board-check` / `board-field <profile> <field>` | List KDL board profiles, validate all `boards/*.kdl`, or print one field (e.g. `flash.mode`) |
 | `just check-esp32-all` | `cargo check` the ESP32 chip layer for all six chips |
-| `just build-all` / `build-stm32` / `build-rp` | Build all nine firmwares, or the ARM STM32F411 / RP2040 firmware alone |
+| `just build-esp32p4` | Build the ESP32-P4 USB-HID firmware (`riscv32imafc-unknown-none-elf`) |
+| `just build-all` / `build-stm32` / `build-rp` / `build-rp2350` | Build all eleven firmwares, or the ARM STM32F411 / RP2040 / RP2350 firmware alone |
 | `just size` | Show ELF section sizes (uses `llvm-size` when available) |
 | `just package` | Build all firmwares and bundle `dist/librekey-<version>-<rev>.tar.gz` |
 | `just flash-ch32` | Flash CH32V203 with `probe-rs` (`--chip CH32V203RBT6`), then reset |
@@ -239,9 +257,10 @@ call; `BAUD=921600` sets the ESP32 flashing baud rate; `ESP32C3_BOARD=esp32c3-de
 
 * `librekey-ch32v203.elf`, `librekey-ch32v203.bin` (flat flash image),
   `librekey-ch32v203.hex` (Intel HEX);
-* `librekey-esp32{2,3,5,6,61,h2}.elf` (one ELF per RISC-V ESP32 chip), plus
-  `librekey-<chip>-merged.bin` (bootloader + partition table + app, flash at
-  `0x0`) for each chip when `espflash` is installed;
+* `librekey-esp32{2,3,5,6,61,h2}.elf` and `librekey-esp32p4.elf` (one ELF
+  per ESP32 chip), plus `librekey-<chip>-merged.bin` (bootloader + partition
+  table + app, flash at `0x0`) for each chip when `espflash` is installed
+  (ESP32-P4 uses `firmware/esp32p4/partitions.csv`);
 * `partitions.csv`, `README.md`, `docs/{architecture,ch32v203,esp32}.md`, plus
   the STM32F411 / RP2040 docs and ELFs, `BUILD-INFO.txt` (commit, Rust version,
   file sizes, section tables) and `SHA256SUMS`;
@@ -285,7 +304,7 @@ yet, and the placeholder USB VID/PID and AAGUID) are in `docs/ch32v203.md`.
 
 ## Build the ESP32 RISC-V firmware
 
-The ESP32 RISC-V family has BLE 5.x but no USB-OTG: the host transport is
+The ESP32 BLE RISC-V family (C2/C3/C5/C6/C61/H2) has BLE 5.x but no USB-OTG: the host transport is
 FIDO2 over BLE, exposed as a native GATT service (`0xFFFD`) by `esp-radio`'s
 BLE controller + `trouble-host`; USB Serial/JTAG (C3/C5/C6/C61/H2) or UART0
 (C2, and mirrored on C3 TX GPIO21 / RX GPIO20 for the LuatOS CORE-ESP32-C3
@@ -377,3 +396,25 @@ test counts, firmware sizes and next steps are tracked in
 ## License
 
 MIT OR Apache-2.0
+## Build the ESP32-P4 firmware (USB HID)
+
+The ESP32-P4 is a dual-core RV32IMAFC with USB 2.0 OTG but no BLE radio, so
+it uses the shared USB HID CTAPHID transport (`librekey-usb::next`, backed by
+`embassy-usb` 0.7 and `esp-hal` 1.3's USB OTG device driver). Board wiring
+comes from `boards/esp32p4-devkit.kdl`: dedicated USB_FS D−/D+ = GPIO26/27,
+confirm/BOOT button GPIO35 active low, status LED GPIO2 active high (LED and
+button pins are board dependent — edit the KDL profile for another board).
+The credential store lives in the 16 KiB `storage` partition defined by
+`firmware/esp32p4/partitions.csv` (custom type 0x40, subtype 0x00).
+
+Prerequisites: Rust stable,
+`rustup target add riscv32imafc-unknown-none-elf`, and `espflash`.
+
+```sh
+cargo build -p librekey-fw-esp32p4 --release --target riscv32imafc-unknown-none-elf
+espflash flash --chip esp32p4 --partition-table firmware/esp32p4/partitions.csv \
+    target/riscv32imafc-unknown-none-elf/release/librekey-esp32p4
+```
+
+See `docs/esp32.md` for the architecture and bring-up notes.
+

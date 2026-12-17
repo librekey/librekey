@@ -136,12 +136,14 @@ decouples chip and board with KDL v2 profiles (`boards/*.kdl`) parsed by
 `crates/librekey-board-config`: a chip feature selects the MCU, an optional
 `board-*` feature selects the profile (defaults: `luatos-core-esp32c3` for C3,
 `<chip>-devkit` otherwise for ESP32, `ch32v203-ref` / `stm32f411-blackpill` /
-`rp2040-pico` for the USB boards), each board's `build.rs` generates
+`rp2040-pico` / `rp2350-pico` / `esp32p4-devkit` for the USB boards), each board's `build.rs` generates
 `board_gen.rs` (`BOARD_INFO`, flash/pairing/storage constants, banner, pin-wiring
 macros), and the `justfile`/`scripts/package.sh`/host tools query the same
 files via the CLI. USB boards also share `crates/librekey-usb`
-(`UsbIdentity`, `TransportBuffers`, `run_ctaphid`), so the three firmwares only
-supply pins, drivers and the post-init hook.
+(`UsbIdentity`, `TransportBuffers`, `run_ctaphid`), so the five firmwares only
+supply pins, drivers and the post-init hook. ESP32-P4's `esp-hal` 1.3 USB OTG
+driver implements `embassy-usb-driver` 0.3, so `librekey-usb` also exposes
+`next` (feature `usb-next`, `embassy-usb` 0.7) with the same CTAPHID loop.
 
 | Board crate | Chip crate | Wires | Board platform | Firmware |
 | --- | --- | --- | --- | --- |
@@ -150,6 +152,7 @@ supply pins, drivers and the post-init hook.
 | `librekey-board-stm32f411-blackpill` | `librekey-stm32f4` (`embassy-stm32` 0.6) | 12 KiB logical store at the start of flash sectors 5/6/7 (two 128 KiB bank sectors + one 128 KiB hot-log sector), UID+jitter DRBG (`Entropy`), KEY button PA0, LED PC13 | `ButtonPlatform` | `firmware/stm32f411` adds USB OTG FS HID (PA11/PA12) |
 | `librekey-board-rp2040-pico` | `librekey-rp` (`embassy-rp` 0.10) | 12 KiB store in the top of the 2 MiB QSPI flash (three 4 KiB sectors: two banks + hot log), flash-UID+JEDEC+jitter DRBG (`Entropy`), confirm button GPIO15, LED GPIO25 | `ButtonPlatform` | `firmware/rp2040` adds USB device HID |
 | `librekey-board-rp2350-pico` | `librekey-rp2350` (`embassy-rp` 0.10, `rp235xa`) | 12 KiB store in the top of the 4 MiB QSPI flash on the Pico 2 (three 4 KiB sectors), hardware TRNG (`Entropy`), KDL-generated `BOARD_INFO`/pins, confirm button GPIO15, LED GPIO25 | `ButtonPlatform` | `firmware/rp2350` adds USB device HID via `librekey-usb`; IMAGE_DEF block + aligned vector table for the RP2350 bootrom |
+| `librekey-board-esp32p4-devkit` | `librekey-esp32p4` (`esp-hal` 1.3, dual-core RV32IMAFC) | 12 KiB store in a 16 KiB `storage` flash partition (custom `0x40/0x00`), hardware RNG, KDL-generated `BOARD_INFO`/pins, confirm button GPIO35 (active low), status LED GPIO2; returns `USB_FS` + GPIO26/27 | `ButtonPlatform` | `firmware/esp32p4` adds USB HID via `Usb::new_fs` + esp-hal OTG driver + `librekey-usb::next` |
 
 ### Chip ports
 
@@ -160,6 +163,7 @@ supply pins, drivers and the post-init hook.
 | `chips/stm32f4` + `boards/stm32f411-blackpill` + `firmware/stm32f411` | ST STM32F411CE (ARM Cortex-M4F, 512 KiB flash, 128 KiB SRAM, USB OTG FS) | USB HID (`embassy-usb` + `embassy-stm32` OTG FS driver, PA11/PA12) | first ARM port; store banks in separate 128 KiB sectors 5/6 plus hot log in sector 7 (`bank_offset` + `erase_size`), UID+jitter DRBG (no hardware TRNG on F411), `ButtonPlatform`; see `docs/stm32f411.md` |
 | `chips/rp` + `boards/rp2040-pico` + `firmware/rp2040` | Raspberry Pi RP2040 (ARM Cortex-M0+, 264 KiB SRAM, 2 MiB QSPI flash, USB device) | USB HID (`embassy-usb` + `embassy-rp` USB driver) | store in top 12 KiB of QSPI flash (4 KiB sectors: two banks + hot log), flash-UID+JEDEC+jitter DRBG (no hardware TRNG on RP2040), `ButtonPlatform`; see `docs/rp2040.md` |
 | `chips/rp2350` + `boards/rp2350-pico` + `firmware/rp2350` | Raspberry Pi RP2350A (ARM Cortex-M33, 520 KiB SRAM, 4 MiB QSPI flash, USB device, hardware TRNG) | USB HID (`librekey-usb` + `embassy-usb` + `embassy-rp` USB driver) | store in top 12 KiB of 4 MiB QSPI flash, hardware TRNG (`embassy-rp::trng`), 512-byte-aligned vector table after the bootrom IMAGE_DEF `.start_block`, `ButtonPlatform`; Pico 2 profile selected from KDL |
+| `chips/esp32p4` + `boards/esp32p4-devkit` + `firmware/esp32p4` | Espressif ESP32-P4 (dual-core RV32IMAFC, 768 KiB SRAM, USB 2.0 OTG, hardware RNG, no BLE radio) | USB HID (`librekey-usb::next` + `embassy-usb` 0.7 + `esp-hal` 1.3 USB OTG driver, GPIO26/27) | store in the 16 KiB `storage` flash partition (4 KiB sectors, 12 KiB + spare), hardware RNG (`esp-hal::rng::Rng`), `ButtonPlatform`, KDL-generated `BOARD_INFO`/pins; see `docs/esp32.md` |
 
 ARM ports share the same `embassy-usb` git revision as CH32V203. The
 crates.io `embassy-stm32` 0.6.0 / `embassy-rp` 0.10.0 releases predate the

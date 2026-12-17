@@ -12,16 +12,19 @@ members = [
     "crates/librekey-usb",
     "chips/ch32v203",
     "chips/esp32",
+    "chips/esp32p4",
     "chips/stm32f4",
     "chips/rp",
     "chips/rp2350",
     "boards/ch32v203-ref",
     "boards/esp32-devkit",
+    "boards/esp32p4-devkit",
     "boards/stm32f411-blackpill",
     "boards/rp2040-pico",
     "boards/rp2350-pico",
     "firmware/ch32v203",
     "firmware/esp32",
+    "firmware/esp32p4",
     "firmware/stm32f411",
     "firmware/rp2040",
     "firmware/rp2350",
@@ -41,8 +44,10 @@ librekey-usb = { path = "crates/librekey-usb" }
 librekey-board-config = { path = "crates/librekey-board-config" }
 librekey-board-ch32v203-ref = { path = "boards/ch32v203-ref" }
 librekey-board-esp32-devkit = { path = "boards/esp32-devkit" }
+librekey-board-esp32p4-devkit = { path = "boards/esp32p4-devkit" }
 librekey-board-stm32f411-blackpill = { path = "boards/stm32f411-blackpill" }
 librekey-esp32 = { path = "chips/esp32" }
+librekey-esp32p4 = { path = "chips/esp32p4" }
 librekey-ui = { path = "crates/librekey-ui" }
 librekey-ch32v203 = { path = "chips/ch32v203" }
 librekey-stm32f4 = { path = "chips/stm32f4" }

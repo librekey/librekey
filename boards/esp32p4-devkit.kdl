@@ -1,0 +1,47 @@
+// Espressif ESP32-P4 reference board: USB HID CTAPHID (USB 2.0 Full-Speed on
+// the dedicated USB_FS D-/D+ pins GPIO26/GPIO27), GPIO35 BOOT/confirm button
+// (active low) and a status LED on GPIO2. The LED/button pins are board
+// dependent; adjust this profile (or add your own) when targeting another
+// ESP32-P4 board.
+schema-version 1
+
+board "esp32p4-devkit" {
+    name "LibreKey ESP32-P4 devkit"
+    chip "esp32p4"
+    target "riscv32imafc-unknown-none-elf"
+
+    flash {
+        size "16mb"
+    }
+
+    transports {
+        usb-hid
+    }
+
+    button "confirm" {
+        pin 35
+        active "low"
+    }
+
+    led "status" {
+        pin 2
+        active "high"
+        role "status"
+    }
+
+    peripherals {
+        display "none"
+        keypad #false
+        fingerprint #false
+    }
+
+    storage {
+        partition "storage"
+        credential-bytes 12288
+        bond-bytes 0
+    }
+
+    pairing {
+        io "none"
+    }
+}

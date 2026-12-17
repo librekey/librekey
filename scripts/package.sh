@@ -29,8 +29,8 @@ for spec in "$@"; do
         exit 2
     fi
     case "$chip" in
-        esp32c2|esp32c5|esp32c6|esp32c61|esp32h2) ;;
-        *) echo "error: unsupported ESP32 chip in package args: $chip" >&2; exit 2 ;;
+        esp32c2|esp32c5|esp32c6|esp32c61|esp32h2|esp32p4|rp2350) ;;
+        *) echo "error: unsupported chip in package args: $chip" >&2; exit 2 ;;
     esac
     extra_chips+=("$chip")
     extra_elfs+=("$elf")
@@ -78,7 +78,6 @@ cp "$esp32_elf" "$stage/librekey-esp32c3.elf"
 cp "$partitions" "$stage/partitions.csv"
 [[ -n "$stm32_elf" ]] && cp "$stm32_elf" "$stage/librekey-stm32f411.elf"
 [[ -n "$rp_elf" ]] && cp "$rp_elf" "$stage/librekey-rp2040.elf"
-[[ -n "$rp2350_elf" ]] && cp "$rp2350_elf" "$stage/librekey-rp2350.elf"
 for i in "${!extra_chips[@]}"; do
     cp "${extra_elfs[$i]}" "$stage/librekey-${extra_chips[$i]}.elf"
 done
@@ -130,6 +129,10 @@ if command -v espflash >/dev/null 2>&1; then
     for i in "${!esp32_chips[@]}"; do
         chip="${esp32_chips[$i]}"
         elf="${esp32_elfs[$i]}"
+        case "$chip" in
+            esp32c2|esp32c3|esp32c5|esp32c6|esp32c61|esp32h2) ;;
+            *) continue ;;
+        esac
         merged="$stage/librekey-$chip-merged.bin"
         board="$(chip_board "$chip")"
         mode="$(board_field "$board" flash.mode)"
@@ -145,6 +148,16 @@ if command -v espflash >/dev/null 2>&1; then
             echo "warning: espflash save-image failed for $chip; skipping merged $chip image" >&2
         fi
     done
+    # ESP32-P4 uses its own partition table (16 KiB storage partition).
+    if [[ -f "$stage/librekey-esp32p4.elf" ]]; then
+        if espflash save-image --chip esp32p4 --merge --partition-table firmware/esp32p4/partitions.csv \
+            "$stage/librekey-esp32p4.elf" "$stage/librekey-esp32p4-merged.bin"; then
+            echo "esp32p4: wrote librekey-esp32p4-merged.bin via espflash"
+        else
+            rm -f "$stage/librekey-esp32p4-merged.bin"
+            echo "warning: espflash save-image failed for esp32p4; skipping merged esp32p4 image" >&2
+        fi
+    fi
 else
     echo "note: espflash not found; skipping merged ESP32 images (ELFs are still included)" >&2
     echo "      install with: cargo install espflash"
@@ -166,8 +179,10 @@ fi
     echo "rustc: $(rustc --version)"
     echo "target: riscv32imc-unknown-none-elf (CH32V203, ESP32-C2/C3)"
     echo "target: riscv32imac-unknown-none-elf (ESP32-C5/C6/C61/H2)"
+    echo "target: riscv32imafc-unknown-none-elf (ESP32-P4)"
     [[ -n "$stm32_elf" ]] && echo "target: thumbv7em-none-eabihf (STM32F411)"
     [[ -n "$rp_elf" ]] && echo "target: thumbv6m-none-eabi (RP2040)"
+    echo "target: thumbv8m.main-none-eabihf (RP2350)"
     echo
     echo "files:"
     while IFS= read -r f; do

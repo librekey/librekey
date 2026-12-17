@@ -2,11 +2,12 @@
 #
 #   just              list recipes
 #   just build        build the CH32V203 + ESP32-C3 release firmware ELFs
-#   just build-all    build all nine firmwares (CH32V203, ESP32-C2/C3/C5/C6/C61/H2, STM32F411, RP2040)
-#   just build-esp32-all  build every ESP32 RISC-V family firmware (C2/C3/C5/C6/C61/H2)
+#   just build-all    build all eleven firmwares (CH32V203, ESP32-C2/C3/C5/C6/C61/H2/P4, STM32F411, RP2040, RP2350)
+#   just build-esp32-all  build every ESP32 BLE RISC-V firmware (C2/C3/C5/C6/C61/H2)
 #   just build-stm32  build the STM32F411 (ARM Cortex-M4F) firmware
 #   just build-rp     build the RP2040 (ARM Cortex-M0+) firmware
 #   just build-rp2350 build the RP2350 (ARM Cortex-M33) firmware
+#   just build-esp32p4 build the ESP32-P4 (USB HID) firmware
 #   just test         host tests (protocol/core/BLE/store/board/UI)
 #   just package      build + bundle dist/librekey-<version>-<rev>.tar.gz
 #   just flash-ch32   flash CH32V203 via probe-rs (WCH-LinkE in RV mode)
@@ -35,11 +36,13 @@ version := `sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1`
 revision := `git rev-parse --short HEAD 2>/dev/null || echo unknown`
 target := "riscv32imc-unknown-none-elf"
 riscv_imac_target := "riscv32imac-unknown-none-elf"
+riscv_imafc_target := "riscv32imafc-unknown-none-elf"
 arm_stm32_target := "thumbv7em-none-eabihf"
 arm_rp_target := "thumbv6m-none-eabi"
 arm_rp2350_target := "thumbv8m.main-none-eabihf"
 outdir := "target/" + target + "/release"
 imac_outdir := "target/" + riscv_imac_target + "/release"
+imafc_outdir := "target/" + riscv_imafc_target + "/release"
 stm32_outdir := "target/" + arm_stm32_target + "/release"
 rp_outdir := "target/" + arm_rp_target + "/release"
 rp2350_outdir := "target/" + arm_rp2350_target + "/release"
@@ -52,6 +55,7 @@ esp32_c5_elf := imac_outdir + "/librekey-esp32c5"
 esp32_c6_elf := imac_outdir + "/librekey-esp32c6"
 esp32_c61_elf := imac_outdir + "/librekey-esp32c61"
 esp32_h2_elf := imac_outdir + "/librekey-esp32h2"
+esp32p4_elf := imafc_outdir + "/librekey-esp32p4"
 stm32_elf := stm32_outdir + "/librekey-stm32f411"
 rp_elf := rp_outdir + "/librekey-rp2040"
 rp2350_elf := rp2350_outdir + "/librekey-rp2350"
@@ -93,7 +97,7 @@ doctor:
     echo "LibreKey toolchain check"
     check cargo "cargo present" "install Rust"
     check rustc "rustc present" "install Rust"
-    for t in "{{target}}" "{{riscv_imac_target}}" "{{arm_stm32_target}}" "{{arm_rp_target}}"; do
+    for t in "{{target}}" "{{riscv_imac_target}}" "{{riscv_imafc_target}}" "{{arm_stm32_target}}" "{{arm_rp_target}}" "{{arm_rp2350_target}}"; do
         if command -v rustup >/dev/null 2>&1 && rustup target list --installed 2>/dev/null | grep -qx "$t"; then
             printf "  ok       %-16s %s\n" "target" "$t installed"
         else
@@ -151,7 +155,7 @@ check-esp32-all:
 build: build-ch32 build-esp32
 
 # Build every firmware ELF (RISC-V + ARM ports).
-build-all: build build-esp32-all build-stm32 build-rp build-rp2350
+build-all: build build-esp32-all build-stm32 build-rp build-rp2350 build-esp32p4
 
 # Build the STM32F411 (ARM Cortex-M4F) firmware.
 build-stm32:
@@ -172,8 +176,12 @@ build-ch32:
 # Build the ESP32-C3 firmware (default variant).
 build-esp32: build-esp32c3
 
-# Build every ESP32 RISC-V family firmware (C2/C3/C5/C6/C61/H2).
+# Build every ESP32 BLE RISC-V firmware (C2/C3/C5/C6/C61/H2).
 build-esp32-all: build-esp32c2 build-esp32c3 build-esp32c5 build-esp32c6 build-esp32c61 build-esp32h2
+
+# Build the ESP32-P4 USB-HID firmware (riscv32imafc, dedicated USB OTG pins).
+build-esp32p4:
+    cargo build -p librekey-fw-esp32p4 --release --target {{riscv_imafc_target}} {{cargo_flags}}
 
 # Build one ESP32 firmware ELF using the KDL board profile for chip/target/feature.
 _esp32-build chip board dest:
@@ -222,10 +230,10 @@ size: build-all
     fi
     if [[ -z "$size_bin" ]]; then
         echo "llvm-size not found; showing ELF file sizes instead:" >&2
-        ls -lh "{{ch32_elf}}" "{{esp32_c2_elf}}" "{{esp32_elf}}" "{{esp32_c5_elf}}" "{{esp32_c6_elf}}" "{{esp32_c61_elf}}" "{{esp32_h2_elf}}" "{{stm32_elf}}" "{{rp_elf}}"
+        ls -lh "{{ch32_elf}}" "{{esp32_c2_elf}}" "{{esp32_elf}}" "{{esp32_c5_elf}}" "{{esp32_c6_elf}}" "{{esp32_c61_elf}}" "{{esp32_h2_elf}}" "{{esp32p4_elf}}" "{{stm32_elf}}" "{{rp_elf}}" "{{rp2350_elf}}"
         exit 0
     fi
-    for elf in "{{ch32_elf}}" "{{esp32_c2_elf}}" "{{esp32_elf}}" "{{esp32_c5_elf}}" "{{esp32_c6_elf}}" "{{esp32_c61_elf}}" "{{esp32_h2_elf}}" "{{stm32_elf}}" "{{rp_elf}}"; do
+    for elf in "{{ch32_elf}}" "{{esp32_c2_elf}}" "{{esp32_elf}}" "{{esp32_c5_elf}}" "{{esp32_c6_elf}}" "{{esp32_c61_elf}}" "{{esp32_h2_elf}}" "{{esp32p4_elf}}" "{{stm32_elf}}" "{{rp_elf}}" "{{rp2350_elf}}"; do
         echo "== $elf"
         "$size_bin" -A "$elf"
     done
@@ -237,12 +245,14 @@ check-size: build-ch32
 # Build and package all firmwares into dist/librekey-<version>-<rev>.tar.gz.
 package: build-all
     scripts/package.sh "{{dist}}" "{{pkg_name}}" "{{ch32_elf}}" "{{esp32_elf}}" "{{partitions}}" "{{stm32_elf}}" "{{rp_elf}}" \
-        "esp32c2={{esp32_c2_elf}}" "esp32c5={{esp32_c5_elf}}" "esp32c6={{esp32_c6_elf}}" "esp32c61={{esp32_c61_elf}}" "esp32h2={{esp32_h2_elf}}"
+        "esp32c2={{esp32_c2_elf}}" "esp32c5={{esp32_c5_elf}}" "esp32c6={{esp32_c6_elf}}" "esp32c61={{esp32_c61_elf}}" "esp32h2={{esp32_h2_elf}}" \
+        "rp2350={{rp2350_elf}}" "esp32p4={{esp32p4_elf}}"
 
 # Package a prebuilt set of ELFs without rebuilding.
 package-only:
     scripts/package.sh "{{dist}}" "{{pkg_name}}" "{{ch32_elf}}" "{{esp32_elf}}" "{{partitions}}" "{{stm32_elf}}" "{{rp_elf}}" \
-        "esp32c2={{esp32_c2_elf}}" "esp32c5={{esp32_c5_elf}}" "esp32c6={{esp32_c6_elf}}" "esp32c61={{esp32_c61_elf}}" "esp32h2={{esp32_h2_elf}}"
+        "esp32c2={{esp32_c2_elf}}" "esp32c5={{esp32_c5_elf}}" "esp32c6={{esp32_c6_elf}}" "esp32c61={{esp32_c61_elf}}" "esp32h2={{esp32_h2_elf}}" \
+        "rp2350={{rp2350_elf}}" "esp32p4={{esp32p4_elf}}"
 
 # Flash CH32V203 with probe-rs (WCH-LinkE in RV mode), then reset.
 flash-ch32: build-ch32

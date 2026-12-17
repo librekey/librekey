@@ -241,4 +241,10 @@ fn usb_board_default_selection() {
         select_profile(&dir, "rp2350", &[]).unwrap().id,
         "rp2350-pico"
     );
+    let p4 = select_profile(&dir, "esp32p4", &[]).unwrap();
+    assert_eq!(p4.id, "esp32p4-devkit");
+    assert!(p4.transports.usb_hid && !p4.transports.ble);
+    let code = generate_rust(&p4).unwrap();
+    assert!(code.contains("macro_rules! board_confirm_pin {\n    ($p:expr) => { $p.GPIO35 };"));
+    assert!(code.contains("macro_rules! board_led_pin {\n    ($p:expr) => { $p.GPIO2 };"));
 }

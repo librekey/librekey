@@ -5,6 +5,12 @@ edition.workspace = true
 license.workspace = true
 description = "Shared CTAPHID USB HID transport for LibreKey USB firmwares (embassy-usb)"
 
+[features]
+# Build the transport against embassy-usb 0.7 / embassy-usb-driver 0.3
+# (esp-hal 1.3 USB OTG on ESP32-P4). The default top-level API keeps using
+# the pinned embassy-usb 0.6 git revision shared by CH32/STM32/RP.
+usb-next = ["dep:embassy-usb-next"]
+
 [dependencies]
 librekey-core = { workspace = true }
 embassy-usb = { git = "https://github.com/embassy-rs/embassy", rev = "e867f1210417a95be666d965a3567b3b2bed3bb9", default-features = false, features = [
@@ -14,3 +20,4 @@ embassy-usb = { git = "https://github.com/embassy-rs/embassy", rev = "e867f12104
 embassy-sync = "0.8.0"
 embassy-futures = "0.1.2"
 embassy-time = "0.5.1"
+embassy-usb-next = { package = "embassy-usb", version = "0.7.0", optional = true, default-features = false, features = ["device"] }

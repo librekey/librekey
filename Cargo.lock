@@ -263,12 +263,12 @@ dependencies = [
  "embassy-futures 0.1.2 (registry+https://github.com/rust-lang/crates.io-index)",
  "embassy-hal-internal 0.5.0",
  "embassy-net-driver",
- "embassy-net-driver-channel",
+ "embassy-net-driver-channel 0.4.0",
  "embassy-sync 0.8.0 (registry+https://github.com/rust-lang/crates.io-index)",
  "embassy-time",
  "embassy-time-driver",
  "embassy-time-queue-utils",
- "embassy-usb-driver",
+ "embassy-usb-driver 0.2.2",
  "embedded-can",
  "embedded-hal 1.0.0",
  "embedded-hal-async",
@@ -851,6 +851,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "embassy-net-driver-channel"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8ffddaae579de56c144873a31fb8425261d121aff6c7b7a8e94d2ae5201bd330"
+dependencies = [
+ "embassy-sync 0.9.0",
+ "xarxa-driver",
+]
+
+[[package]]
 name = "embassy-rp"
 version = "0.10.0"
 dependencies = [
@@ -866,7 +876,7 @@ dependencies = [
  "embassy-time",
  "embassy-time-driver",
  "embassy-time-queue-utils",
- "embassy-usb-driver",
+ "embassy-usb-driver 0.2.2",
  "embedded-hal 0.2.7",
  "embedded-hal 1.0.0",
  "embedded-hal-async",
@@ -907,8 +917,8 @@ dependencies = [
  "embassy-time",
  "embassy-time-driver",
  "embassy-time-queue-utils",
- "embassy-usb-driver",
- "embassy-usb-synopsys-otg",
+ "embassy-usb-driver 0.2.2",
+ "embassy-usb-synopsys-otg 0.3.3",
  "embedded-can",
  "embedded-hal 0.2.7",
  "embedded-hal 1.0.0",
@@ -1018,7 +1028,26 @@ dependencies = [
  "bitflags 2.13.2",
  "embassy-futures 0.1.2 (git+https://github.com/embassy-rs/embassy?rev=e867f1210417a95be666d965a3567b3b2bed3bb9)",
  "embassy-sync 0.8.0 (git+https://github.com/embassy-rs/embassy?rev=e867f1210417a95be666d965a3567b3b2bed3bb9)",
- "embassy-usb-driver",
+ "embassy-usb-driver 0.2.2",
+ "heapless",
+ "portable-atomic",
+]
+
+[[package]]
+name = "embassy-usb"
+version = "0.7.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "14dc878959dadda5217b9694da5cf9d8aae9cb135684984abaef499f50db5a2b"
+dependencies = [
+ "aligned",
+ "bitflags 2.13.2",
+ "block-device-driver",
+ "document-features",
+ "embassy-futures 0.1.2 (registry+https://github.com/rust-lang/crates.io-index)",
+ "embassy-net-driver-channel 0.5.0",
+ "embassy-sync 0.9.0",
+ "embassy-usb-driver 0.3.0",
+ "embedded-io-async 0.7.0",
  "heapless",
  "portable-atomic",
 ]
@@ -1033,13 +1062,33 @@ dependencies = [
 ]
 
 [[package]]
+name = "embassy-usb-driver"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "709b49b63e9d407dec4a3fb227d212f0469d885ecf0496fb7a2dc1dbbdd678c7"
+
+[[package]]
 name = "embassy-usb-synopsys-otg"
 version = "0.3.3"
 dependencies = [
  "critical-section",
  "embassy-sync 0.8.0 (registry+https://github.com/rust-lang/crates.io-index)",
  "embassy-time",
- "embassy-usb-driver",
+ "embassy-usb-driver 0.2.2",
+ "portable-atomic",
+]
+
+[[package]]
+name = "embassy-usb-synopsys-otg"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6cc8eac124b888ad2608a1b8be1b69471e7dd8aabd502b168642cc3688f22d42"
+dependencies = [
+ "critical-section",
+ "document-features",
+ "embassy-sync 0.9.0",
+ "embassy-time",
+ "embassy-usb-driver 0.3.0",
  "portable-atomic",
 ]
 
@@ -1244,8 +1293,11 @@ dependencies = [
  "document-features",
  "embassy-embedded-hal",
  "embassy-futures 0.1.2 (registry+https://github.com/rust-lang/crates.io-index)",
+ "embassy-net-driver",
  "embassy-sync 0.8.0 (registry+https://github.com/rust-lang/crates.io-index)",
  "embassy-sync 0.9.0",
+ "embassy-usb-driver 0.3.0",
+ "embassy-usb-synopsys-otg 0.5.0",
  "embedded-can",
  "embedded-hal 1.0.0",
  "embedded-hal-async",
@@ -1283,9 +1335,11 @@ dependencies = [
  "rand_core 0.6.4",
  "rand_core 0.9.5",
  "riscv 0.15.0",
+ "sdio",
  "static_cell",
  "strum",
  "ufmt-write",
+ "xarxa-driver",
  "xtensa-lx",
  "xtensa-lx-rt",
 ]
@@ -1433,6 +1487,7 @@ dependencies = [
  "esp32c6",
  "esp32c61",
  "esp32h2",
+ "esp32p4",
 ]
 
 [[package]]
@@ -1469,6 +1524,7 @@ checksum = "f0ad3b5b0bddac18f240d78f25fcbafd0b44c4d1f6130a734e281fc69439663d"
 dependencies = [
  "document-features",
  "embassy-sync 0.8.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "esp-hal-procmacros",
  "esp-metadata-generated",
  "mutex-traits",
  "riscv 0.15.0",
@@ -2107,6 +2163,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "librekey-board-esp32p4-devkit"
+version = "0.1.0"
+dependencies = [
+ "esp-bootloader-esp-idf",
+ "esp-hal",
+ "librekey-board",
+ "librekey-board-config",
+ "librekey-esp32p4",
+ "static_cell",
+]
+
+[[package]]
 name = "librekey-board-rp2040-pico"
 version = "0.1.0"
 dependencies = [
@@ -2174,6 +2242,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "librekey-esp32p4"
+version = "0.1.0"
+dependencies = [
+ "esp-bootloader-esp-idf",
+ "esp-hal",
+ "librekey-core",
+ "librekey-store",
+]
+
+[[package]]
 name = "librekey-fw-ch32v203"
 version = "0.1.0"
 dependencies = [
@@ -2182,8 +2260,8 @@ dependencies = [
  "embassy-futures 0.1.2 (registry+https://github.com/rust-lang/crates.io-index)",
  "embassy-sync 0.8.0 (registry+https://github.com/rust-lang/crates.io-index)",
  "embassy-time",
- "embassy-usb",
- "embassy-usb-driver",
+ "embassy-usb 0.6.0",
+ "embassy-usb-driver 0.2.2",
  "librekey-board",
  "librekey-board-ch32v203-ref",
  "librekey-ch32v203",
@@ -2220,6 +2298,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "librekey-fw-esp32p4"
+version = "0.1.0"
+dependencies = [
+ "embassy-executor",
+ "embassy-futures 0.1.2 (registry+https://github.com/rust-lang/crates.io-index)",
+ "embassy-sync 0.8.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "embassy-time",
+ "esp-bootloader-esp-idf",
+ "esp-hal",
+ "esp-rtos",
+ "librekey-board",
+ "librekey-board-esp32p4-devkit",
+ "librekey-core",
+ "librekey-esp32p4",
+ "librekey-usb",
+ "panic-halt",
+]
+
+[[package]]
 name = "librekey-fw-rp2040"
 version = "0.1.0"
 dependencies = [
@@ -2229,8 +2326,8 @@ dependencies = [
  "embassy-rp",
  "embassy-sync 0.8.0 (registry+https://github.com/rust-lang/crates.io-index)",
  "embassy-time",
- "embassy-usb",
- "embassy-usb-driver",
+ "embassy-usb 0.6.0",
+ "embassy-usb-driver 0.2.2",
  "librekey-board",
  "librekey-board-rp2040-pico",
  "librekey-core",
@@ -2249,8 +2346,8 @@ dependencies = [
  "embassy-rp",
  "embassy-sync 0.8.0 (registry+https://github.com/rust-lang/crates.io-index)",
  "embassy-time",
- "embassy-usb",
- "embassy-usb-driver",
+ "embassy-usb 0.6.0",
+ "embassy-usb-driver 0.2.2",
  "librekey-board",
  "librekey-board-rp2350-pico",
  "librekey-core",
@@ -2270,8 +2367,8 @@ dependencies = [
  "embassy-stm32",
  "embassy-sync 0.8.0 (registry+https://github.com/rust-lang/crates.io-index)",
  "embassy-time",
- "embassy-usb",
- "embassy-usb-driver",
+ "embassy-usb 0.6.0",
+ "embassy-usb-driver 0.2.2",
  "librekey-board",
  "librekey-board-stm32f411-blackpill",
  "librekey-core",
@@ -2341,7 +2438,8 @@ dependencies = [
  "embassy-futures 0.1.2 (registry+https://github.com/rust-lang/crates.io-index)",
  "embassy-sync 0.8.0 (registry+https://github.com/rust-lang/crates.io-index)",
  "embassy-time",
- "embassy-usb",
+ "embassy-usb 0.6.0",
+ "embassy-usb 0.7.0",
  "librekey-core",
 ]
 
@@ -3033,6 +3131,18 @@ name = "scopeguard"
 version = "1.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "94143f37725109f92c262ed2cf5e59bce7498c01bcc1502d7b9afe439a4e9f49"
+
+[[package]]
+name = "sdio"
+version = "0.5.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c3ae94230c2a14b626111b605585540b18bbd7d57504b1d1bb881369c70779aa"
+dependencies = [
+ "aligned",
+ "block-device-driver",
+ "embedded-hal 1.0.0",
+ "embedded-hal-async",
+]
 
 [[package]]
 name = "sdio-host"
@@ -3735,6 +3845,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8c3b93199df0ab874cdf0c6a94f0a0dc3423fe41f1cafb62b8bd7b1deb277aef"
 dependencies = [
  "memchr",
+]
+
+[[package]]
+name = "xarxa-driver"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "62f8d7643968c61ee94501a2ca16fe40d24354aeaa17168422000567056f9a15"
+dependencies = [
+ "document-features",
 ]
 
 [[package]]
