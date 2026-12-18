@@ -227,7 +227,14 @@ impl CtapHidLink {
             resp[14] = DEVICE_VERSION_MINOR;
             resp[15] = DEVICE_VERSION_BUILD;
             resp[16] = DEVICE_CAPABILITIES;
-            self.queue_tx(assigned, hid_cmd::INIT, &resp);
+            // CTAP 2.1 §8.2.9.1.3: the reply travels on the channel the INIT
+            // was received on — the broadcast channel for a new allocation,
+            // the already allocated CID for a re-synchronisation. The newly
+            // allocated CID only appears in the payload. Hosts discard frames
+            // whose CID differs from the one they are listening on (Chrome,
+            // libfido2), so queueing the reply on `assigned` makes the device
+            // unreachable for every real client.
+            self.queue_tx(cid, hid_cmd::INIT, &resp);
             return None;
         }
         // A CANCEL on an unallocated CID (the broadcast one included) is not
@@ -504,5 +511,107 @@ impl<S: Storage, P: Platform> Router<S, P> {
                 Some(link) => link.queue_tx(cid, cmd, payload),
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn init_packet(cid: u32, nonce: [u8; 8]) -> [u8; HID_PACKET_SIZE] {
+        let mut packet = [0u8; HID_PACKET_SIZE];
+        packet[..4].copy_from_slice(&cid.to_be_bytes());
+        packet[4] = 0x80 | hid_cmd::INIT;
+        packet[5..7].copy_from_slice(&8u16.to_be_bytes());
+        packet[7..15].copy_from_slice(&nonce);
+        packet
+    }
+
+    /// The 17-byte INIT reply payload carried by the single queued packet.
+    fn take_init_reply(link: &mut CtapHidLink) -> ([u8; 4], [u8; 17]) {
+        let mut packet = [0u8; HID_PACKET_SIZE];
+        assert!(link.next_packet(&mut packet), "INIT must be answered");
+        assert_eq!(packet[4], 0x80 | hid_cmd::INIT);
+        assert_eq!(&packet[5..7], &17u16.to_be_bytes());
+        let mut rest = [0u8; HID_PACKET_SIZE];
+        assert!(!link.next_packet(&mut rest), "exactly one packet is queued");
+        let mut payload = [0u8; 17];
+        payload.copy_from_slice(&packet[7..24]);
+        let mut cid = [0u8; 4];
+        cid.copy_from_slice(&packet[..4]);
+        (cid, payload)
+    }
+
+    fn allocated_cid(payload: &[u8; 17]) -> u32 {
+        u32::from_be_bytes([payload[8], payload[9], payload[10], payload[11]])
+    }
+
+    /// CTAP 2.1 §8.2.9.1.3: an INIT that allocates a channel is sent on the
+    /// broadcast channel and "the device then responds with the newly
+    /// allocated channel in the response, using the broadcast channel". Hosts
+    /// drop frames whose CID is not the one they are listening on (Chrome's
+    /// `ParseInitReply`, libfido2's `rx_preamble`), so a reply queued on the
+    /// new CID makes the device unreachable for every real client.
+    #[test]
+    fn init_reply_travels_on_the_broadcast_channel() {
+        let mut link = CtapHidLink::new(TransportId::Usb, 7);
+        let nonce = [0x11u8; 8];
+        assert!(link.handle_packet(&init_packet(BROADCAST_CID, nonce), 0).is_none());
+
+        let (reply_cid, reply) = take_init_reply(&mut link);
+        assert_eq!(reply_cid, BROADCAST_CID.to_be_bytes());
+        assert_eq!(&reply[..8], &nonce, "the nonce is echoed");
+        let cid = allocated_cid(&reply);
+        assert_ne!(cid, BROADCAST_CID, "a fresh channel is allocated");
+        assert_eq!(reply[12], CTAPHID_PROTOCOL_VERSION);
+        assert_eq!(reply[16], DEVICE_CAPABILITIES);
+
+        // The channel named in the payload is the one that now carries traffic.
+        let mut cbor = [0u8; HID_PACKET_SIZE];
+        cbor[..4].copy_from_slice(&cid.to_be_bytes());
+        cbor[4] = 0x80 | hid_cmd::CBOR;
+        cbor[5..7].copy_from_slice(&1u16.to_be_bytes());
+        cbor[7] = crate::ctap2::CMD_GET_INFO;
+        let inbound = link.handle_packet(&cbor, 1).expect("the allocated CID is accepted");
+        assert_eq!((inbound.cid, inbound.cmd, inbound.len), (cid, hid_cmd::CBOR, 1));
+    }
+
+    /// An INIT sent on an allocated CID re-synchronises that channel: the
+    /// reply comes back on the same CID and the channel ID is kept.
+    #[test]
+    fn init_on_an_allocated_channel_resynchronises_that_channel() {
+        let mut link = CtapHidLink::new(TransportId::Usb, 9);
+        assert!(link.handle_packet(&init_packet(BROADCAST_CID, [1; 8]), 0).is_none());
+        let (_, first) = take_init_reply(&mut link);
+        let cid = allocated_cid(&first);
+
+        assert!(link.handle_packet(&init_packet(cid, [2; 8]), 5).is_none());
+        let (reply_cid, reply) = take_init_reply(&mut link);
+        assert_eq!(reply_cid, cid.to_be_bytes());
+        assert_eq!(&reply[..8], &[2u8; 8]);
+        assert_eq!(allocated_cid(&reply), cid, "the channel is kept");
+
+        let mut ping = [0u8; HID_PACKET_SIZE];
+        ping[..4].copy_from_slice(&cid.to_be_bytes());
+        ping[4] = 0x80 | hid_cmd::PING;
+        ping[5..7].copy_from_slice(&3u16.to_be_bytes());
+        ping[7..10].copy_from_slice(b"ok?");
+        assert!(link.handle_packet(&ping, 6).is_none());
+        let mut echoed = [0u8; HID_PACKET_SIZE];
+        assert!(link.next_packet(&mut echoed));
+        assert_eq!(&echoed[..4], &cid.to_be_bytes());
+        assert_eq!(&echoed[7..10], b"ok?");
+    }
+
+    /// An INIT on a CID the link never allocated is still a protocol error.
+    #[test]
+    fn init_on_an_unknown_channel_is_rejected() {
+        let mut link = CtapHidLink::new(TransportId::Usb, 11);
+        assert!(link.handle_packet(&init_packet(0x1234_5678, [3; 8]), 0).is_none());
+        let mut packet = [0u8; HID_PACKET_SIZE];
+        assert!(link.next_packet(&mut packet));
+        assert_eq!(packet[4], 0x80 | hid_cmd::ERROR);
+        assert_eq!(&packet[..4], &0x1234_5678u32.to_be_bytes());
+        assert_eq!(packet[7], hid_err::INVALID_CHANNEL);
     }
 }
