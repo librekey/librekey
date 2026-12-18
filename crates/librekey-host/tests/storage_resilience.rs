@@ -117,7 +117,10 @@ fn corrupt_snapshot_locks_down_until_reset() {
     expect_processing(va2.ctap2(0x01, &mc_payload("corrupt.example", b"user-2", false)[1..]));
     expect_processing(va2.ctap2(0x02, &ga_resident_payload("corrupt.example")));
 
-    // A factory reset is the only way out and clears the lock.
+    // A factory reset is the only way out and clears the lock. The virtual
+    // board has no display, so the request must stay inside the power-up
+    // window.
+    assert!(va2.now_ms < librekey_core::authenticator::RESET_WINDOW_MS);
     va2.ctap2(0x07, &[0xa0]).unwrap();
     assert!(!va2.inner().is_state_corrupt());
     va2.ctap2(0x01, &mc_payload("corrupt.example", b"user-2", false)[1..])

@@ -34,6 +34,6 @@ pub mod usb;
 
 pub use authenticator::{
     Activity, Authenticator, BROADCAST_CID, CAPABILITY_CBOR, CTAPHID_PROTOCOL_VERSION,
-    HID_PACKET_SIZE, MAX_MSG, MAX_TX, hid_cmd, hid_err, keepalive_status,
+    DEVICE_CAPABILITIES, HID_PACKET_SIZE, MAX_MSG, MAX_TX, hid_cmd, hid_err, keepalive_status,
 };
 pub use router::{CtapHidLink, Router};

@@ -224,6 +224,14 @@ pub trait UiPlatform: PromptSink + UserInput {
     /// this before every `Router::tick` / `Router::on_report`; platforms
     /// that do not track time keep the default no-op.
     fn set_time(&mut self, _now_ms: u64) {}
+
+    /// Whether the board has a display that can explain a factory reset.
+    /// Without one, `authenticatorReset` is only accepted during the first
+    /// [`crate::authenticator::RESET_WINDOW_MS`] after power-up (CTAP 2.1
+    /// §6.6), so a page cannot talk the user into touching later.
+    fn has_display(&self) -> bool {
+        false
+    }
 }
 
 /// Combined platform bound accepted by [`crate::Authenticator`].

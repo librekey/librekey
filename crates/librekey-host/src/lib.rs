@@ -11,7 +11,7 @@
 use std::collections::VecDeque;
 
 use librekey_core::authenticator::{
-    Authenticator, BROADCAST_CID, CAPABILITY_CBOR, HID_PACKET_SIZE, hid_cmd,
+    Authenticator, BROADCAST_CID, DEVICE_CAPABILITIES, HID_PACKET_SIZE, hid_cmd,
 };
 use librekey_core::crypto::Drbg;
 use librekey_core::platform::{
@@ -19,7 +19,7 @@ use librekey_core::platform::{
     TRANSPORT_USB, TransportId, UiPlatform, UserEvent, UserInput,
 };
 use librekey_core::router::Router;
-use librekey_core::storage::MemoryStorage;
+use librekey_core::storage::{MemoryStorage, Storage};
 
 pub mod value;
 
@@ -66,6 +66,7 @@ pub struct HostPlatform {
     pub prompt_history: Vec<RecordedPrompt>,
     events: VecDeque<UserEvent>,
     transport_mask: u8,
+    has_display: bool,
 }
 
 impl HostPlatform {
@@ -79,6 +80,9 @@ impl HostPlatform {
             // The virtual authenticator exposes both links unless a test
             // narrows the mask (mirroring USB-only / BLE-only boards).
             transport_mask: TRANSPORT_USB | TRANSPORT_BLE,
+            // Like most boards, the default virtual authenticator has no
+            // display, so authenticatorReset obeys its power-up window.
+            has_display: false,
         }
     }
 
@@ -86,6 +90,12 @@ impl HostPlatform {
     pub fn with_transports(mut self, mask: u8) -> Self {
         self.transport_mask = mask;
         self
+    }
+
+    /// Say whether the simulated board has a display (see
+    /// [`librekey_core::platform::UiPlatform::has_display`]).
+    pub fn set_has_display(&mut self, has_display: bool) {
+        self.has_display = has_display;
     }
 
     pub fn push_event(&mut self, event: UserEvent) {
@@ -180,6 +190,10 @@ impl UiPlatform for HostPlatform {
     fn transport_mask(&self) -> u8 {
         self.transport_mask
     }
+
+    fn has_display(&self) -> bool {
+        self.has_display
+    }
 }
 
 struct Incoming {
@@ -190,8 +204,11 @@ struct Incoming {
 
 /// Simulated device: one [`Router`] with USB and BLE CTAPHID links, driven
 /// through an in-memory transport.
-pub struct VirtualAuthenticator {
-    router: Router<MemoryStorage, HostPlatform>,
+///
+/// Generic over the storage so flash-backed stores can be exercised with the
+/// same flows; it defaults to [`MemoryStorage`].
+pub struct VirtualAuthenticator<S: Storage = MemoryStorage> {
+    router: Router<S, HostPlatform>,
     /// Simulated device clock in milliseconds.
     pub now_ms: u64,
     /// Allocated CTAPHID channel (after [`Self::init`]).
@@ -203,7 +220,7 @@ pub struct VirtualAuthenticator {
     nonce_counter: u64,
 }
 
-impl VirtualAuthenticator {
+impl VirtualAuthenticator<MemoryStorage> {
     pub fn new(seed: &[u8], storage_capacity: usize) -> Self {
         Self::with_parts(
             MemoryStorage::new(storage_capacity),
@@ -211,7 +228,14 @@ impl VirtualAuthenticator {
         )
     }
 
-    pub fn with_parts(storage: MemoryStorage, platform: HostPlatform) -> Self {
+    /// Clone the persisted storage (for reboot / persistence tests).
+    pub fn storage_snapshot(&mut self) -> MemoryStorage {
+        self.router.engine_mut().storage_mut().clone()
+    }
+}
+
+impl<S: Storage> VirtualAuthenticator<S> {
+    pub fn with_parts(storage: S, platform: HostPlatform) -> Self {
         Self {
             router: Router::new(storage, platform),
             now_ms: 0,
@@ -222,19 +246,19 @@ impl VirtualAuthenticator {
         }
     }
 
-    pub fn inner(&self) -> &Authenticator<MemoryStorage, HostPlatform> {
+    pub fn inner(&self) -> &Authenticator<S, HostPlatform> {
         self.router.engine()
     }
 
-    pub fn inner_mut(&mut self) -> &mut Authenticator<MemoryStorage, HostPlatform> {
+    pub fn inner_mut(&mut self) -> &mut Authenticator<S, HostPlatform> {
         self.router.engine_mut()
     }
 
-    pub fn router(&self) -> &Router<MemoryStorage, HostPlatform> {
+    pub fn router(&self) -> &Router<S, HostPlatform> {
         &self.router
     }
 
-    pub fn router_mut(&mut self) -> &mut Router<MemoryStorage, HostPlatform> {
+    pub fn router_mut(&mut self) -> &mut Router<S, HostPlatform> {
         &mut self.router
     }
 
@@ -266,7 +290,7 @@ impl VirtualAuthenticator {
         if resp[12] != 2 {
             return Err(HostError::Malformed);
         }
-        debug_assert_eq!(resp[16], CAPABILITY_CBOR);
+        debug_assert_eq!(resp[16], DEVICE_CAPABILITIES);
         Ok(cid)
     }
 
@@ -453,11 +477,6 @@ impl VirtualAuthenticator {
             return Err(HostError::Malformed);
         }
         Ok(resp[1..].to_vec())
-    }
-
-    /// Clone the persisted storage (for reboot / persistence tests).
-    pub fn storage_snapshot(&mut self) -> MemoryStorage {
-        self.router.engine_mut().storage_mut().clone()
     }
 
     pub fn get_info(&mut self) -> Result<Vec<u8>, HostError> {

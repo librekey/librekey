@@ -66,6 +66,13 @@ pub trait Storage {
     /// Erase all committed state (factory reset).
     fn wipe(&mut self) -> Result<(), StorageError>;
 
+    /// Whether the medium holds snapshot data that cannot be read back (no
+    /// complete record and at least one damaged page). The core then locks
+    /// itself as after a load error instead of starting empty.
+    fn snapshot_corrupt(&self) -> bool {
+        false
+    }
+
     /// Whether this storage provides a dedicated hot metadata region.
     ///
     /// Returning `false` (the default) makes the core fall back to rewriting

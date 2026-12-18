@@ -58,6 +58,17 @@ mod board {
     use crate::BOARD_INFO;
     use crate::peripherals::{ButtonsHw, KeypadHw, Ssd1306, StatusLed};
 
+    /// Keypad rows PC0..PC3 and columns PC4..PC6.
+    pub type KeypadPins<'d> = (
+        Peri<'d, PC0>,
+        Peri<'d, PC1>,
+        Peri<'d, PC2>,
+        Peri<'d, PC3>,
+        Peri<'d, PC4>,
+        Peri<'d, PC5>,
+        Peri<'d, PC6>,
+    );
+
     /// Every chip peripheral consumed by the CH32V203 reference board.
     ///
     /// The firmware moves these out of `hal::init()`'s `Peripherals`; USB
@@ -68,15 +79,7 @@ mod board {
         pub adc: Peri<'d, ADC1>,
         pub noise: Peri<'d, PA1>,
         /// Keypad rows PC0..PC3, columns PC4..PC6.
-        pub keypad: (
-            Peri<'d, PC0>,
-            Peri<'d, PC1>,
-            Peri<'d, PC2>,
-            Peri<'d, PC3>,
-            Peri<'d, PC4>,
-            Peri<'d, PC5>,
-            Peri<'d, PC6>,
-        ),
+        pub keypad: KeypadPins<'d>,
         pub confirm: Peri<'d, PA0>,
         pub cancel: Peri<'d, PA2>,
         /// I2C1, SCL (PB8), SDA (PB9) for the SSD1306 OLED.

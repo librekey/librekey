@@ -1,68 +1,8 @@
 use super::*;
+use crate::testutil::FakeFlash;
 extern crate std;
 use std::vec;
 use std::vec::Vec;
-
-/// Host fake: 8 KiB of pages with CH32V203's 0xE339_E339 erased pattern.
-/// Programming a non-erased page fails, mirroring NOR flash semantics.
-struct FakeFlash {
-    pages: Vec<[u8; FLASH_PAGE_SIZE]>,
-    erases: usize,
-    programs: usize,
-}
-
-impl FakeFlash {
-    fn new() -> Self {
-        let mut erased = [0u8; FLASH_PAGE_SIZE];
-        for chunk in erased.as_chunks_mut::<4>().0 {
-            chunk.copy_from_slice(&0xE339_E339u32.to_le_bytes());
-        }
-        Self {
-            pages: vec![erased; STORE_PAGES],
-            erases: 0,
-            programs: 0,
-        }
-    }
-}
-
-impl PageFlash for FakeFlash {
-    fn read(&mut self, offset: usize, out: &mut [u8]) {
-        assert!(offset + out.len() <= STORE_BYTES);
-        let mut done = 0;
-        while done < out.len() {
-            let pos = offset + done;
-            let page = pos / FLASH_PAGE_SIZE;
-            let within = pos % FLASH_PAGE_SIZE;
-            let n = core::cmp::min(FLASH_PAGE_SIZE - within, out.len() - done);
-            out[done..done + n].copy_from_slice(&self.pages[page][within..within + n]);
-            done += n;
-        }
-    }
-
-    fn program(&mut self, offset: usize, data: &[u8; FLASH_PAGE_SIZE]) -> Result<(), StorageError> {
-        assert_eq!(offset % FLASH_PAGE_SIZE, 0);
-        let page = &mut self.pages[offset / FLASH_PAGE_SIZE];
-        assert!(
-            is_erased(page),
-            "program to non-erased page {}",
-            offset / FLASH_PAGE_SIZE
-        );
-        *page = *data;
-        self.programs += 1;
-        Ok(())
-    }
-
-    fn erase(&mut self, offset: usize) -> Result<(), StorageError> {
-        assert_eq!(offset % FLASH_PAGE_SIZE, 0);
-        let mut erased = [0u8; FLASH_PAGE_SIZE];
-        for chunk in erased.as_chunks_mut::<4>().0 {
-            chunk.copy_from_slice(&0xE339_E339u32.to_le_bytes());
-        }
-        self.pages[offset / FLASH_PAGE_SIZE] = erased;
-        self.erases += 1;
-        Ok(())
-    }
-}
 
 fn commit<F: PageFlash>(store: &mut FlashStore<F>, data: &[u8]) {
     store.begin_commit(data.len()).unwrap();
@@ -225,7 +165,7 @@ fn bank_rotation_keeps_atomicity() {
         assert_eq!(read_all(&mut s), data);
         snapshots.push(data);
     }
-    assert!(s.into_inner().erases > 0);
+    assert!(s.into_inner().erases() > 0);
     assert!(!snapshots.is_empty());
 }
 
@@ -276,7 +216,7 @@ fn corrupted_last_page_rejects_new_snapshot() {
     // New snapshot occupies pages 2..4 of bank 0 (300 bytes = 2 pages,
     // 600 bytes = 3 pages); flip one payload byte in its last page.
     let mut flash = s.into_inner();
-    flash.pages[4][200] ^= 0xFF;
+    flash.page_mut(4)[200] ^= 0xFF;
     let mut s = reboot(flash);
     assert_eq!(read_all(&mut s), old);
 }
@@ -493,7 +433,7 @@ fn large_blob_uses_dedicated_ping_pong_banks_and_falls_back() {
     // Corrupt the newest blob record (bank 1) -> reboot must fall back to
     // the previous complete record in bank 0.
     let blob_bank1_page = BANK_PAGES * 2 + HOT_PAGES + LARGE_BLOB_BANK_PAGES;
-    flash.pages[blob_bank1_page][100] ^= 0xFF;
+    flash.page_mut(blob_bank1_page)[100] ^= 0xFF;
     let mut s = reboot(flash);
     out.fill(0);
     assert_eq!(s.read_large_blob(&mut out).unwrap(), first.len());
@@ -507,4 +447,75 @@ fn large_blob_uses_dedicated_ping_pong_banks_and_falls_back() {
     // Wipe clears the dedicated blob region too.
     s.wipe().unwrap();
     assert_eq!(s.read_large_blob(&mut out).unwrap(), 0);
+}
+
+#[test]
+fn damaged_pages_without_a_snapshot_are_flagged() {
+    let mut s = FlashStore::new(FakeFlash::new());
+    assert!(!s.snapshot_corrupt());
+    commit(&mut s, &vec![0x11u8; 500]);
+    let s = reboot(s.into_inner());
+    assert!(!s.snapshot_corrupt());
+
+    // The only snapshot loses a page: no complete record is left.
+    let mut flash = s.into_inner();
+    flash.page_mut(0)[100] ^= 0xFF;
+    let mut s = reboot(flash);
+    assert_eq!(s.state_len(), 0);
+    assert!(s.snapshot_corrupt());
+
+    // A successful commit clears the flag, as does a wipe after fresh damage.
+    commit(&mut s, &vec![0x22u8; 300]);
+    assert!(!s.snapshot_corrupt());
+    let mut flash = s.into_inner();
+    flash.page_mut(3)[100] ^= 0xFF;
+    let mut s = reboot(flash);
+    assert!(s.snapshot_corrupt());
+    s.wipe().unwrap();
+    assert!(!s.snapshot_corrupt());
+    assert!(!reboot(s.into_inner()).snapshot_corrupt());
+}
+
+#[test]
+fn damaged_newest_snapshot_falls_back_until_both_are_damaged() {
+    let mut s = FlashStore::new(FakeFlash::new());
+    let big: Vec<u8> = (0..3300).map(|i| i as u8).collect();
+    commit(&mut s, &big);
+    let small = vec![0x5Au8; 500];
+    commit(&mut s, &small);
+
+    // The newer record (bank 1) is unreadable, the older one is complete.
+    let mut flash = s.into_inner();
+    flash.page_mut(BANK_PAGES)[100] ^= 0xFF;
+    let mut s = reboot(flash);
+    assert_eq!(read_all(&mut s), big);
+    assert!(!s.snapshot_corrupt());
+
+    // Damage the older record too: now nothing is readable.
+    let mut flash = s.into_inner();
+    flash.page_mut(0)[100] ^= 0xFF;
+    let mut s = reboot(flash);
+    assert_eq!(s.state_len(), 0);
+    assert!(s.snapshot_corrupt());
+}
+
+#[test]
+fn interrupted_first_commit_is_a_fresh_device_unless_a_page_is_torn() {
+    let mut s = FlashStore::new(FakeFlash::new());
+    s.begin_commit(700).unwrap();
+    s.write_page(0, &[0x22u8; PAGE_SIZE]).unwrap();
+    let mut s = reboot(s.into_inner());
+    assert_eq!(s.state_len(), 0);
+    assert!(!s.snapshot_corrupt());
+    commit(&mut s, &vec![0x33u8; 300]);
+    assert_eq!(read_all(&mut s), vec![0x33u8; 300]);
+
+    // The same commit cut inside a flash page (torn page, CRC mismatch).
+    let mut s = FlashStore::new(FakeFlash::new());
+    s.begin_commit(700).unwrap();
+    s.write_page(0, &[0x22u8; PAGE_SIZE]).unwrap();
+    let mut flash = s.into_inner();
+    flash.page_mut(1)[200] ^= 0xFF;
+    let s = reboot(flash);
+    assert!(s.snapshot_corrupt());
 }

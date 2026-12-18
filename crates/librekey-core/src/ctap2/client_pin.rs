@@ -14,7 +14,7 @@
 //! whole ([`CtapError::UnsupportedOption`]).
 
 use super::*;
-use crate::authenticator::{Authenticator, perm};
+use crate::authenticator::{Authenticator, PIN_AUTH_BLOCK_STREAK, perm};
 use crate::crypto;
 use crate::error::{CtapError, CtapResult};
 use crate::platform::Platform;
@@ -269,9 +269,22 @@ pub(crate) fn pin_hash(pin: &[u8]) -> [u8; PIN_HASH_LEN] {
     h
 }
 
+/// Refuse a PIN proof before looking at any PIN material: a spent retry
+/// budget, or too many consecutive mismatches since power-up.
+fn pin_proof_gate<S: Storage, P: Platform>(auth: &Authenticator<S, P>) -> CtapResult<()> {
+    if auth.state.pin_retries == 0 {
+        return Err(CtapError::PinBlocked);
+    }
+    if auth.pin_fail_streak >= PIN_AUTH_BLOCK_STREAK {
+        return Err(CtapError::PinAuthBlocked);
+    }
+    Ok(())
+}
+
 /// Record a failed PIN attempt in flash and return the CTAP error to report.
 fn pin_failure<S: Storage, P: Platform>(auth: &mut Authenticator<S, P>) -> CtapError {
     auth.state.pin_retries = auth.state.pin_retries.saturating_sub(1);
+    auth.pin_fail_streak = auth.pin_fail_streak.saturating_add(1);
     // If the attempt cannot be recorded durably, fail closed: lock the PIN
     // in RAM instead of allowing more guesses until the next boot restores
     // the previous retry budget.
@@ -281,12 +294,15 @@ fn pin_failure<S: Storage, P: Platform>(auth: &mut Authenticator<S, P>) -> CtapE
     }
     if auth.state.pin_retries == 0 {
         CtapError::PinBlocked
+    } else if auth.pin_fail_streak >= PIN_AUTH_BLOCK_STREAK {
+        CtapError::PinAuthBlocked
     } else {
         CtapError::PinInvalid
     }
 }
 
 fn pin_success<S: Storage, P: Platform>(auth: &mut Authenticator<S, P>) -> CtapResult<()> {
+    auth.pin_fail_streak = 0;
     if auth.state.pin_retries != MAX_PIN_RETRIES {
         auth.state.pin_retries = MAX_PIN_RETRIES;
         auth.persist_hot()?;
@@ -358,9 +374,7 @@ fn change_pin<S: Storage, P: Platform>(
     if !auth.state.pin_set {
         return Err(CtapError::PinNotSet);
     }
-    if auth.state.pin_retries == 0 {
-        return Err(CtapError::PinBlocked);
-    }
+    pin_proof_gate(auth)?;
     let (protocol, keys) = session_keys(auth, protocol, peer, true)?;
     let new_pin_enc = new_pin_enc.ok_or(CtapError::MissingParameter)?;
     let pin_hash_enc = pin_hash_enc.ok_or(CtapError::MissingParameter)?;
@@ -376,6 +390,8 @@ fn change_pin<S: Storage, P: Platform>(
     if !verify_pin_hash_enc(&auth.state.pin_hash, &keys.enc_key, pin_hash_enc)? {
         return Err(pin_failure(auth));
     }
+    // Knowing the current PIN ends a streak of mismatches.
+    auth.pin_fail_streak = 0;
     let (mut padded, pin_len, codepoints) =
         decrypt_new_pin(&keys.enc_key, new_pin_enc, auth.state.min_pin_length)?;
     let new_hash = pin_hash(&padded[..pin_len]);
@@ -393,8 +409,8 @@ fn change_pin<S: Storage, P: Platform>(
 }
 
 /// Shared PIN proof for the two token subcommands: derives the session keys,
-/// verifies `pinUvAuthParam` over `pinHashEnc`, checks the PIN hash and
-/// resets the retry counter on success.
+/// verifies `pinUvAuthParam` over `pinHashEnc` when the platform sent one,
+/// checks the PIN hash and resets the retry counter on success.
 fn verify_pin_for_token<S: Storage, P: Platform>(
     auth: &mut Authenticator<S, P>,
     protocol: Option<u64>,
@@ -405,13 +421,14 @@ fn verify_pin_for_token<S: Storage, P: Platform>(
     if !auth.state.pin_set {
         return Err(CtapError::PinNotSet);
     }
-    if auth.state.pin_retries == 0 {
-        return Err(CtapError::PinBlocked);
-    }
+    pin_proof_gate(auth)?;
     let (protocol, keys) = session_keys(auth, protocol, peer, true)?;
     let pin_hash_enc = pin_hash_enc.ok_or(CtapError::MissingParameter)?;
-    let param = pin_param.ok_or(CtapError::MissingParameter)?;
-    if !verify_param(protocol, &keys.auth_key, &[pin_hash_enc], param) {
+    // CTAP 2.1 sends no pinUvAuthParam with these subcommands; a parameter is
+    // verified when present and costs no retry when it is wrong.
+    if let Some(param) = pin_param
+        && !verify_param(protocol, &keys.auth_key, &[pin_hash_enc], param)
+    {
         return Err(CtapError::PinAuthInvalid);
     }
     if !verify_pin_hash_enc(&auth.state.pin_hash, &keys.enc_key, pin_hash_enc)? {
@@ -463,11 +480,10 @@ fn get_pin_token_with_permissions<S: Storage, P: Platform>(
     now_ms: u64,
 ) -> CtapResult<usize> {
     let raw_permissions = permissions.ok_or(CtapError::MissingParameter)?;
-    if raw_permissions == 0 {
+    let permissions = (raw_permissions & u64::from(perm::DEFINED)) as u32;
+    if permissions == 0 {
         return Err(CtapError::InvalidParameter);
     }
-    let permissions =
-        u32::try_from(raw_permissions).map_err(|_| CtapError::UnauthorizedPermission)?;
     // Reject any permission bit this authenticator does not implement
     // (including bio enrollment / credential management) instead of silently
     // dropping it from the issued token.

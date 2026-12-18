@@ -273,7 +273,7 @@ fn decode_hot_page(page: &[u8; FLASH_PAGE_SIZE]) -> Option<[u8; HOT_DATA_LEN]> {
 
 /// CH32V203 flash erased state reads back as 0xE339_E339 per word (and some
 /// parts/versions read 0xFF); accept both when deciding if a page is free.
-fn is_erased(page: &[u8; FLASH_PAGE_SIZE]) -> bool {
+pub(crate) fn is_erased(page: &[u8; FLASH_PAGE_SIZE]) -> bool {
     page.as_chunks::<4>().0.iter().all(|w| {
         let v = u32::from_le_bytes([w[0], w[1], w[2], w[3]]);
         v == 0xFFFF_FFFF || v == 0xE339_E339
@@ -371,6 +371,8 @@ pub struct FlashStore<F: PageFlash> {
     blob_active: Option<Active>,
     /// Sequence number of `blob_active` (0 when empty).
     blob_seq: u32,
+    /// No complete snapshot, but at least one snapshot page is damaged.
+    snapshot_corrupt: bool,
 }
 
 impl<F: PageFlash> FlashStore<F> {
@@ -388,6 +390,7 @@ impl<F: PageFlash> FlashStore<F> {
             hot_cursor: 0,
             blob_active: None,
             blob_seq: 0,
+            snapshot_corrupt: false,
         };
         store.rescan();
         store.rescan_hot();
@@ -398,6 +401,11 @@ impl<F: PageFlash> FlashStore<F> {
     /// Consume the store and return the underlying flash access.
     pub fn into_inner(self) -> F {
         self.flash
+    }
+
+    /// Read-only view of the underlying flash access.
+    pub fn flash(&self) -> &F {
+        &self.flash
     }
 
     /// Scan `bank_count` banks of `max_pages` pages each for the newest
@@ -489,6 +497,22 @@ impl<F: PageFlash> FlashStore<F> {
         }
         self.cursor_bank = bank;
         self.cursor_page = last_used.map(|p| p + 1).unwrap_or(0);
+
+        // Without a complete snapshot, pages that all pass their CRC are an
+        // interrupted first commit (a fresh device); a page that fails means
+        // the stored state was damaged and must not be silently replaced.
+        self.snapshot_corrupt = false;
+        if best.is_none() {
+            for bank in 0..BANKS {
+                let base = self.flash.bank_offset(bank);
+                for page in 0..F::BANK_PAGES {
+                    self.flash.read(base + page * FLASH_PAGE_SIZE, &mut raw);
+                    if !is_erased(&raw) && decode_page(&raw).is_none() {
+                        self.snapshot_corrupt = true;
+                    }
+                }
+            }
+        }
     }
 
     /// Locate the newest valid hot record (highest `seq`) and set the write
@@ -682,6 +706,7 @@ impl<F: PageFlash> Storage for FlashStore<F> {
         });
         self.seq = p.seq;
         self.state_len = p.total_len;
+        self.snapshot_corrupt = false;
         Ok(())
     }
 
@@ -730,8 +755,15 @@ impl<F: PageFlash> Storage for FlashStore<F> {
         self.blob_seq = 0;
         match first_err {
             Some(e) => Err(e),
-            None => Ok(()),
+            None => {
+                self.snapshot_corrupt = false;
+                Ok(())
+            }
         }
+    }
+
+    fn snapshot_corrupt(&self) -> bool {
+        self.snapshot_corrupt
     }
 
     fn supports_large_blobs(&self) -> bool {
@@ -834,6 +866,9 @@ impl<F: PageFlash> Storage for FlashStore<F> {
         r
     }
 }
+
+#[cfg(any(test, feature = "testutil"))]
+pub mod testutil;
 
 #[cfg(test)]
 mod tests;

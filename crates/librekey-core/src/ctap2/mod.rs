@@ -145,6 +145,19 @@ pub(crate) fn copy_text_truncated(s: &str, out: &mut [u8]) -> usize {
     end
 }
 
+/// Read a boolean extension input such as `"hmac-secret": true`. A number or
+/// other simple value that is not a boolean is a type error; a string or a
+/// container means the extension was not requested.
+pub(crate) fn read_ext_bool(r: &mut Reader<'_>) -> CtapResult<bool> {
+    let t = r.peek_type().map_err(cbor_err)?;
+    if t.is_int() || t.is_simple() {
+        r.read_bool().map_err(cbor_err)
+    } else {
+        r.skip().map_err(cbor_err)?;
+        Ok(false)
+    }
+}
+
 /// Parse a COSE_Key with EC2 / P-256 public key and return (x, y).
 pub(crate) fn parse_cose_p256_public(r: &mut Reader<'_>) -> CtapResult<([u8; 32], [u8; 32])> {
     let mut it = MapIter::new(*r)?;
@@ -156,23 +169,18 @@ pub(crate) fn parse_cose_p256_public(r: &mut Reader<'_>) -> CtapResult<([u8; 32]
         match k {
             Key::Int(1) => kty = Some(it.r.read_int().map_err(cbor_err)?),
             Key::Int(-1) => crv = Some(it.r.read_int().map_err(cbor_err)?),
-            Key::Int(-2) => {
+            Key::Int(k @ (-2 | -3)) => {
                 let b = it.r.read_bytes().map_err(cbor_err)?;
                 if b.len() != 32 {
                     return Err(CtapError::InvalidParameter);
                 }
                 let mut v = [0u8; 32];
                 v.copy_from_slice(b);
-                x = Some(v);
-            }
-            Key::Int(-3) => {
-                let b = it.r.read_bytes().map_err(cbor_err)?;
-                if b.len() != 32 {
-                    return Err(CtapError::InvalidParameter);
+                if k == -2 {
+                    x = Some(v);
+                } else {
+                    y = Some(v);
                 }
-                let mut v = [0u8; 32];
-                v.copy_from_slice(b);
-                y = Some(v);
             }
             _ => it.skip_value()?,
         }
@@ -247,7 +255,7 @@ impl<S: Storage, P: Platform> Authenticator<S, P> {
             )?),
             CMD_CLIENT_PIN => Outcome::Done(client_pin::handle(self, data, body, now_ms)?),
             CMD_RESET => {
-                self.start_reset(origin, now_ms);
+                self.start_reset(origin, now_ms)?;
                 Outcome::Pending
             }
             CMD_LARGE_BLOBS => {
@@ -265,13 +273,23 @@ impl<S: Storage, P: Platform> Authenticator<S, P> {
         }
     }
 
-    fn start_reset(&mut self, origin: Origin, now_ms: u64) {
+    /// A reset wipes everything, so on a display-less board it is only
+    /// accepted right after power-up: the user who just plugged the device in
+    /// is the one who can have meant it (CTAP 2.1 §6.6).
+    fn start_reset(&mut self, origin: Origin, now_ms: u64) -> CtapResult<()> {
+        let since_power_up = self
+            .power_up_ms
+            .map_or(0, |boot| now_ms.saturating_sub(boot));
+        if !self.platform.has_display() && since_power_up >= crate::authenticator::RESET_WINDOW_MS {
+            return Err(CtapError::NotAllowed);
+        }
         let pending = Pending::Reset {
             origin,
             deadline_ms: now_ms + crate::authenticator::UP_TIMEOUT_MS,
             last_keepalive_ms: now_ms,
         };
         self.enter_touch(pending, Operation::Reset, None, None, origin.transport());
+        Ok(())
     }
 }
 

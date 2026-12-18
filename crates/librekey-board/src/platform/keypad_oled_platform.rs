@@ -830,6 +830,10 @@ where
     fn set_time(&mut self, now_ms: u64) {
         KeypadOledPlatform::set_time(self, now_ms);
     }
+
+    fn has_display(&self) -> bool {
+        true
+    }
 }
 
 #[cfg(test)]

@@ -213,6 +213,8 @@ fn internal_uv_get_info_and_client_pin_rejected() {
     let opts = info.at(4);
     assert_eq!(opts.get_text("uv").unwrap().as_bool(), Some(true));
     assert_eq!(opts.get_text("clientPin").unwrap().as_bool(), Some(false));
+    // No host-visible token exists in internal-PIN mode.
+    assert!(opts.get_text("pinUvAuthToken").is_none());
 
     expect_err(
         va.ctap2(0x06, &client_pin_retries()),

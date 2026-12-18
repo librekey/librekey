@@ -204,15 +204,9 @@ pub(crate) fn start<S: Storage, P: Platform>(
                             }
                             ext.hmac_secret = Some(h);
                         }
-                        Key::Text("credBlob") => {
-                            ext.cred_blob =
-                                sub.r.peek_type().map(|t| t.is_simple()).unwrap_or(false)
-                                    && sub.r.read_bool().cbor()?;
-                        }
+                        Key::Text("credBlob") => ext.cred_blob = read_ext_bool(&mut sub.r)?,
                         Key::Text("largeBlobKey") => {
-                            ext.large_blob_key =
-                                sub.r.peek_type().map(|t| t.is_simple()).unwrap_or(false)
-                                    && sub.r.read_bool().cbor()?;
+                            ext.large_blob_key = read_ext_bool(&mut sub.r)?;
                         }
                         _ => sub.skip_value()?,
                     }

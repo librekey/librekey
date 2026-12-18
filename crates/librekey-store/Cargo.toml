@@ -7,3 +7,8 @@ description = "Power-loss-safe two-bank snapshot store for librekey on NOR flash
 
 [dependencies]
 librekey-core = { workspace = true }
+
+[features]
+default = []
+# Host-only: `testutil::FakeFlash`, a NOR-semantics fake flash. Firmware never enables it.
+testutil = []

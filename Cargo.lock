@@ -2552,6 +2552,7 @@ dependencies = [
  "librekey-ble",
  "librekey-core",
  "librekey-nfc",
+ "librekey-store",
  "p256",
 ]
 

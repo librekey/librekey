@@ -31,6 +31,9 @@ pub const MAX_FRAGMENT_LENGTH: usize = MAX_MSG - 64;
 pub const MAX_CHANNELS: usize = 4;
 /// How long the authenticator waits for a touch or PIN entry before timing out.
 pub const UP_TIMEOUT_MS: u64 = 30_000;
+/// CTAP 2.1 §6.6: without a display, `authenticatorReset` is only accepted
+/// during this time after power-up.
+pub const RESET_WINDOW_MS: u64 = 10_000;
 /// How long an assertion sequence (getAssertion -> getNextAssertion) stays
 /// usable, and how long largeBlobs fragment staging stays bound to its
 /// originating transport/channel. Also the idle extension on each
@@ -78,8 +81,11 @@ pub mod keepalive_status {
     pub const UPNEEDED: u8 = 2;
 }
 
-/// CTAPHID device capabilities byte (INIT response).
+/// CTAPHID capability bits (INIT response); NMSG is set because CTAP1/U2F is not implemented.
+pub const CAPABILITY_WINK: u8 = 0x01;
 pub const CAPABILITY_CBOR: u8 = 0x04;
+pub const CAPABILITY_NMSG: u8 = 0x08;
+pub const DEVICE_CAPABILITIES: u8 = CAPABILITY_WINK | CAPABILITY_CBOR | CAPABILITY_NMSG;
 /// CTAPHID protocol version (2 = FIDO2).
 pub const CTAPHID_PROTOCOL_VERSION: u8 = 0x02;
 /// Device version reported in the CTAPHID_INIT response.
@@ -103,6 +109,8 @@ pub mod perm {
     pub const BE: u32 = 0x08;
     pub const LBW: u32 = 0x10;
     pub const ACFG: u32 = 0x20;
+    /// Every permission bit CTAP 2.1 defines; bits outside this mask are ignored.
+    pub const DEFINED: u32 = MC | GA | CM | BE | LBW | ACFG;
     /// Permissions this authenticator implements; CM/BE are not supported.
     pub const SUPPORTED: u32 = MC | GA | LBW | ACFG;
     /// Permissions granted by the legacy getPINToken (0x05) subcommand.
@@ -112,6 +120,10 @@ pub mod perm {
 /// Idle timeout of a pinUvAuthToken (CTAP 2.1 §6.5.5.7: initial usage time
 /// limit is 30 s; the timer restarts with every accepted use).
 pub const PIN_TOKEN_TIMEOUT_MS: u64 = 30_000;
+/// Consecutive wrong clientPIN proofs in one power cycle after which PIN
+/// proofs stop until reboot (CTAP 2.1 §6.5.5.7.2), so software on the host
+/// cannot use up the retry budget without the user ever unplugging the device.
+pub const PIN_AUTH_BLOCK_STREAK: u8 = 3;
 
 /// A permission-scoped pinUvAuthToken (CTAP 2.1 §6.5.5.7).
 #[derive(Clone, Copy)]
@@ -429,11 +441,17 @@ pub struct Authenticator<S: Storage, P: Platform> {
     /// Consecutive explicit denials per transport (anti-hammering cooldown).
     deny_streak: [u8; 3],
     cooldown_until_ms: [u64; 3],
+    /// Wrong clientPIN proofs since boot or the last correct one. RAM only: a
+    /// power cycle starts it over.
+    pub(crate) pin_fail_streak: u8,
 
     wink_until_ms: u64,
     /// CTAP 2.2 §11.3 NFC `nfcUserPresent` flag: set by a tap/activation and
     /// valid for 120 s; consumed by the next user-presence test.
     nfc_presence_until_ms: u64,
+    /// Engine time of the first clock reading; stands for power-up when
+    /// deciding whether a reset is still inside its window.
+    pub(crate) power_up_ms: Option<u64>,
     /// Set when authenticatorReset completed, consumed by the platform/firmware
     /// so transport-level state (BLE bonds, pairing) can be cleared too.
     reset_performed: bool,
@@ -465,13 +483,14 @@ impl<S: Storage, P: Platform> Authenticator<S, P> {
     /// local factory reset and PIN-independent UI work continue, and no
     /// commit may overwrite the damaged snapshot until the reset succeeds.
     pub fn new(mut storage: S, platform: P) -> Self {
-        let (mut state, large_blob, large_blob_migrate, state_corrupt) =
+        let (mut state, large_blob, large_blob_migrate, load_failed) =
             match Self::load_persisted(&mut storage) {
                 Ok((s, blob, migrate)) => (s, blob, migrate, false),
                 // Empty medium (fresh device) is `Ok`; anything else is a
                 // damaged snapshot and locks the engine.
                 Err(_) => (State::fresh(), crate::state::LargeBlob::fresh(), true, true),
             };
+        let state_corrupt = load_failed || storage.snapshot_corrupt();
         if !state_corrupt {
             let mut hot = [0u8; HOT_DATA_LEN];
             if storage.read_hot(&mut hot) {
@@ -498,8 +517,10 @@ impl<S: Storage, P: Platform> Authenticator<S, P> {
             local_change_result: None,
             deny_streak: [0; 3],
             cooldown_until_ms: [0; 3],
+            pin_fail_streak: 0,
             wink_until_ms: 0,
             nfc_presence_until_ms: 0,
+            power_up_ms: None,
             reset_performed: false,
             state_corrupt,
         }
@@ -1003,6 +1024,7 @@ impl<S: Storage, P: Platform> Authenticator<S, P> {
         payload: &[u8],
         now_ms: u64,
     ) {
+        self.power_up_ms.get_or_insert(now_ms);
         let origin = Origin::host(transport, cid);
         match cmd {
             hid_cmd::CBOR => {
@@ -1021,11 +1043,17 @@ impl<S: Storage, P: Platform> Authenticator<S, P> {
                 }
             }
             hid_cmd::CANCEL => {
-                // Only a CANCEL on the same transport + channel as the
-                // pending operation aborts it.
+                // The CANCEL itself is never answered. It aborts the pending
+                // host operation of this transport when it arrives on that
+                // operation's channel or on the broadcast channel; board-menu
+                // work (Origin::Local) is not something a host may cancel.
                 let matches = matches!(
                     self.pending.as_ref(),
-                    Some(p) if p.origin().matches_host(transport, cid)
+                    Some(p) if matches!(
+                        p.origin(),
+                        Origin::Host { transport: t, cid: c }
+                            if t == transport && (cid == BROADCAST_CID || c == cid)
+                    )
                 );
                 if matches && let Some(p) = self.pending.take() {
                     let origin = p.origin();
@@ -1063,6 +1091,7 @@ impl<S: Storage, P: Platform> Authenticator<S, P> {
     /// Advance user polling, timeouts and keepalives. Call from the main loop
     /// every few milliseconds.
     pub fn tick(&mut self, now_ms: u64) {
+        self.power_up_ms.get_or_insert(now_ms);
         if self.pending.is_none() {
             return;
         }
@@ -1560,6 +1589,7 @@ impl<S: Storage, P: Platform> Authenticator<S, P> {
         self.large_blob_origin = Origin::Local;
         self.large_blob_deadline_ms = 0;
         self.deny_streak = [0; 3];
+        self.pin_fail_streak = 0;
         self.state_corrupt = false;
         Ok(())
     }

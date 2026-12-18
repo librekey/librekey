@@ -73,10 +73,11 @@ pub(crate) fn handle<S: Storage, P: Platform>(
     .cbor()?;
 
     // 4: options. Internal-PIN mode advertises uv=true and clientPin=false;
-    // clientPIN mode advertises clientPin reflecting whether a PIN is set.
+    // clientPIN mode advertises clientPin reflecting whether a PIN is set and
+    // pinUvAuthToken for its permission-scoped tokens (subcommand 0x09).
     let internal = auth.state.uv_internal();
     w.uint(4).cbor()?;
-    w.map(if internal { 8 } else { 7 }).cbor()?;
+    w.map(8).cbor()?;
     // Static option pairs are pre-encoded slices (no stack temporary).
     const RK_TRUE: &[u8] = &[0x62, b'r', b'k', 0xf5];
     const UP_TRUE: &[u8] = &[0x62, b'u', b'p', 0xf5];
@@ -88,6 +89,10 @@ pub(crate) fn handle<S: Storage, P: Platform>(
         0x6A, b'l', b'a', b'r', b'g', b'e', b'B', b'l', b'o', b'b', b's',
     ];
     const UV_TRUE: &[u8] = &[0x62, b'u', b'v', 0xf5];
+    const PIN_UV_AUTH_TOKEN_TRUE: &[u8] = &[
+        0x6E, b'p', b'i', b'n', b'U', b'v', b'A', b'u', b't', b'h', b'T', b'o', b'k', b'e', b'n',
+        0xf5,
+    ];
     w.raw(RK_TRUE).cbor()?;
     w.raw(UP_TRUE).cbor()?;
     w.raw(PLAT_FALSE).cbor()?;
@@ -105,6 +110,8 @@ pub(crate) fn handle<S: Storage, P: Platform>(
     w.bool(!internal).cbor()?;
     if internal {
         w.raw(UV_TRUE).cbor()?;
+    } else {
+        w.raw(PIN_UV_AUTH_TOKEN_TRUE).cbor()?;
     }
 
     // 5: maxMsgSize

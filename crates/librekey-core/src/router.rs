@@ -15,9 +15,9 @@
 //! be delivered on the BLE link even if the channel IDs collide.
 
 use crate::authenticator::{
-    Authenticator, BROADCAST_CID, CAPABILITY_CBOR, CTAPHID_PROTOCOL_VERSION, DEVICE_VERSION_BUILD,
-    DEVICE_VERSION_MAJOR, DEVICE_VERSION_MINOR, HID_PACKET_SIZE, MAX_CHANNELS, MAX_MSG, MAX_TX,
-    hid_cmd, hid_err,
+    Authenticator, BROADCAST_CID, CTAPHID_PROTOCOL_VERSION, DEVICE_CAPABILITIES,
+    DEVICE_VERSION_BUILD, DEVICE_VERSION_MAJOR, DEVICE_VERSION_MINOR, HID_PACKET_SIZE,
+    MAX_CHANNELS, MAX_MSG, MAX_TX, hid_cmd, hid_err,
 };
 use crate::platform::{Platform, TRANSPORT_BLE, TRANSPORT_NFC, TRANSPORT_USB, TransportId};
 use crate::storage::Storage;
@@ -226,11 +226,14 @@ impl CtapHidLink {
             resp[13] = DEVICE_VERSION_MAJOR;
             resp[14] = DEVICE_VERSION_MINOR;
             resp[15] = DEVICE_VERSION_BUILD;
-            resp[16] = CAPABILITY_CBOR;
+            resp[16] = DEVICE_CAPABILITIES;
             self.queue_tx(assigned, hid_cmd::INIT, &resp);
             return None;
         }
-        if !self.channels.contains(&cid) {
+        // A CANCEL on an unallocated CID (the broadcast one included) is not
+        // an error: the engine ignores it or cancels with it, and a CANCEL is
+        // never answered (CTAP 2.1 §11.2.9.1.5).
+        if cmd != hid_cmd::CANCEL && !self.channels.contains(&cid) {
             self.queue_error(cid, hid_err::INVALID_CHANNEL);
             return None;
         }

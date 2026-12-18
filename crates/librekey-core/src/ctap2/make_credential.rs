@@ -263,10 +263,7 @@ pub(crate) fn start<S: Storage, P: Platform>(
                             }
                             cred_protect = v as u8;
                         }
-                        Key::Text("hmac-secret") => {
-                            hmac_secret = sub.r.peek_type().map(|t| t.is_simple()).unwrap_or(false)
-                                && sub.r.read_bool().cbor()?;
-                        }
+                        Key::Text("hmac-secret") => hmac_secret = read_ext_bool(&mut sub.r)?,
                         Key::Text("credBlob") => {
                             cred_blob_requested = true;
                             if sub.r.peek_type().map(|t| t.is_bytes()).unwrap_or(false) {
@@ -281,14 +278,10 @@ pub(crate) fn start<S: Storage, P: Platform>(
                             }
                         }
                         Key::Text("largeBlobKey") => {
-                            large_blob_key =
-                                sub.r.peek_type().map(|t| t.is_simple()).unwrap_or(false)
-                                    && sub.r.read_bool().cbor()?;
+                            large_blob_key = read_ext_bool(&mut sub.r)?;
                         }
                         Key::Text("minPinLength") => {
-                            min_pin_length =
-                                sub.r.peek_type().map(|t| t.is_simple()).unwrap_or(false)
-                                    && sub.r.read_bool().cbor()?;
+                            min_pin_length = read_ext_bool(&mut sub.r)?;
                         }
                         _ => sub.skip_value()?,
                     }

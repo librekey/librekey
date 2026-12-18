@@ -42,14 +42,19 @@ pub fn sha256_two(a: &[u8], b: &[u8]) -> [u8; 32] {
     h.finalize().into()
 }
 
+/// HMAC-SHA-256 over a key of any length; HMAC has no invalid key size.
+fn hmac(key: &[u8]) -> HmacSha256 {
+    <HmacSha256 as Mac>::new_from_slice(key).expect("HMAC accepts any key length")
+}
+
 pub fn hmac_sha256(key: &[u8], data: &[u8]) -> [u8; 32] {
-    let mut mac = <HmacSha256 as Mac>::new_from_slice(key).expect("HMAC accepts any key length");
+    let mut mac = hmac(key);
     mac.update(data);
     mac.finalize().into_bytes().into()
 }
 
 pub fn hmac_sha256_two(key: &[u8], a: &[u8], b: &[u8]) -> [u8; 32] {
-    let mut mac = <HmacSha256 as Mac>::new_from_slice(key).expect("HMAC accepts any key length");
+    let mut mac = hmac(key);
     mac.update(a);
     mac.update(b);
     mac.finalize().into_bytes().into()
@@ -62,9 +67,7 @@ pub struct HmacCtx {
 
 impl HmacCtx {
     pub fn new(key: &[u8]) -> Self {
-        Self {
-            inner: <HmacSha256 as Mac>::new_from_slice(key).expect("HMAC accepts any key length"),
-        }
+        Self { inner: hmac(key) }
     }
 
     pub fn update(&mut self, data: &[u8]) {
@@ -83,7 +86,7 @@ pub fn hkdf_extract(salt: &[u8], ikm: &[u8]) -> [u8; 32] {
 
 /// HKDF-Expand (RFC 5869) for a single output block (L <= 32).
 pub fn hkdf_expand_32(prk: &[u8; 32], info: &[u8]) -> [u8; 32] {
-    let mut mac = <HmacSha256 as Mac>::new_from_slice(prk).expect("HMAC accepts any key length");
+    let mut mac = hmac(prk);
     mac.update(info);
     mac.update(&[0x01]);
     mac.finalize().into_bytes().into()

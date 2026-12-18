@@ -1,6 +1,6 @@
 //! P3: CTAPHID link isolation and multi-transport routing (USB + BLE).
 
-use librekey_core::authenticator::hid_cmd;
+use librekey_core::authenticator::{BROADCAST_CID, hid_cmd};
 use librekey_core::error::CtapError;
 use librekey_core::platform::TransportId;
 use librekey_host::{HostError, VirtualAuthenticator, encode};
@@ -101,6 +101,84 @@ fn pending_operation_on_one_transport_makes_the_other_busy() {
         va.pump_on(TransportId::Ble, ble, 2),
         Err(HostError::HostTimeout)
     ));
+}
+
+#[test]
+fn cancel_is_never_answered_and_only_reaches_its_own_transport() {
+    let mut va = VirtualAuthenticator::new(b"cancel-scope-seed", 4096);
+    let usb = va.init().unwrap();
+    let ble = va.init_on(TransportId::Ble).unwrap();
+    va.platform_mut().auto_present = false;
+    let mut pkt = [0u8; librekey_core::authenticator::HID_PACKET_SIZE];
+
+    // Nothing pending: a CANCEL on the own, the broadcast or an unknown CID
+    // produces no output on either link.
+    for cid in [usb, BROADCAST_CID, 0xDEAD_BEEF] {
+        va.send_message(cid, hid_cmd::CANCEL, &[]);
+    }
+    assert!(
+        !va.router_mut().next_packet(TransportId::Usb, &mut pkt),
+        "CANCEL must never be answered"
+    );
+
+    // Other commands on an unknown CID still get INVALID_CHANNEL.
+    va.send_message(0xDEAD_BEEF, hid_cmd::PING, b"x");
+    assert!(va.router_mut().next_packet(TransportId::Usb, &mut pkt));
+    assert_eq!(pkt[4], 0x80 | hid_cmd::ERROR);
+    assert_eq!(
+        pkt[7],
+        librekey_core::authenticator::hid_err::INVALID_CHANNEL
+    );
+
+    // A USB operation is waiting for touch.
+    let mut payload = vec![0x01];
+    payload.extend_from_slice(&mc_plain("cancel.example", 3));
+    va.send_message(usb, hid_cmd::CBOR, &payload);
+    assert!(matches!(va.pump(usb, 3), Err(HostError::HostTimeout)));
+
+    // Broadcast CANCEL arriving on BLE belongs to another transport, and an
+    // unknown non-broadcast CID is ignored: neither touches the USB
+    // operation and neither is answered.
+    va.send_message_on(TransportId::Ble, BROADCAST_CID, hid_cmd::CANCEL, &[]);
+    va.send_message(0xDEAD_BEEF, hid_cmd::CANCEL, &[]);
+    assert!(va.inner().is_waiting_for_user());
+    assert!(!va.router_mut().next_packet(TransportId::Usb, &mut pkt));
+    assert!(!va.router_mut().next_packet(TransportId::Ble, &mut pkt));
+
+    // Broadcast CANCEL over USB aborts it; the answer goes to the operation's
+    // own channel with KEEPALIVE_CANCEL.
+    va.send_message(BROADCAST_CID, hid_cmd::CANCEL, &[]);
+    assert!(!va.inner().is_waiting_for_user());
+    match va.pump(usb, 10) {
+        Err(HostError::Device(code)) => assert_eq!(code, CtapError::KeepaliveCancel.code()),
+        other => panic!("expected KEEPALIVE_CANCEL, got {other:?}"),
+    }
+    // Nothing was sent to the broadcast CID itself.
+    va.send_message(usb, hid_cmd::PING, b"drain");
+    let mut saw_broadcast = false;
+    while va.router_mut().next_packet(TransportId::Usb, &mut pkt) {
+        let pcid = u32::from_be_bytes([pkt[0], pkt[1], pkt[2], pkt[3]]);
+        saw_broadcast |= pcid == BROADCAST_CID;
+    }
+    assert!(!saw_broadcast);
+
+    // The same rule on BLE: a BLE operation falls to a BLE broadcast CANCEL
+    // and not to one on USB.
+    let mut payload = vec![0x01];
+    payload.extend_from_slice(&mc_plain("cancel.example", 4));
+    va.send_message_on(TransportId::Ble, ble, hid_cmd::CBOR, &payload);
+    assert!(matches!(
+        va.pump_on(TransportId::Ble, ble, 3),
+        Err(HostError::HostTimeout)
+    ));
+    va.send_message(BROADCAST_CID, hid_cmd::CANCEL, &[]);
+    assert!(va.inner().is_waiting_for_user());
+    va.send_message_on(TransportId::Ble, BROADCAST_CID, hid_cmd::CANCEL, &[]);
+    assert!(!va.inner().is_waiting_for_user());
+    match va.pump_on(TransportId::Ble, ble, 10) {
+        Err(HostError::Device(code)) => assert_eq!(code, CtapError::KeepaliveCancel.code()),
+        other => panic!("expected KEEPALIVE_CANCEL on BLE, got {other:?}"),
+    }
 }
 
 #[test]
