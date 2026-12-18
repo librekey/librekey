@@ -42,7 +42,7 @@ pub const CODE_OFFSET: usize = BOOT2_SIZE;
 pub const CODE_BYTES: usize = STORE_OFFSET - CODE_OFFSET;
 
 const _: () = {
-    assert!(STORE_OFFSET % SECTOR_SIZE == 0);
+    assert!(STORE_OFFSET.is_multiple_of(SECTOR_SIZE));
     assert!(BANK_PAGES * FLASH_PAGE_SIZE == SECTOR_SIZE);
     assert!(librekey_store::HOT_BYTES == SECTOR_SIZE);
     assert!(STORE_OFFSET + STORE_BYTES == FLASH_BYTES);

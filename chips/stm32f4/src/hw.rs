@@ -75,8 +75,11 @@ impl PageFlash for HwFlash<'_> {
 ///
 /// The STM32F411 has no hardware TRNG (the RNG peripheral is only present on
 /// higher F4 parts). We seed a SHA-256 DRBG from the factory-programmed
-/// 96-bit unique ID, the flash size and boot-time timing jitter supplied by
-/// the board, then mix in fresh jitter on every call via [`Entropy::reseed`].
+/// 96-bit unique ID, the flash size and the 32 bytes the board gathers at
+/// boot. Nothing is mixed in afterwards: [`Entropy::reseed`] exists but has
+/// no callers. The board's boot bytes come from `gather_timing_jitter`,
+/// which reads a timer around deterministic code and is therefore not a
+/// source of boot-to-boot entropy (see `docs/security-limitations.md`).
 /// Like the CH32V203 port, a production board should add an external TRNG.
 pub struct Entropy {
     drbg: Drbg,
@@ -106,6 +109,7 @@ impl Entropy {
 pub mod usb {
     pub use librekey_core::usb::{MANUFACTURER, MAX_POWER_MA, VID};
 
-    pub const PID: u16 = 0x0002;
+    /// Distinct from the CH32V203 so two products never share one VID:PID.
+    pub const PID: u16 = 0x0009;
     pub const PRODUCT: &str = "LibreKey Passkey (STM32F411)";
 }

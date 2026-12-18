@@ -108,6 +108,12 @@ impl NativeBle {
     }
 }
 
+impl Default for NativeBle {
+    fn default() -> Self {
+        Self
+    }
+}
+
 impl BleBackend for NativeBle {
     fn send_report(&mut self, report: &[u8; REPORT_SIZE]) -> Result<(), BleError> {
         TX_REPORTS.try_send(*report).map_err(|_| BleError::Busy)
@@ -409,15 +415,13 @@ fn sync_stack_bonds<C: Controller>(stack: &Stack<'_, C, DefaultPacketPool>, data
         }
     }
     // Add persisted bonds missing from the stack table.
-    for i in 0..(data.count as usize).min(MAX_BONDS_USIZE) {
-        let bond = data.bonds[i];
+    let count = (data.count as usize).min(MAX_BONDS_USIZE);
+    for bond in data.bonds[..count].iter() {
         let present = stack.with_bond_information(|bonds| {
-            bonds.iter().any(|b| bond_to_stored(b).same_identity(&bond))
+            bonds.iter().any(|b| bond_to_stored(b).same_identity(bond))
         });
-        if !present {
-            if let Some(info) = stored_to_bond(&bond) {
-                let _ = stack.add_bond_information(info);
-            }
+        if !present && let Some(info) = stored_to_bond(bond) {
+            let _ = stack.add_bond_information(info);
         }
     }
 }
@@ -475,16 +479,16 @@ async fn connected_loop<C: Controller, F: BondFlash>(
                     let mut write_buf = [0u8; CONTROL_POINT_MAX];
                     let mut write_len = 0usize;
                     let mut is_control_point = false;
-                    if let GattEvent::Write(ev) = &event {
-                        if ev.handle() == control_point_handle {
-                            ev.with_data(|offset, data| {
-                                if offset == 0 && data.len() <= CONTROL_POINT_MAX {
-                                    write_buf[..data.len()].copy_from_slice(data);
-                                    write_len = data.len();
-                                    is_control_point = true;
-                                }
-                            });
-                        }
+                    if let GattEvent::Write(ev) = &event
+                        && ev.handle() == control_point_handle
+                    {
+                        ev.with_data(|offset, data| {
+                            if offset == 0 && data.len() <= CONTROL_POINT_MAX {
+                                write_buf[..data.len()].copy_from_slice(data);
+                                write_len = data.len();
+                                is_control_point = true;
+                            }
+                        });
                     }
                     match event.accept() {
                         Ok(reply) => {
@@ -536,22 +540,20 @@ async fn connected_loop<C: Controller, F: BondFlash>(
                         }
                     }
                 }
-                GattConnectionEvent::PairingComplete { bond, .. } => {
-                    if let Some(bond) = bond {
-                        let stored_bond = bond_to_stored(&bond);
-                        let slot = stored.insert(stored_bond);
-                        if bond_log.save(stored) {
-                            sync_stack_bonds(stack, stored);
-                            let _ =
-                                CONTROLS.try_send(BleControl::PairingComplete { slot: slot as u8 });
-                        } else {
-                            // Keep the RAM bond usable for this session, but
-                            // tell the application it did not persist.
-                            sync_stack_bonds(stack, stored);
-                            let _ = CONTROLS.try_send(BleControl::BondStoreFailed);
-                            let _ =
-                                CONTROLS.try_send(BleControl::PairingComplete { slot: slot as u8 });
-                        }
+                GattConnectionEvent::PairingComplete {
+                    bond: Some(bond), ..
+                } => {
+                    let stored_bond = bond_to_stored(&bond);
+                    let slot = stored.insert(stored_bond);
+                    if bond_log.save(stored) {
+                        sync_stack_bonds(stack, stored);
+                        let _ = CONTROLS.try_send(BleControl::PairingComplete { slot: slot as u8 });
+                    } else {
+                        // Keep the RAM bond usable for this session, but
+                        // tell the application it did not persist.
+                        sync_stack_bonds(stack, stored);
+                        let _ = CONTROLS.try_send(BleControl::BondStoreFailed);
+                        let _ = CONTROLS.try_send(BleControl::PairingComplete { slot: slot as u8 });
                     }
                 }
                 GattConnectionEvent::PairingFailed(_) => {
@@ -581,9 +583,9 @@ async fn connected_loop<C: Controller, F: BondFlash>(
 
 /// Advertising + connection state machine. Runs forever alongside the stack
 /// runner (join both futures).
-pub async fn peripheral_task<'values, 'server, C: Controller, F: BondFlash>(
+pub async fn peripheral_task<'values, C: Controller, F: BondFlash>(
     peripheral: &mut Peripheral<'values, C, DefaultPacketPool>,
-    server: &'server FidoServer<'values>,
+    server: &FidoServer<'values>,
     stack: &Stack<'_, C, DefaultPacketPool>,
     bond_log: &mut BleBondLog<F>,
     stored: &mut BondData,
@@ -726,8 +728,9 @@ where
         // No display/keypad: SMP chooses Just Works with LE Secure Connections.
         .set_io_capabilities(IoCapabilities::NoInputNoOutput)
         .build();
-    for i in 0..(stored.count as usize).min(MAX_BONDS_USIZE) {
-        if let Some(bond) = stored_to_bond(&stored.bonds[i]) {
+    let count = (stored.count as usize).min(MAX_BONDS_USIZE);
+    for bond in stored.bonds[..count].iter() {
+        if let Some(bond) = stored_to_bond(bond) {
             let _ = stack.add_bond_information(bond);
         }
     }

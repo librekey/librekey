@@ -26,11 +26,11 @@ pub const BOND_SECTOR_SIZE: usize = SECTOR_SIZE;
 
 const _: () = {
     // Both banks and the hot region must start and end on sector boundaries.
-    assert!(STORE_BYTES % SECTOR_SIZE == 0);
-    assert!((BANK_PAGES * FLASH_PAGE_SIZE) % SECTOR_SIZE == 0);
-    assert!(librekey_store::HOT_BYTES % SECTOR_SIZE == 0);
+    assert!(STORE_BYTES.is_multiple_of(SECTOR_SIZE));
+    assert!((BANK_PAGES * FLASH_PAGE_SIZE).is_multiple_of(SECTOR_SIZE));
+    assert!(librekey_store::HOT_BYTES.is_multiple_of(SECTOR_SIZE));
     assert!(librekey_store::LARGE_BLOB_BANK_PAGES * FLASH_PAGE_SIZE == SECTOR_SIZE);
-    assert!(BOND_OFFSET % SECTOR_SIZE == 0);
+    assert!(BOND_OFFSET.is_multiple_of(SECTOR_SIZE));
     assert!(BOND_OFFSET + BOND_SECTOR_SIZE <= 24 * 1024);
     assert!(BOND_SECTOR_SIZE == 4096); // keep in sync with librekey_ble::bond_log
 };

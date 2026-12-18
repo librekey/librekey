@@ -1,7 +1,7 @@
 //! CH32V203 hardware bindings (riscv32 builds only).
 //!
 //! * [`HwFlash`] connects the generic [`crate::store::FlashStore`] to
-//!   `ch32-hal`'s flash driver; the store lives in the last 8 KiB of flash.
+//!   `ch32-hal`'s flash driver; the store lives in the last 7.5 KiB of flash.
 //! * [`Entropy`] seeds a SHA-256 DRBG from the chip's 96-bit unique ID plus
 //!   caller-supplied jitter (the CH32V203 has no hardware TRNG).
 //! * [`usb`] holds the USB identifiers and the FIDO HID report descriptor.
@@ -59,9 +59,10 @@ impl PageFlash for HwFlash<'_> {
 /// Random byte source for the authenticator.
 ///
 /// The CH32V203 has no hardware TRNG. We seed a SHA-256 DRBG with the chip's
-/// factory-programmed 96-bit UID plus boot-time jitter supplied by the
-/// firmware (ADC noise on a floating pin + cycle-counter samples) and the
-/// `extra` bytes. Every call to [`Entropy::fill`] can mix in fresh jitter.
+/// factory-programmed 96-bit UID (public), the flash size and the 32 bytes the
+/// board gathers at boot (ADC noise on a floating pin plus timer samples).
+/// Nothing is mixed in afterwards: [`Entropy::reseed`] exists but has no
+/// callers. See `docs/security-limitations.md`.
 pub struct Entropy {
     drbg: Drbg,
 }

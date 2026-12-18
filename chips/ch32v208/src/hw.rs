@@ -59,8 +59,10 @@ impl PageFlash for HwFlash<'_> {
 /// Random byte source for the authenticator.
 ///
 /// The CH32V208 has no hardware TRNG (same as CH32V203). We seed a SHA-256
-/// DRBG with the chip's factory-programmed 96-bit UID plus boot-time jitter
-/// supplied by the firmware (timer/loop timing samples) and the `extra` bytes.
+/// DRBG with the chip's factory-programmed 96-bit UID (public), the flash size
+/// and the 32 bytes the board gathers at boot. Nothing is mixed in afterwards:
+/// [`Entropy::reseed`] exists but has no callers. See
+/// `docs/security-limitations.md`.
 pub struct Entropy {
     drbg: Drbg,
 }

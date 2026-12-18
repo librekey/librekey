@@ -60,18 +60,35 @@ rewrite the counter. Meaningful protection needs one of:
 
 ## 2. Entropy source on non-ESP32 chips
 
-* CH32V203, STM32F411 and RP2040 have **no hardware TRNG**. The DRBG is seeded
-  at boot from the factory UID (public) plus ADC noise/timing jitter
-  (`boards/*/lib.rs::gather_boot_jitter`, `chips/*/hw.rs::Entropy`). The amount
-  of true entropy in that seed is not auditable; the same code path produces
-  credential keys and PIN tokens on every boot.
+* CH32V203, CH32V208, STM32F411 and RP2040 have **no hardware TRNG**. Their
+  DRBG is seeded once, at boot (`chips/*/hw.rs::Entropy`), from the factory
+  UID (public), the flash size and 32 bytes gathered by the board:
+  * CH32V203 reference board: ADC noise on the floating pin PA1 interleaved
+    with timer samples (`boards/ch32v203-ref/src/lib.rs::gather_boot_jitter`).
+    How much entropy the ADC noise contributes has never been measured.
+  * CH32V208, STM32F411 and RP2040 (the RP2040 also mixes in the flash's
+    unique ID and JEDEC ID, both readable from the outside):
+    `librekey_board::gather_timing_jitter`, which reads a timer around
+    deterministic arithmetic. Reading the code, nothing in it varies from one
+    boot to the next, so the seed is in effect the public UID. This is the
+    result of reading the code, not of a measurement on hardware.
+  Nothing is mixed in later: `Entropy::reseed` exists in all four chip crates
+  but no firmware calls it. The same code path produces credential keys and
+  PIN tokens. **Until a real entropy source has been measured on hardware,
+  these four boards must not hold high-value accounts.** The CH32V307,
+  nRF52840, RP2350 and ESP32 ports use a hardware RNG.
 * **Done**: `Drbg` now ratchets its key after every 32-byte block
   (`SHA256(key || block || label)`) for backtracking resistance and wipes its
   state on drop; runtime secrets are zeroized on drop/replace.
 * **Plan**: add an external TRNG (or a certified noise source on a dedicated
-  ADC channel) for CH32V203-class boards; mix jitter continuously (periodic
-  reseed from the main loop / interrupt timing, not only at boot); consider
-  storing a random seed in OTP at provisioning time.
+  ADC channel) for CH32V203-class boards; measure a real source on hardware
+  before trusting it; mix fresh entropy continuously (periodic reseed from the
+  main loop / interrupt timing, not only at boot); consider storing a random
+  seed in OTP at provisioning time.
+* **CH32V307**: the port has a hardware TRNG and, since 2026-12-18, no
+  software fallback. A TRNG that fails 32 consecutive reads makes `fill` panic
+  so the device stops answering instead of producing predictable keys. The
+  fault path has not been exercised on hardware.
 
 ## 3. Credential storage model and flash wear
 

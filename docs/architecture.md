@@ -181,7 +181,7 @@ response drain). Neither embassy-usb version maintains its own glue copy.
 | `librekey-board-rp2350-pico` | `librekey-rp2350` (`embassy-rp` 0.10, `rp235xa`) | 20 KiB store in the top of the 4 MiB QSPI flash on the Pico 2 (five 4 KiB sectors), hardware TRNG (`Entropy`), KDL-generated `BOARD_INFO`/pins, confirm button GPIO15, LED GPIO25 | `ButtonPlatform` | `firmware/rp2350` adds USB device HID via `librekey-usb`; IMAGE_DEF block + aligned vector table for the RP2350 bootrom |
 | `librekey-board-esp32p4-devkit` | `librekey-esp32p4` (`esp-hal` 1.3, dual-core RV32IMAFC) | 20 KiB store in a 24 KiB `storage` flash partition (custom `0x40/0x00`), hardware RNG, KDL-generated `BOARD_INFO`/pins, confirm button GPIO35 (active low), status LED GPIO2; returns `USB_FS` + GPIO26/27 | `ButtonPlatform` | `firmware/esp32p4` adds USB HID via `Usb::new_fs` + esp-hal OTG driver + `librekey-usb::next` |
 | `librekey-board-ch32v208-devkit` | `librekey-ch32v208` (`ch32-hal`, RV32IMC) | 7.5 KiB compact store in the top of 128 KiB flash (14-page banks + 2 hot pages), UID+boot-jitter DRBG (`Entropy`), KDL-generated `BOARD_INFO`/pins, confirm PA0 (active high), status LED PC13 (active low) | `ButtonPlatform` | `firmware/ch32v208` adds USB HID via `librekey-usb` (usbd); USB-only, BLE radio not driven yet; see `docs/ch32v208.md` |
-| `librekey-board-ch32v307-devkit` | `librekey-ch32v307` (`ch32-hal`, RV32IMAFC) | 20 KiB store in the top of the 236 KiB zero-wait `USR_1` block (16-page banks/hot/large-blob), hardware TRNG (`Entropy` with DRBG fallback), confirm PA0, LED PE11 (active low) | `ButtonPlatform` | `firmware/ch32v307` adds USB OTG FS HID via `librekey-usb`; see `docs/ch32v307.md` |
+| `librekey-board-ch32v307-devkit` | `librekey-ch32v307` (`ch32-hal`, RV32IMAFC) | 20 KiB store in the top of the 236 KiB zero-wait `USR_1` block (16-page banks/hot/large-blob), hardware TRNG (`Entropy`, no software fallback), confirm PA0, LED PE11 (active low) | `ButtonPlatform` | `firmware/ch32v307` adds USB OTG FS HID via `librekey-usb`; see `docs/ch32v307.md` |
 | `librekey-board-nrf52840-dongle` | `librekey-nrf52840` (`embassy-nrf` 0.11 vendored, Cortex-M4F) | 20 KiB store in the top of 1 MiB flash (NVMC, 4 KiB erase sectors, 256 B logical pages), hardware RNG (`embassy_nrf::rng::Rng`), confirm SW1 P1.06 (active low), LED LD1 P0.06 (active low) | `ButtonPlatform` | `firmware/nrf52840` adds USB device HID via `librekey-usb`; ExternalXtal HFCLK, RTC1 time driver (32 768 Hz ticks); USB-only, BLE transport not wired yet; see `docs/nrf52840.md` |
 
 ### Chip ports
@@ -190,7 +190,7 @@ response drain). Neither embassy-usb version maintains its own glue copy.
 | --- | --- | --- | --- |
 | `chips/ch32v203` + `boards/ch32v203-ref` + `firmware/ch32v203` | WCH CH32V203RBT6 (RV32IMAC, 128 KiB flash) | USB HID (`embassy-usb` + `ch32-hal`) | board crate owns store + keypad/OLED/LED platform; firmware only adds USB HID; onboard PIN (`librekey-ui`), 7.5 KiB compact credential store (2 banks × 14 pages + 2 hot pages, embedded LKS v6 state) |
 | `chips/ch32v208` + `boards/ch32v208-devkit` + `firmware/ch32v208` | WCH CH32V208RBT6 (RV32IMC, 128 KiB flash, 64 KiB SRAM, BLE radio) | USB HID (`librekey-usb` + `ch32-hal` `usbd`, PA11/PA12) | compact 7.5 KiB store, UID+boot-jitter DRBG (no hardware TRNG), `ButtonPlatform`, USB-only (BLE not driven — no Rust controller stack); see `docs/ch32v208.md` |
-| `chips/ch32v307` + `boards/ch32v307-devkit` + `firmware/ch32v307` | WCH CH32V307VCT6 (RV32IMAFC, 480 KiB flash, 64 KiB SRAM) | USB OTG FS HID (`librekey-usb` + `ch32-hal` `otg_fs`, PA11/PA12) | 20 KiB store at top of 236 KiB `USR_1`, hardware TRNG (`ch32-hal::rng::Rng` + DRBG fallback), `ButtonPlatform`; see `docs/ch32v307.md` |
+| `chips/ch32v307` + `boards/ch32v307-devkit` + `firmware/ch32v307` | WCH CH32V307VCT6 (RV32IMAFC, 480 KiB flash, 64 KiB SRAM) | USB OTG FS HID (`librekey-usb` + `ch32-hal` `otg_fs`, PA11/PA12) | 20 KiB store at top of 236 KiB `USR_1`, hardware TRNG (`ch32-hal::rng::Rng`, no software fallback), `ButtonPlatform`; see `docs/ch32v307.md` |
 | `chips/nrf52840` + `boards/nrf52840-dongle` + `firmware/nrf52840` | Nordic nRF52840 (ARM Cortex-M4F, 1 MiB flash, 256 KiB SRAM, hardware RNG, BLE) | USB device HID (`librekey-usb` + vendored `embassy-nrf` USB driver), PCA10059 Dongle reference | 20 KiB store at top of flash (NVMC 4 KiB erase sectors), hardware RNG (`embassy_nrf::rng::Rng`), ExternalXtal HFCLK, `ButtonPlatform`, USB-only (BLE not wired — needs `nrf-sdc` + `trouble-host`); see `docs/nrf52840.md` |
 | `chips/esp32` + `boards/esp32-devkit` + `firmware/esp32` | Espressif ESP32 BLE family: RISC-V C2 (RV32IMC, UART0 console), C3 (RV32IMC), C5/C6/C61/H2 (RV32IMAC), Xtensa LX7 S3 (`xtensa-esp32s3-none-elf`, USB Serial/JTAG GPIO20/19, BOOT GPIO0), BLE 5.x | BLE FIDO CTAP2 GATT service (`0xFFFD`) via `esp-radio` BLE controller + `trouble-host` 0.8; USB Serial/JTAG console (UART0 on C2; USB Serial/JTAG + UART0 mirror on C3) | one chip feature selects the HAL/bootloader/DMA/radio features and pin map; board crate owns partition lookup + store + per-chip BOOT platform + console and hands `BT`/`TIMG0` back to the chip-independent firmware; `NativeBle: BleBackend` + `BleSecurityPolicy`; shared `librekey-store`, hardware RNG; see `docs/esp32.md` |
 | `chips/stm32f4` + `boards/stm32f411-blackpill` + `firmware/stm32f411` | ST STM32F411CE (ARM Cortex-M4F, 512 KiB flash, 128 KiB SRAM, USB OTG FS) | USB HID (`embassy-usb` + `embassy-stm32` OTG FS driver, PA11/PA12) | first ARM port; store banks in separate 128 KiB sectors 5/6 plus hot log in sector 7 (`bank_offset` + `erase_size`), UID+jitter DRBG (no hardware TRNG on F411), `ButtonPlatform`; see `docs/stm32f411.md` |
@@ -242,8 +242,12 @@ esp-hal's `.rwtext.checked` flash path linkable; see `docs/esp32.md`.
   `CID(4) | seq (1, bit 7 clear) | payload(59)` (seq wraps at `0x7F`).
   Device responses use the same framing.
 * `CTAPHID_INIT` takes an 8-byte nonce and answers `nonce(8) | CID(4) |
-  protocol 2 | device version(3) | capabilities (CBOR)`.
+  protocol 2 | device version(3) | capabilities `0x0D` (WINK, CBOR, NMSG: no
+  CTAP1/U2F)`.
 * Up to 4 channels, broadcast channel `0xFFFFFFFF` for `INIT`, `PING`.
+* `CTAPHID_CANCEL` itself gets no reply. On the request's own CID, or on the
+  broadcast CID, it cancels the pending request of that transport, which then
+  answers `0x2D`; on any other CID it is ignored.
 * `MAX_MSG = 1024` bytes inbound, `MAX_TX = 1024` bytes outbound.
 * Responses are serialized in `tx_buf` and popped as 64-byte reports with
   `next_packet()`; the caller must drain them before feeding another host
@@ -277,9 +281,13 @@ CTAP status byte — `CTAPHID_ERROR` is reserved for transport errors (and for
 | 0x01 `makeCredential` | `make_credential.rs` | ES256 only, `none` attestation, `excludeList`, `credProtect`, `rk`, `uv`/`pinUvAuthParam` |
 | 0x02 `getAssertion` | `get_assertion.rs` | `allowList` or discoverable credentials in newest-first order, `up=false` silent assertions, credProtect enforcement |
 | 0x08 `getNextAssertion` | `get_assertion.rs` | iterates the assertion set captured by `getAssertion` |
-| 0x04 `getInfo` | `get_info.rs` | `versions=["FIDO_2_0"]`, `extensions=["credProtect"]`, `pinUvAuthProtocols=[2,1]` |
-| 0x06 `clientPIN` | `client_pin.rs` | Protocols 2 (HKDF-SHA-256 + AES-256-CBC) and 1 (direct AES-256-CBC), 8 PIN retries |
-| 0x07 `reset` | `authenticator.rs` | Requires UP, wipes storage and PIN |
+| 0x04 `getInfo` | `get_info.rs` | `versions=["FIDO_2_0"]`, `extensions=["credProtect"]`, `pinUvAuthProtocols=[2,1]`. Advertises `pinUvAuthToken` in clientPIN mode |
+| 0x06 `clientPIN` | `client_pin.rs` | Protocols 2 (HKDF-SHA-256 + AES-256-CBC) and 1 (direct AES-256-CBC), 8 PIN retries. 0x05 and 0x09 take `pinUvAuthParam` as optional; three consecutive wrong PIN values answer `CTAP2_ERR_PIN_AUTH_BLOCKED` until the `Authenticator` is recreated |
+| 0x07 `reset` | `authenticator.rs` | Requires UP, wipes storage and PIN. On a platform whose `has_display()` is `false`, refused with `CTAP2_ERR_NOT_ALLOWED` once 10 s have passed since power-up |
+
+These behaviours were added on 2026-12-18 and are accepted on the host test
+suite only; none has been exercised against a real WebAuthn client. The
+acceptance record is `docs/improvement-plan.md`.
 
 Credential model (current implementation):
 

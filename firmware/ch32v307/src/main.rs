@@ -34,9 +34,11 @@ bind_interrupts!(struct Irqs {
 
 #[embassy_executor::main(entry = "qingke_rt::entry")]
 async fn main(_spawner: Spawner) {
-    let mut cfg = hal::Config::default();
     // 96 MHz from the internal HSI; USB gets 48 MHz from PLL/2.
-    cfg.rcc = hal::rcc::Config::SYSCLK_FREQ_96MHZ_HSI;
+    let cfg = hal::Config {
+        rcc: hal::rcc::Config::SYSCLK_FREQ_96MHZ_HSI,
+        ..Default::default()
+    };
     let p = hal::init(cfg);
 
     #[cfg(feature = "pn532")]

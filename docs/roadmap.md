@@ -6,15 +6,16 @@
   milestone): three new chip/board/firmware stacks behind the shared
   `librekey-usb` + `librekey-store` seams, bringing the tree to fifteen
   firmware targets.
-  * **nRF52840** (Cortex-M4F, 1 MiB flash): `chips/nrf52840` + `chips/board`
-    KDL `nrf52840-dongle` (PCA10059: SW1 P1.06, LD1 P0.06) + `firmware/nrf52840`;
+  * **nRF52840** (Cortex-M4F, 1 MiB flash): `chips/nrf52840` +
+    `boards/nrf52840-dongle` (`boards/nrf52840-dongle.kdl`, PCA10059: SW1 P1.06,
+    LD1 P0.06) + `firmware/nrf52840`;
     vendored `embassy-nrf` 0.11 with USB-driver API shim; ExternalXtal HFCLK,
     20 KiB store at top of flash over NVMC (4 KiB erase sectors), hardware RNG
     (`embassy_nrf::rng::Rng`), PID `0x0008`; USB-only (BLE needs nrf-sdc +
     trouble-host later).
   * **CH32V307** (RV32IMAFC, 480 KiB flash): `chips/ch32v307` +
     `boards/ch32v307-devkit` (PA0/PE11) + `firmware/ch32v307`; `ch32-hal`
-    `otg_fs` USB OTG FS HID, hardware TRNG (`Rng` + DRBG fallback), 20 KiB
+    `otg_fs` USB OTG FS HID, hardware TRNG (`Rng`, no software fallback), 20 KiB
     store at top of the 236 KiB `USR_1` block, PID `0x0007`; code 116 588 /
     241 664 B.
   * **CH32V208** (RV32IMC, 128 KiB flash, BLE radio not driven): `chips/ch32v208`

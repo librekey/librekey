@@ -8,9 +8,9 @@
 //! * `librekey-ble` — FIDO BLE framing (`fido.rs`) and `BleSecurityPolicy`.
 //! * `librekey-esp32` — chip layer: hardware RNG, flash store driver and the
 //!   native BLE backend (`ble::run` + `NativeBle`): `esp-radio` BLE controller
-//!   + `trouble-host` GATT server on the `0xFFFD` FIDO service. The bridge
-//!   performs a synthetic CTAPHID INIT so the unchanged `Router` sees standard
-//!   CTAPHID reports on `TransportId::Ble`.
+//!   together with `trouble-host` as GATT server on the `0xFFFD` FIDO service.
+//!   The bridge performs a synthetic CTAPHID INIT so the unchanged `Router`
+//!   sees standard CTAPHID reports on `TransportId::Ble`.
 //! * `librekey-board` — board abstraction (chip/storage/peripherals traits,
 //!   board platforms, board metadata).
 //! * `librekey-board-esp32-devkit` — the ESP32 devkit board: flash credential
@@ -226,10 +226,10 @@ async fn device_loop(
 
         // 5. Router → BLE backend. Keep one packet back if the channel is
         //    temporarily full so no response report is ever dropped.
-        if let Some(p) = pending_tx {
-            if ble.send_report(&p).is_ok() {
-                pending_tx = None;
-            }
+        if let Some(p) = pending_tx
+            && ble.send_report(&p).is_ok()
+        {
+            pending_tx = None;
         }
         if pending_tx.is_none() {
             while router.next_packet(TransportId::Ble, &mut pkt) {

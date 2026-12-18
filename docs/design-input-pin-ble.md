@@ -300,14 +300,14 @@ type: DATA(主→伴 CTAPHID 64B) / DATA(伴→主 CTAPHID 64B)
 
 ### 5.3 内置后端（MCU 自带 BLE）
 
-**首选落地：ESP32-C3**（`chips/esp32c3` + `firmware/esp32c3`，详见 [`esp32c3.md`](esp32c3.md)），ESP32-C 家族共用同一套代码（仅 chip feature/引脚不同）；CH32V208 等后续按同样接缝移植。
+**首选落地：ESP32-C3**（`chips/esp32` + `firmware/esp32`，原名 `chips/esp32c3` + `firmware/esp32c3`，详见 [`esp32.md`](esp32.md)），ESP32-C 家族共用同一套代码（仅 chip feature/引脚不同）；CH32V208 等后续按同样接缝移植。
 
 * **协议栈组合**：`esp-hal` 1.3 + `esp-radio` 的 BLE 控制器（`BleConnector`，ROM blob）+ `esp-rtos` + `embassy-executor` + `trouble-host` 0.8（纯 Rust host：GATT server、L2CAP、SMP/LE Secure Connections、绑定）。`trouble-host` 启用 `security` 与 `default-packet-pool-mtu-255`。
 * **chip crate 实现 `NativeBle: BleBackend`**：静态 `embassy-sync` 通道（`RX_REPORTS`/`TX_REPORTS`/`CONTROLS`，各 64 字节报告）连接同步的固件主循环与异步 BLE 任务；`Signal` 传递 `set_discoverable`/`pairing_io`/`pairing_passkey`/`unbind_all`。GATT 服务（`0xFFFD`）与 SMP 事件处理都在 chip crate 的 `ble` 模块，固件只写板级胶水（按钮、控制台、`BleSecurityPolicy` 驱动循环）。
 * **GATT**：`fidoControlPoint`（写/无响应写，authenticated，512 B）、`fidoStatus`（notify，authenticated）、`fidoControlPointLength`（读，512）、`fidoServiceRevisionBitfield`（读/写，`0x20`）。除 trouble 宏的 `permissions(authenticated)` 外，处理写入前再校验 `SecurityLevel::encrypted() && authenticated()`。
 * **配对**：由 `BleBackend::pairing_io` 回答 IO 能力。无屏无键盘的最小板上 `KeyboardOnly` → Passkey Entry：主机显示 6 位码，固件通过 USB Serial/JTAG 控制台读取 6 位数字（30 s 超时/取消则 `Reject`），经 `pairing_passkey(code)` 交给栈的 `pass_key_input`；`DisplayYesNo` 板才允许 Numeric Comparison 确认（`pass_key_confirm`），能力不匹配时 `pass_key_cancel`，禁止 Just Works。
 * **绑定存储的限制**：`trouble-host` 0.8 只有内存绑定表（无持久化 `BondStore` trait），重启后需重新配对，`reset`/`unbind_all` 通过 `remove_bond_information` 清空 RAM 表。持久化到独立 Flash 区为后续工作；ESP32-C3 的 `storage` 分区目前只存 `librekey-store` 凭据快照（与 CH32V203 相同的双 bank 格式，已抽为共享 crate `crates/librekey-store`）。
-* **地址**：当前用硬件 RNG 生成的静态随机地址（每启动一次，最高两位置位），尚未实现 RPA/IRK 轮换（见 §5.5 与 `docs/esp32c3.md` 已知限制）。
+* **地址**：当前用硬件 RNG 生成的静态随机地址（每启动一次，最高两位置位），尚未实现 RPA/IRK 轮换（见 §5.5 与 `docs/esp32.md` 已知限制）。
 * **传输现实**：ESP32-C3 只有固定功能 USB Serial/JTAG（CDC-ACM），无 USB-OTG/USB HID，因此 BLE 是唯一主机传输；控制台仅用于日志与配对码输入。CH32V208 若同时带 USB，则 USB + BLE 双传输天然满足 §6。
 
 ### 5.4 协议与分帧（FIDO over BLE 帧，bridge 到内部 CTAPHID）
@@ -354,7 +354,7 @@ FidoFrameAssembler → CtapBleBridge ──(内部 64B CTAPHID 报告)──> Ro
 1. **每传输独立 Link**：`CtapHidLink` 拥有自己的 `channels[4]`、`rx` 重组缓冲、`tx` 队列、keepalive 计时；由 `Router` 驱动 `handle_packet(report, now)`（入站）和 `next_packet()`（出站）。链路层不感知 CTAP2。
 2. **共享一个 Engine**：`Authenticator`（建议重命名/拆分为 `CtapEngine`）保留一份：状态、PIN、`pending`、`pin_token`、`key_agreement`、`last_assertion`。Engine 的 `Pending` 带 `origin: (TransportId, cid)`，完成时把 CTAPHID 响应投递回对应 Link。
 3. **单 pending**：同一时刻整个设备只允许一个等待用户的操作（跨传输也一样）。当 pending 属于 (Usb, cid1) 时：
-   * 同 Link 的 `CTAPHID_CANCEL`（匹配 cid1）→ 取消该 pending；
+   * 同 Link 的 `CTAPHID_CANCEL`（匹配 cid1，或广播 CID `0xFFFFFFFF`）→ 取消该 pending，`CANCEL` 报文本身不应答；其余 CID 上的 `CANCEL` 忽略（2026-12-18 实现，已通过 host 测试验收，见 [`improvement-plan.md`](improvement-plan.md)）；
    * 其他传输/通道发来的 CTAP2 命令 → 返回 `CTAPHID_ERR_CHANNEL_BUSY`（或 CTAP2 层面的 busy，按规范选择），不打断当前提示；
    * `INIT` / `PING` / `WINK` 仍可在任意链路上响应（不触碰 pending）。
 4. **提示显示来源**：`Prompt` 带 `transport` 字段；有屏幕时显示 `USB`/`BLE` 图标与"将确认来自 BLE 的请求"，防止在 USB 上发起操作、在 BLE 上被钓鱼确认。无屏幕时用不同 LED 节奏区分（USB 慢闪、BLE 快闪）。
@@ -400,7 +400,7 @@ impl Router<_, _> {
 
 | 配置 | `up` | `uv` | `clientPin` | `pinUvAuthProtocols` | 说明 |
 | --- | --- | --- | --- | --- | --- |
-| 仅客户机 PIN（默认，当前行为） | true | false | `pin_set` 布尔（已设置 PIN 时 true） | [2, 1] | 请求 `uv:true` 需 pinUvAuthParam |
+| 仅客户机 PIN（默认，当前行为） | true | false | `pin_set` 布尔（已设置 PIN 时 true） | [2, 1] | 请求 `uv:true` 需 pinUvAuthParam；`getInfo` 另声明 `pinUvAuthToken: true`（2026-12-18 实现，已通过 host 测试验收，见 [`improvement-plan.md`](improvement-plan.md)） |
 | 内置 PIN | true | true | 省略或 false | 省略或保持（对 host 无意义） | 请求 `uv:true` 触发设备端 PIN |
 | 内置 PIN + 指纹（将来） | true | true | 省略 | 省略 | 指纹失败可回退 PIN（可配置） |
 
@@ -450,7 +450,7 @@ impl Router<_, _> {
 | P2：内置 PIN | LKS2 状态快照（`uv_mode`）；内置 PIN 首次设置/验证/修改/阻塞；`getInfo` 选项矩阵；单次错误返回 `PIN_INVALID`；键盘/屏幕驱动（`librekey-ui` 或 `chips/ch32v203/ui`）；host 测试覆盖 | host 测试新增 PIN 流程全过；固件在带 OLED+键盘的参考板上可用；用户手动验收 UI |
 | P3：传输拆分与 Router | 把 CTAPHID 链接层从 `Authenticator` 拆出（`CtapHidLink` + `CtapEngine` + `Router`）；单 USB 链路回归通过 | 现有 host 测试 + 新增多传输仿真测试全绿；固件行为无回归 |
 | P4a：BLE 公共层 + 伴生后端 | `librekey-ble`：`BleBackend` trait、`BleReportAssembler`/`Splitter`、`BleSecurityPolicy`、伴生帧协议（host 模拟两端测试）；伴生 MCU 固件（FIDO BLE GATT 服务 + LE Secure Connections + 绑定/广播）；CH32V203 通过 UART 接入伴生后端 + Router | 公共层 host 测试全绿；BLE HIL 通过；浏览器/系统 WebAuthn 可经 BLE 完成注册与登录；记录硬件与配对流程（`docs/ble.md`） |
-| P4b：BLE 内置后端 | **ESP32-C3 先行**（`chips/esp32c3` + `firmware/esp32c3`，esp-radio BLE + trouble-host）：`NativeBle`、FIDO GATT 服务、SMP 配对（KeyboardOnly Passkey Entry 经串口输码）、`CtapBleBridge` 复用 Router，core 零改动；后续扩展到 ESP32-C2/C6 与 CH32V208，并补绑定持久化 / RPA | ESP32-C3 固件编译链接通过、host 测试全绿、串口/按键/配对流程可用；真实硬件 HIL 与 WebAuthn 流程由用户验收（详见 `docs/esp32c3.md`）；绑定持久化与 RPA 为已知限制 |
+| P4b：BLE 内置后端 | **ESP32-C3 先行**（`chips/esp32` + `firmware/esp32`，esp-radio BLE + trouble-host）：`NativeBle`、FIDO GATT 服务、SMP 配对（KeyboardOnly Passkey Entry 经串口输码）、`CtapBleBridge` 复用 Router，core 零改动；后续扩展到 ESP32-C2/C6 与 CH32V208，并补绑定持久化 / RPA | ESP32-C3 固件编译链接通过、host 测试全绿、串口/按键/配对流程可用；真实硬件 HIL 与 WebAuthn 流程由用户验收（详见 `docs/esp32.md`）；绑定持久化与 RPA 为已知限制 |
 | P5：高级 UI | WYSIWYS（显示完整的 RP ID、用户名、操作），本地设置菜单（修改 PIN、解绑 BLE、恢复出厂），指纹接口预留 | 用户手动验收；威胁模型文档更新 |
 
 ### 待决问题

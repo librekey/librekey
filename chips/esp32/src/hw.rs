@@ -24,11 +24,10 @@ impl Entropy {
 
     /// Fill `out` with hardware random bytes.
     pub fn fill(&mut self, out: &mut [u8]) {
-        let mut chunks = out.chunks_exact_mut(4);
-        for c in &mut chunks {
-            c.copy_from_slice(&self.rng.random().to_le_bytes());
+        let (chunks, rem) = out.as_chunks_mut::<4>();
+        for c in chunks {
+            *c = self.rng.random().to_le_bytes();
         }
-        let rem = chunks.into_remainder();
         if !rem.is_empty() {
             let word = self.rng.random().to_le_bytes();
             rem.copy_from_slice(&word[..rem.len()]);
@@ -63,7 +62,7 @@ impl HwFlash {
         >,
         base: usize,
     ) -> Self {
-        debug_assert!(base % SECTOR_SIZE == 0);
+        debug_assert!(base.is_multiple_of(SECTOR_SIZE));
         Self { region, base }
     }
 

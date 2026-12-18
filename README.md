@@ -4,8 +4,8 @@ A hardware **passkey / FIDO2 authenticator** written in Rust: a portable,
 `no_std` CTAPHID + CTAP2 protocol core (`librekey-core`) plus chip ports that
 only have to provide flash storage, randomness and user presence.
 
-Fifteen firmwares are supported across two ISAs (RISC-V and ARM), on nine MCU
-families:
+Fifteen firmwares are supported across three ISAs (RISC-V, ARM and Xtensa),
+on nine MCU families:
 
 * **WCH CH32V203** (QingKe V4B, RV32IMAC, USB HID) using
   [`ch32-hal`](https://github.com/ch32-rs/ch32-hal) — keypad/OLED board UI,
@@ -43,16 +43,22 @@ families:
   the dedicated USB Full-Speed pins (GPIO26/27), hardware RNG, credential
   store in a dedicated 24 KiB `storage` flash partition; see `docs/esp32.md`.
 * **STM32F411CE** (ARM Cortex-M4F, 512 KiB flash, USB OTG FS HID) using
-  `embassy-stm32` — "Black Pill" board: credential store in two dedicated
-  128 KiB flash sectors, UID+jitter DRBG entropy, KEY button + PC13 LED
-  (`ButtonPlatform`, see `docs/stm32f411.md`).
+  `embassy-stm32` — "Black Pill" board: credential store in three dedicated
+  128 KiB flash sectors (two snapshot banks and the hot log), UID+jitter DRBG
+  entropy, KEY button + PC13 LED (`ButtonPlatform`, see `docs/stm32f411.md`).
 * **Raspberry Pi RP2040** (ARM Cortex-M0+, Raspberry Pi Pico, USB device HID)
   using `embassy-rp` — credential store in the top 20 KiB of the 2 MiB QSPI
   flash (cold banks + hot metadata, one 4 KiB sector each), flash-UID+JEDEC+jitter DRBG entropy,
   GPIO15 button + GPIO25 LED (`ButtonPlatform`, see `docs/rp2040.md`).
+* **Raspberry Pi RP2350** (ARM Cortex-M33, Raspberry Pi Pico 2, USB device
+  HID) using `embassy-rp` — credential store in the top 20 KiB of the 4 MiB
+  QSPI flash (the same five-sector layout as the RP2040 port), hardware TRNG,
+  GPIO15 button + GPIO25 LED (`ButtonPlatform`).
 
 > Status: working prototype. The protocol core passes the host end-to-end
-> test suite; all fifteen firmwares build and link. ESP32-C3 on the LuatOS
+> test suite (269 tests). A clean build on 2026-12-18 links all 15 firmware
+> variants; the CH32V203 image fits its flash budget with 80 bytes to spare
+> (see `docs/improvement-plan.md`). ESP32-C3 on the LuatOS
 > CORE-ESP32-C3 board has been flashed and its console boot log verified, but
 > end-to-end host pairing/WebAuthn and the CH32V203 / CH32V208 / CH32V307 /
 > STM32F411 / RP2040 / RP2350 / nRF52840 boards still await real-hardware
@@ -68,7 +74,7 @@ families:
 crates/
   librekey-core/     Portable no_std FIDO2/CTAP2 core (CBOR, P-256, AES, SHA-256,
                      CTAPHID link + Router, CTAP2 commands, PIN protocols 1 & 2
-                     and onboard PIN (LKS v6 state snapshot + hot metadata log), resident credential table, stateless credential IDs)
+                     and onboard PIN (LKS v7 state snapshot + hot metadata log), resident credential table, stateless credential IDs)
   librekey-store/    Shared two-bank snapshot + hot-record log flash credential
                      store (no_std, host-tested with NOR-semantics fake flash)
   librekey-ble/      Backend-agnostic BLE building blocks (BleBackend seam,
@@ -113,7 +119,7 @@ chips/
                      DRBG entropy, USB IDs (PID 0x0006) + HID desc
   ch32v307/          CH32V307 chip layer: 20 KiB store at top of 236 KiB
                      USR_1 block, ch32-hal otg_fs (PA11/PA12), hardware TRNG
-                     entropy (+ DRBG fallback), USB IDs (PID 0x0007) + HID desc
+                     entropy (no software fallback), USB IDs (PID 0x0007) + HID desc
   nrf52840/          nRF52840 chip layer: 20 KiB store at top of 1 MiB flash
                      over NVMC, embassy-nrf hardware RNG entropy, embassy-nrf
                      USB driver, USB IDs (PID 0x0008) + HID desc
@@ -124,7 +130,7 @@ chips/
                      pairing), per-chip CHIP_NAME and BLE device name
   stm32f4/           STM32F4 (ARM Cortex-M4F) chip layer: store geometry in
                      flash sectors 5–7 (two bank sectors + one hot-log sector), HwFlash
-                     over embassy-stm32, UID+jitter DRBG, USB IDs + HID desc
+                     over embassy-stm32, UID+jitter DRBG, USB IDs (PID 0x0009) + HID desc
   rp/                RP2040 (ARM Cortex-M0+) chip layer: store in top 20 KiB
                      of 2 MiB QSPI flash (one 4 KiB sector per bank/hot log), HwFlash
                      over embassy-rp, UID/JEDEC+jitter DRBG, USB IDs + HID desc
@@ -221,15 +227,21 @@ docs/                Architecture, porting guide, CH32V203 / CH32V208 /
 
 | Area | Support |
 | --- | --- |
-| Transport | CTAPHID over 64-byte HID reports: INIT, PING, MSG, LOCK, WINK, CBOR, CANCEL, ERROR, KEEPALIVE |
+| Transport | CTAPHID over 64-byte HID reports: INIT, PING, WINK, CBOR, CANCEL, ERROR, KEEPALIVE. MSG (CTAP1/U2F) and LOCK are not implemented and are answered with `ERR_INVALID_CMD`. A CANCEL on the broadcast CID cancels the pending request of that transport; a CANCEL is never answered itself |
 | CTAP2 | `authenticatorGetInfo`, `authenticatorMakeCredential`, `authenticatorGetAssertion`, `authenticatorGetNextAssertion`, `authenticatorClientPIN` (protocols 2 and 1), `authenticatorReset`, `authenticatorLargeBlobs` (0x0C), `authenticatorConfig` (0x0D, `toggleAlwaysUv` / `setMinPINLength`) |
 | Credentials | ES256 (`-7`) with P-256 / SHA-256, `excludeList` / `allowList`. Discoverable (resident) credentials occupy one of 8 resident table slots in the flash snapshot. Non-discoverable credentials are stateless: private key, RP hash, credProtect level and credBlob are AES-256-CBC encrypted and HMAC-SHA256 authenticated into a 145-byte credential ID with the device key, so they consume no slots and do not touch flash on registration. All assertions report the authenticator's global signature counter. |
 | Extensions | `credProtect` levels 1–3, `hmac-secret` (PIN protocol 1/2, one or two 32-byte salts), `credBlob` (≤32 bytes), `largeBlobKey`, `minPinLength` (only for RP IDs whitelisted by `setMinPINLength`) |
-| PIN | 8 retries, `getPINRetries`, `getKeyAgreement`, `setPIN`, `changePIN`, `getPINToken`, `getPinUvAuthTokenUsingPinWithPermissions` (0x09; permission bits mc/ga/cm/be/lbw/acfg, RP-ID binding, 30 s idle timeout, permissions reduced to `lbw` after UP), protocol 1 (AES-256-CBC) and protocol 2 (HKDF + AES-256-CBC, `pinUvAuthProtocols = [2, 1]`) |
+| PIN | 8 retries, `getPINRetries`, `getKeyAgreement`, `setPIN`, `changePIN`, `getPINToken`, `getPinUvAuthTokenUsingPinWithPermissions` (0x09; permission bits mc/ga/cm/be/lbw/acfg, RP-ID binding, 30 s idle timeout, permissions reduced to `lbw` after UP), protocol 1 (AES-256-CBC) and protocol 2 (HKDF + AES-256-CBC, `pinUvAuthProtocols = [2, 1]`). `getPINToken` and 0x09 accept a request without `pinUvAuthParam`, as CTAP 2.1 specifies. `getInfo` advertises `pinUvAuthToken` in clientPIN mode. Three consecutive wrong PINs answer `CTAP2_ERR_PIN_AUTH_BLOCKED` until power cycle |
+| Reset | Touch-confirmed `authenticatorReset`. On boards without a display it is refused with `CTAP2_ERR_NOT_ALLOWED` once 10 s have passed since power-up |
 | Attestation | `packed` self-attestation (ES256 signed by the credential key; no device-unique batch certificate yet) |
 | Large blobs | Serialized large-blob array persisted in state (max 1024 bytes, chunked get/set with integrity check), `getInfo` option `largeBlobs=true` in clientPIN mode (false in internal-PIN mode, where no `pinUvAuthToken` can be obtained) |
-| Storage | Atomic snapshot commits (power loss safe), versioned LKS v6 snapshot (legacy LKS5 accepted), 3314-byte max snapshot, two 4 KiB banks + 4 KiB hot-record log (CH32V203: 7.5 KiB compact geometry) |
+| Storage | Atomic snapshot commits (power loss safe), versioned LKS v7 snapshot (legacy LKS v6 and v5 accepted on load), 2288-byte max snapshot (3314 bytes where the large-blob array is embedded, i.e. on storage without a dedicated blob region such as the STM32F411), two 4 KiB banks + 4 KiB hot-record log (CH32V203: 7.5 KiB compact geometry) |
 | User presence | Non-blocking poll with CTAPHID keepalives every 100 ms and a 30 s timeout |
+
+The reset window, the PIN lockout, the optional `pinUvAuthParam`, the
+`pinUvAuthToken` option and the broadcast-CANCEL rule were added on 2026-12-18.
+They are verified by the host test suite only: none has been exercised against
+a real WebAuthn client (see `docs/improvement-plan.md`).
 
 Not implemented yet: device-unique attestation certificates (basic/packed
 `x5c`), enterprise attestation (`enableEnterpriseAttestation` returns
@@ -239,7 +251,9 @@ secrets (optional CTAP 2.1 refinements). See `docs/roadmap.md`.
 
 ## Try it on the host
 
-Requires a stable Rust toolchain.
+Requires a stable Rust toolchain. The tree was last measured with Rust 1.100.1,
+the version CI installs; there is no `rust-toolchain.toml`, so a local build may
+use another release.
 
 ```sh
 # Protocol core unit tests (CBOR, crypto, state serialization)
@@ -301,7 +315,7 @@ Everyday build / test / package / flash tasks are wrapped in a
 | `just boards` / `board-check` / `board-field <profile> <field>` | List KDL board profiles, validate all `boards/*.kdl`, or print one field (e.g. `flash.mode`) |
 | `just check-esp32-all` | `cargo check` the ESP32 chip layer for all seven chips (six RISC-V + Xtensa S3) |
 | `just build-esp32p4` | Build the ESP32-P4 USB-HID firmware (`riscv32imafc-unknown-none-elf`) |
-| `just build-all` / `build-stm32` / `build-rp` / `build-rp2350` | Build all twelve firmwares, or the ARM STM32F411 / RP2040 / RP2350 firmware alone |
+| `just build-all` / `build-stm32` / `build-rp` / `build-rp2350` | Build all fifteen firmwares, or the ARM STM32F411 / RP2040 / RP2350 firmware alone |
 | `just size` | Show ELF section sizes (uses `llvm-size` when available) |
 | `just package` | Build all firmwares and bundle `dist/librekey-<version>-<rev>.tar.gz` |
 | `just flash-ch32` | Flash CH32V203 with `probe-rs` (`--chip CH32V203RBT6`), then reset |
@@ -342,7 +356,8 @@ Prerequisites: Rust stable, the `riscv32imc-unknown-none-elf` target
 ```sh
 # From the workspace root:
 cargo build -p librekey-fw-ch32v203 --release --target riscv32imc-unknown-none-elf
-# Output: target/riscv32imc-unknown-none-elf/release/librekey-ch32v203 (~93 KiB)
+# Output: target/riscv32imc-unknown-none-elf/release/librekey-ch32v203
+# (123,312 bytes of flash in a clean build: 80 bytes under the code-region budget)
 
 # Or from the firmware directory (uses firmware/ch32v203/.cargo/config.toml):
 cd firmware/ch32v203
@@ -438,7 +453,9 @@ local IRK persist in the flash bond log and advertise via RPA.
 The input-confirmation, on-device PIN, BLE transport and multi-transport
 routing design is in `docs/design-input-pin-ble.md`; implementation status,
 test counts, firmware sizes and next steps are tracked in
-`docs/development-progress.md`.
+`docs/development-progress.md`. The improvement work that followed the
+2026-12-18 review, with its acceptance status, is tracked in
+[`docs/improvement-plan.md`](docs/improvement-plan.md).
 
 ## Security notes
 
@@ -452,11 +469,17 @@ test counts, firmware sizes and next steps are tracked in
   private keys, PIN hash, PIN tokens, session keys) is wiped on drop with
   volatile zeroization, and the SHA-256 DRBG ratchets its key after every
   output block.
-* The CH32V203 / STM32F411 / RP2040 have **no hardware TRNG**. Entropy is
-  derived from the factory UID plus boot-time ADC/timing jitter feeding a
-  SHA-256 DRBG (`librekey-core::crypto::Drbg`). The ESP32 RISC-V family uses the
-  chip's hardware RNG (`esp-hal::rng::Rng`). A production build should add an
-  external TRNG to non-ESP32 boards.
+* The CH32V203 / CH32V208 / STM32F411 / RP2040 have **no hardware TRNG**.
+  Their keys come from a SHA-256 DRBG (`librekey-core::crypto::Drbg`) seeded
+  once at boot from the factory UID plus 32 board bytes, with no later
+  reseed. On CH32V208, STM32F411 and RP2040 those bytes come from
+  `gather_timing_jitter`, which reads a timer around deterministic code: by
+  code reading it is not a source of boot-to-boot entropy, so the seed is
+  effectively the chip UID (this was not measured on hardware). Only the
+  CH32V203 reference board mixes in ADC noise. The CH32V307, nRF52840, RP2350
+  and ESP32 ports use the hardware RNG. The four DRBG-only boards must not
+  hold high-value accounts until a real entropy source is added; see
+  `docs/security-limitations.md`.
 * The flash state snapshot (including the device key and resident private
   keys) is protected only by a per-page CRC32: there is no snapshot MAC or
   rollback counter, so read-out and replay/rollback attacks are not mitigated
@@ -473,9 +496,6 @@ test counts, firmware sizes and next steps are tracked in
   there is no secure boot. Do not ship this for high-value accounts as-is
   (details and hardening plan: `docs/security-limitations.md`).
 
-## License
-
-MIT OR Apache-2.0
 ## Build the ESP32-P4 firmware (USB HID)
 
 The ESP32-P4 is a dual-core RV32IMAFC with USB 2.0 OTG but no BLE radio, so
@@ -498,3 +518,7 @@ espflash flash --chip esp32p4 --partition-table firmware/esp32p4/partitions.csv 
 
 See `docs/esp32.md` for the architecture and bring-up notes.
 
+## License
+
+MIT OR Apache-2.0. The licence texts are in [LICENSE-MIT](LICENSE-MIT) and
+[LICENSE-APACHE-2.0](LICENSE-APACHE-2.0).

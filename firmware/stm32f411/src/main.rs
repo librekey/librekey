@@ -9,8 +9,8 @@
 //! * `librekey-board` — board abstraction (chip/storage/peripherals traits,
 //!   board platforms, board metadata).
 //! * `librekey-board-stm32f411-blackpill` — the STM32F411CEU6 "Black Pill"
-//!   board: flash credential store, TRNG-backed entropy, KEY button (PA0)
-//!   platform and status LED (PC13).
+//!   board: flash credential store, UID-seeded DRBG entropy (the STM32F411
+//!   has no hardware TRNG), KEY button (PA0) platform and status LED (PC13).
 //! * This crate only adds the transport: USB OTG FS HID (D- = PA11,
 //!   D+ = PA12, internal FS PHY) and a 5 ms/event loop driving `Router`.
 //!

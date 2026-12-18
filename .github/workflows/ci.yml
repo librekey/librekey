@@ -7,6 +7,11 @@ on:
 env:
   CARGO_TERM_COLOR: always
 
+permissions:
+  contents: read
+
+# `toolchain:` is explicit so CI does not build with whatever `stable` is on
+# the day; the flash size budgets below were measured with 1.100.1.
 jobs:
   host-tests:
     name: Host tests, fmt, clippy
@@ -15,6 +20,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
+          toolchain: "1.100.1"
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
       - name: Check formatting
@@ -66,10 +72,14 @@ jobs:
             pkg: librekey-fw-rp2040
             target: thumbv6m-none-eabi
             args: ""
+            # The vendored embassy-rp emits two rustc warnings that can only be
+            # silenced by editing vendor/, which this project does not do.
+            clippy_allows: "-A deprecated -A unstable_name_collisions"
           - name: rp2350
             pkg: librekey-fw-rp2350
             target: thumbv8m.main-none-eabihf
             args: ""
+            clippy_allows: "-A deprecated -A unstable_name_collisions"
           - name: esp32c2
             pkg: librekey-fw-esp32
             target: riscv32imc-unknown-none-elf
@@ -107,15 +117,29 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         if: matrix.name != 'esp32s3'
         with:
+          toolchain: "1.100.1"
           targets: ${{ matrix.target }}
       - uses: dtolnay/rust-toolchain@stable
         if: matrix.name == 'esp32s3'
+        with:
+          toolchain: "1.100.1"
       - name: Install Xtensa Rust toolchain (ESP32-S3)
         if: matrix.name == 'esp32s3'
         run: |
           cargo install espup --locked
           espup install --targets esp32s3
+          rustup component add clippy --toolchain esp
       - uses: Swatinem/rust-cache@v2
+      - name: Clippy (firmware, chip and board crates)
+        if: matrix.name != 'esp32s3'
+        run: >-
+          cargo clippy -p ${{ matrix.pkg }} --target ${{ matrix.target }}
+          ${{ matrix.args }} -- -D warnings ${{ matrix.clippy_allows }}
+      - name: Clippy (firmware, chip and board crates, Xtensa)
+        if: matrix.name == 'esp32s3'
+        run: |
+          source "$HOME/export-esp.sh"
+          cargo +esp clippy -p ${{ matrix.pkg }} --target ${{ matrix.target }} ${{ matrix.args }} -Zbuild-std=core,alloc -- -D warnings
       - name: Build release firmware
         if: matrix.name != 'esp32s3'
         run: cargo build -p ${{ matrix.pkg }} --release --target ${{ matrix.target }} ${{ matrix.args }}

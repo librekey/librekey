@@ -61,7 +61,9 @@ board_field() {
 inputs=("$ch32_elf" "$esp32_elf" "$partitions")
 [[ -n "$stm32_elf" ]] && inputs+=("$stm32_elf")
 [[ -n "$rp_elf" ]] && inputs+=("$rp_elf")
-inputs+=("${extra_elfs[@]}")
+# `${arr[@]+"${arr[@]}"}` keeps an empty array silent under `set -u` on bash 3.2
+# (macOS /bin/bash), where "${arr[@]}" of an empty array is an unbound variable.
+inputs+=(${extra_elfs[@]+"${extra_elfs[@]}"})
 for f in "${inputs[@]}"; do
     if [[ ! -f "$f" ]]; then
         echo "error: missing input file: $f (run 'just build' first)" >&2
@@ -78,7 +80,7 @@ cp "$esp32_elf" "$stage/librekey-esp32c3.elf"
 cp "$partitions" "$stage/partitions.csv"
 [[ -n "$stm32_elf" ]] && cp "$stm32_elf" "$stage/librekey-stm32f411.elf"
 [[ -n "$rp_elf" ]] && cp "$rp_elf" "$stage/librekey-rp2040.elf"
-for i in "${!extra_chips[@]}"; do
+for i in ${!extra_chips[@]+"${!extra_chips[@]}"}; do
     cp "${extra_elfs[$i]}" "$stage/librekey-${extra_chips[$i]}.elf"
 done
 cp README.md "$stage/README.md"
@@ -123,8 +125,8 @@ fi
 # other chips come from the optional <chip>=<elf> pairs).
 esp32_chips=(esp32c3)
 esp32_elfs=("$esp32_elf")
-esp32_chips+=("${extra_chips[@]}")
-esp32_elfs+=("${extra_elfs[@]}")
+esp32_chips+=(${extra_chips[@]+"${extra_chips[@]}"})
+esp32_elfs+=(${extra_elfs[@]+"${extra_elfs[@]}"})
 if command -v espflash >/dev/null 2>&1; then
     for i in "${!esp32_chips[@]}"; do
         chip="${esp32_chips[$i]}"
@@ -140,7 +142,7 @@ if command -v espflash >/dev/null 2>&1; then
         if [[ -n "$mode" && "$mode" != "default" ]]; then
             flash_mode=(--flash-mode "$mode")
         fi
-        if espflash save-image --chip "$chip" "${flash_mode[@]}" --merge --partition-table "$partitions" \
+        if espflash save-image --chip "$chip" ${flash_mode[@]+"${flash_mode[@]}"} --merge --partition-table "$partitions" \
             "$elf" "$merged"; then
             echo "$chip: wrote $(basename "$merged") via espflash"
         else

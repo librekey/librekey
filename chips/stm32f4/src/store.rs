@@ -50,9 +50,9 @@ pub const HOT_OFFSET: usize = BANK_STRIDE * BANKS;
 pub const CODE_BYTES: usize = STORE_OFFSET;
 
 const _: () = {
-    assert!(STORE_OFFSET % SECTOR_SIZE == 0);
-    assert!(BANK_STRIDE % SECTOR_SIZE == 0);
+    assert!(STORE_OFFSET.is_multiple_of(SECTOR_SIZE));
+    assert!(BANK_STRIDE.is_multiple_of(SECTOR_SIZE));
     assert!(BANK_PAGES * FLASH_PAGE_SIZE <= SECTOR_SIZE);
-    assert!(HOT_OFFSET % SECTOR_SIZE == 0);
+    assert!(HOT_OFFSET.is_multiple_of(SECTOR_SIZE));
     assert!(STORE_OFFSET + BANK_STRIDE * BANKS + SECTOR_SIZE <= FLASH_BYTES);
 };

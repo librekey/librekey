@@ -8,8 +8,9 @@
 //!   exposes the CH32V307 hardware TRNG (`Entropy`) and the USB identity.
 //!
 //! The CH32V307 (QingKe V4F, RV32IMAFC) has a hardware true random number
-//! generator: [`hw::Entropy`] reads it directly (with a DRBG fallback if a
-//! seed/clock fault persists). Its USB FS interface on PA11/PA12 is an OTG
+//! generator: [`hw::Entropy`] reads it directly. A TRNG that keeps failing
+//! halts the device; there is no software fallback to a predictable source.
+//! Its USB FS interface on PA11/PA12 is an OTG
 //! controller (`ch32-hal::otg_fs`), unlike the USBD device block on
 //! CH32V203/CH32V208.
 

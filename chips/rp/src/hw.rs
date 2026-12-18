@@ -16,9 +16,10 @@ pub type HwFlash<'d> = librekey_rp_common::HwFlash<'d, FLASH_BYTES, STORE_OFFSET
 /// Random byte source for the authenticator.
 ///
 /// RP2040 has no hardware TRNG. We seed a SHA-256 DRBG from the external
-/// flash's 64-bit unique ID, its JEDEC ID and boot-time timing jitter
-/// supplied by the board, adding fresh jitter through [`Entropy::reseed`].
-/// For production, pair with an external TRNG or noise source.
+/// flash's 64-bit unique ID, its JEDEC ID and the 32 bytes the board gathers
+/// at boot. Nothing is mixed in afterwards: [`Entropy::reseed`] exists but has
+/// no callers. For production, pair with an external TRNG or noise source;
+/// see `docs/security-limitations.md`.
 pub struct Entropy {
     drbg: Drbg,
 }
