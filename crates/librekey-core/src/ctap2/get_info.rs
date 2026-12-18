@@ -75,6 +75,10 @@ pub(crate) fn handle<S: Storage, P: Platform>(
     // 4: options. Internal-PIN mode advertises uv=true and clientPin=false;
     // clientPIN mode advertises clientPin reflecting whether a PIN is set and
     // pinUvAuthToken for its permission-scoped tokens (subcommand 0x09).
+    // Keys are written in the CTAP2 canonical order (CTAP 2.1 §6: lower major
+    // type, shorter length, then byte-wise lexical order): rk, up, [uv], plat,
+    // alwaysUv, authnrCfg, clientPin, largeBlobs, [pinUvAuthToken]. Chrome and
+    // libfido2 reject the whole response when map keys are out of order.
     let internal = auth.state.uv_internal();
     w.uint(4).cbor()?;
     w.map(8).cbor()?;
@@ -95,10 +99,10 @@ pub(crate) fn handle<S: Storage, P: Platform>(
     ];
     w.raw(RK_TRUE).cbor()?;
     w.raw(UP_TRUE).cbor()?;
+    if internal {
+        w.raw(UV_TRUE).cbor()?;
+    }
     w.raw(PLAT_FALSE).cbor()?;
-    w.raw(K_CLIENT_PIN).cbor()?;
-    w.bool(if internal { false } else { auth.state.pin_set })
-        .cbor()?;
     w.raw(K_ALWAYS_UV).cbor()?;
     w.bool(auth.state.always_uv).cbor()?;
     // authenticatorConfig and largeBlobs need a pinUvAuthToken, which the host
@@ -106,11 +110,12 @@ pub(crate) fn handle<S: Storage, P: Platform>(
     // do not advertise them as usable.
     w.raw(K_AUTHNR_CFG).cbor()?;
     w.bool(!internal).cbor()?;
+    w.raw(K_CLIENT_PIN).cbor()?;
+    w.bool(if internal { false } else { auth.state.pin_set })
+        .cbor()?;
     w.raw(K_LARGE_BLOBS).cbor()?;
     w.bool(!internal).cbor()?;
-    if internal {
-        w.raw(UV_TRUE).cbor()?;
-    } else {
+    if !internal {
         w.raw(PIN_UV_AUTH_TOKEN_TRUE).cbor()?;
     }
 
@@ -128,28 +133,31 @@ pub(crate) fn handle<S: Storage, P: Platform>(
     for t in &transports[..transport_count] {
         w.text(t).cbor()?;
     }
-    // 10: algorithms (ES256)
+    // 10: algorithms (ES256). Entry keys in canonical order: "alg" (3 bytes)
+    // sorts before "type" (4 bytes).
     w.raw(&[
-        0x0A, 0x81, 0xA2, 0x64, 0x74, 0x79, 0x70, 0x65, 0x6A, 0x70, 0x75, 0x62, 0x6C, 0x69, 0x63,
-        0x2D, 0x6B, 0x65, 0x79, 0x63, 0x61, 0x6C, 0x67, 0x26,
+        0x0A, 0x81, 0xA2, 0x63, 0x61, 0x6C, 0x67, 0x26, 0x64, 0x74, 0x79, 0x70, 0x65, 0x6A, 0x70,
+        0x75, 0x62, 0x6C, 0x69, 0x63, 0x2D, 0x6B, 0x65, 0x79,
     ])
     .cbor()?;
     // 0x0B: maxSerializedLargeBlobArray
     w.raw(&[0x0B, 0x19, 0x04, 0x00]).cbor()?;
-    // 0x0C: minPINLength (current minimum set by authenticatorConfig)
+    // 0x0C: forcePINChange
     w.uint(0x0C).cbor()?;
-    w.uint(auth.state.min_pin_length as u64).cbor()?;
-    // 0x0D: firmwareVersion
-    w.raw(&[0x0D, 0x1A, 0x00, 0x01, 0x00, 0x00]).cbor()?;
-    // 0x0E: forcePINChange
-    w.uint(0x0E).cbor()?;
     w.bool(auth.state.force_pin_change).cbor()?;
+    // 0x0D: minPINLength (current minimum set by authenticatorConfig)
+    w.uint(0x0D).cbor()?;
+    w.uint(auth.state.min_pin_length as u64).cbor()?;
+    // 0x0E: firmwareVersion
+    w.raw(&[0x0E, 0x1A, 0x00, 0x01, 0x00, 0x00]).cbor()?;
     // 0x0F: maxCredBlobLength
     w.raw(&[0x0F, 0x18, 0x20]).cbor()?;
     // 0x10: maxRPIDsForSetMinPINLength
     w.raw(&[0x10, 0x02]).cbor()?;
-    // 0x13: remainingDiscoverableCredentials
-    w.uint(0x13).cbor()?;
+    // 0x14: remainingDiscoverableCredentials. Key numbers 0x0C..0x14 follow
+    // CTAP 2.1 Proposed Standard (2021-06-15): 0x13 is `certifications`,
+    // which this device does not report.
+    w.uint(0x14).cbor()?;
     w.uint(remaining as u64).cbor()?;
 
     Ok(w.len())

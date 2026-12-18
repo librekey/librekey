@@ -58,9 +58,14 @@ fn get_info_reports_expected_capabilities() {
         matches!(&opts, Value::Map(items) if items.len() == 8),
         "clientPIN mode advertises exactly eight options: {opts:?}"
     );
+    // Key numbers per CTAP 2.1 Proposed Standard (2021-06-15): 0x0B
+    // maxSerializedLargeBlobArray, 0x0C forcePINChange, 0x0D minPINLength,
+    // 0x0F maxCredBlobLength, 0x10 maxRPIDsForSetMinPINLength and 0x14
+    // remainingDiscoverableCredentials. Chrome gives up on the whole response
+    // when a key holds a value of the wrong type (it reads 0x0C as a bool).
     assert_eq!(info.at(0x0B).as_u64(), Some(1024));
-    assert_eq!(info.at(0x0C).as_u64(), Some(4));
-    assert_eq!(info.at(0x0E).as_bool(), Some(false));
+    assert_eq!(info.at(0x0C).as_bool(), Some(false));
+    assert_eq!(info.at(0x0D).as_u64(), Some(4));
     assert_eq!(info.at(0x0F).as_u64(), Some(32));
     assert_eq!(info.at(0x10).as_u64(), Some(2));
 
@@ -71,7 +76,79 @@ fn get_info_reports_expected_capabilities() {
     assert_eq!(info.at(9).as_array().unwrap()[0].as_text(), Some("usb"));
     let alg = &info.at(10).as_array().unwrap()[0];
     assert_eq!(alg.get_text("alg").unwrap().as_i64(), Some(-7));
-    assert_eq!(info.at(0x13).as_u64(), Some(MAX_CREDENTIALS as u64));
+    assert_eq!(info.at(0x14).as_u64(), Some(MAX_CREDENTIALS as u64));
+
+    // CTAP 2.1 §6: the keys of every map are in canonical order (major type,
+    // then length, then byte-wise). Chrome and libfido2 discard the whole
+    // response otherwise; the two maps where an encoder goes wrong are the
+    // options (shorter names first) and the algorithm parameters ("alg" is
+    // shorter than "type").
+    assert_sorted_maps(&info, "getInfo");
+    let option_keys: Vec<&str> = match &opts {
+        Value::Map(items) => items.iter().map(|(k, _)| k.as_text().expect("text key")).collect(),
+        _ => unreachable!(),
+    };
+    assert_eq!(
+        option_keys,
+        ["rk", "up", "plat", "alwaysUv", "authnrCfg", "clientPin", "largeBlobs", "pinUvAuthToken"]
+    );
+    assert_eq!(
+        *alg,
+        Value::Map(vec![
+            (Value::Text("alg".into()), Value::Int(-7)),
+            (Value::Text("type".into()), Value::Text("public-key".into())),
+        ])
+    );
+}
+
+/// The keys of every map in every response the authenticator emits are in
+/// canonical order (CTAP 2.1 §6).
+#[test]
+fn responses_are_canonical_cbor() {
+    let mut va = VirtualAuthenticator::new(b"canonical-seed", 4096);
+    let sorted = |bytes: &[u8], path: &str| assert_sorted_maps(&Value::parse(bytes), path);
+
+    // clientPIN getKeyAgreement: the COSE key map is keyed 1, 3, -1, -2, -3.
+    let get_key_agreement = encode(|w| {
+        w.map(2)?;
+        w.uint(1)?;
+        w.uint(2)?;
+        w.uint(2)?;
+        w.uint(0x02)?;
+        Ok(())
+    });
+    sorted(&va.ctap2(0x06, &get_key_agreement).unwrap(), "clientPIN/getKeyAgreement");
+
+    let mut client = setup_pin(&mut va, 2, "123456");
+
+    // makeCredential: fmt / authData / attStmt (alg, sig), largeBlobKey and
+    // unsigned extension outputs (credBlob, hmac-secret, minPinLength).
+    let mut mc = McReq::new(RP, b"canonical");
+    mc.rk = true;
+    mc.uv = true;
+    mc.cred_protect = Some(2);
+    mc.cred_blob = Some(b"a credential blob".to_vec());
+    mc.hmac_secret = true;
+    mc.large_blob_key = true;
+    mc.cdh = cdh(0x10);
+    mc.pin = Some(client.pin_auth(&mc.cdh));
+    sorted(&va.ctap2(0x01, &mc.to_cbor()).unwrap(), "makeCredential");
+
+    // getAssertion: descriptor (id, type), user (id, name, displayName),
+    // largeBlobKey and unsigned extension outputs.
+    client.get_token(&mut va, "123456").unwrap();
+    let mut ga = GaReq::new(RP, cdh(0x11));
+    ga.uv = true;
+    ga.pin = Some(client.pin_auth(&ga.cdh));
+    ga.ext_raw = Some(encode(|w| {
+        w.map(2)?;
+        w.text("credBlob")?;
+        w.bool(true)?;
+        w.text("largeBlobKey")?;
+        w.bool(true)?;
+        Ok(())
+    }));
+    sorted(&va.ctap2(0x02, &ga.to_cbor()).unwrap(), "getAssertion");
 }
 
 #[test]
@@ -228,7 +305,7 @@ fn resident_credentials_discoverable_and_ordered() {
     // getInfo shows remaining discoverable slots = free resident table slots;
     // the non-resident credential is stateless and consumes none.
     let info = Value::parse(&va.get_info().unwrap());
-    assert_eq!(info.at(0x13).as_u64(), Some((MAX_CREDENTIALS - 2) as u64));
+    assert_eq!(info.at(0x14).as_u64(), Some((MAX_CREDENTIALS - 2) as u64));
 }
 
 #[test]
@@ -717,7 +794,7 @@ fn user_presence_keepalive_cancel_and_timeout() {
 
 fn remaining_slots(va: &mut VirtualAuthenticator) -> u64 {
     Value::parse(&va.get_info().unwrap())
-        .at(0x13)
+        .at(0x14)
         .as_u64()
         .unwrap()
 }
@@ -802,7 +879,7 @@ fn reset_clears_pin_and_credentials() {
         info.at(4).get_text("clientPin").unwrap().as_bool(),
         Some(false)
     );
-    assert_eq!(info.at(0x13).as_u64(), Some(MAX_CREDENTIALS as u64));
+    assert_eq!(info.at(0x14).as_u64(), Some(MAX_CREDENTIALS as u64));
 
     let ga = GaReq::new(RP, cdh(0x60));
     expect_err(va.ctap2(0x02, &ga.to_cbor()), CtapError::NoCredentials);
@@ -842,7 +919,7 @@ fn state_persists_across_reboot() {
         info.at(4).get_text("clientPin").unwrap().as_bool(),
         Some(true)
     );
-    assert_eq!(info.at(0x13).as_u64(), Some((MAX_CREDENTIALS - 1) as u64));
+    assert_eq!(info.at(0x14).as_u64(), Some((MAX_CREDENTIALS - 1) as u64));
 
     // PIN token is RAM-only: the old one must not work after reboot.
     let mut ga2 = GaReq::new(RP, cdh(0x71));
@@ -1628,8 +1705,8 @@ fn authenticator_config_min_pin_length_and_always_uv() {
     assert_eq!(Value::parse(&resp), Value::Map(vec![]));
 
     let info = Value::parse(&va.get_info().unwrap());
-    assert_eq!(info.at(0x0C).as_u64(), Some(8));
-    assert_eq!(info.at(0x0E).as_bool(), Some(true));
+    assert_eq!(info.at(0x0D).as_u64(), Some(8));
+    assert_eq!(info.at(0x0C).as_bool(), Some(true));
 
     // makeCredential minPinLength extension: returned for the authorized RP only.
     let mut mc = McReq::new(RP, b"minpin-user");
@@ -1659,7 +1736,7 @@ fn authenticator_config_min_pin_length_and_always_uv() {
     );
     client.change_pin(&mut va, "123456", "12345678").unwrap();
     let info = Value::parse(&va.get_info().unwrap());
-    assert_eq!(info.at(0x0E).as_bool(), Some(false));
+    assert_eq!(info.at(0x0C).as_bool(), Some(false));
 
     // toggleAlwaysUv (changePIN invalidated the earlier token: fetch a new ACFG token).
     client
@@ -1806,7 +1883,7 @@ fn stateless_credentials_lift_slot_limit_and_detect_tampering() {
 
     // Resident table is untouched.
     let info = Value::parse(&va.get_info().unwrap());
-    assert_eq!(info.at(0x13).as_u64(), Some(MAX_CREDENTIALS as u64));
+    assert_eq!(info.at(0x14).as_u64(), Some(MAX_CREDENTIALS as u64));
     assert!((MAX_CRED_ID_LEN as u64) >= WRAPPED_CRED_ID_LEN as u64);
     const { assert!(MAX_STATE_LEN <= 4096) };
 

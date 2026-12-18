@@ -7,6 +7,9 @@ use librekey_core::ui::{LedMode, UiProfile, render};
 use librekey_host::value::Value;
 use librekey_host::{HostError, RecordedPrompt, VirtualAuthenticator, encode};
 
+mod common;
+use common::assert_sorted_maps;
+
 const RP: &str = "example.com";
 
 fn mc_uv(rp: &str, cdh: u8) -> Vec<u8> {
@@ -610,4 +613,18 @@ fn internal_mode_get_info_does_not_advertise_token_only_features() {
     assert_eq!(opts.get_text("clientPin").unwrap().as_bool(), Some(false));
     assert_eq!(opts.get_text("authnrCfg").unwrap().as_bool(), Some(false));
     assert_eq!(opts.get_text("largeBlobs").unwrap().as_bool(), Some(false));
+
+    // Onboard-PIN mode: the keys are still in canonical order (CTAP 2.1 §6);
+    // `uv` follows `up` because the two-letter names sort first. Chrome and
+    // libfido2 reject the response otherwise, which used to make this mode
+    // invisible to them.
+    assert_sorted_maps(&info, "getInfo");
+    let option_keys: Vec<&str> = match &opts {
+        Value::Map(items) => items.iter().map(|(k, _)| k.as_text().expect("text key")).collect(),
+        _ => unreachable!(),
+    };
+    assert_eq!(
+        option_keys,
+        ["rk", "up", "uv", "plat", "alwaysUv", "authnrCfg", "clientPin", "largeBlobs"]
+    );
 }

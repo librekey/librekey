@@ -332,6 +332,49 @@ pub fn expect_err<T: std::fmt::Debug>(r: Result<T, HostError>, expected: CtapErr
     }
 }
 
+/// Encode one map key the way CTAP puts it on the wire.
+///
+/// CTAP 2.1 §6 orders the keys of every map by major type, then by length,
+/// then byte-wise. With minimally encoded integers that is the same as
+/// comparing these encodings byte by byte (so `"alg"` sorts before `"type"`,
+/// and `-1` before `-2`).
+pub fn encoded_map_key(key: &Value) -> Vec<u8> {
+    match key {
+        Value::Uint(v) => encode(|w| w.uint(*v)),
+        Value::Int(v) => encode(|w| w.int(*v)),
+        Value::Text(s) => encode(|w| w.text(s)),
+        Value::Bytes(b) => encode(|w| w.bytes(b)),
+        Value::Bool(b) => encode(|w| w.bool(*b)),
+        Value::Null => encode(|w| w.null()),
+        other => panic!("maps keyed by {other:?} do not occur in CTAP2"),
+    }
+}
+
+/// Assert that every map inside `value` has strictly increasing keys.
+///
+/// Chrome ("Map keys must be strictly monotonically increasing …") and
+/// libfido2 (`ctap_check_cbor`) discard a whole response when a single map is
+/// out of order, which is why the authenticator's encoders are held to it.
+pub fn assert_sorted_maps(value: &Value, path: &str) {
+    match value {
+        Value::Map(items) => {
+            for pair in items.windows(2) {
+                let (a, b) = (encoded_map_key(&pair[0].0), encoded_map_key(&pair[1].0));
+                assert!(a < b, "{path}: key {a:02x?} must sort before {b:02x?}");
+            }
+            for (key, item) in items {
+                assert_sorted_maps(item, &format!("{path}/{key:?}"));
+            }
+        }
+        Value::Array(items) => {
+            for (index, item) in items.iter().enumerate() {
+                assert_sorted_maps(item, &format!("{path}[{index}]"));
+            }
+        }
+        _ => {}
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Platform side of clientPIN (used by several tests)
 // ---------------------------------------------------------------------------

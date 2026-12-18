@@ -44,7 +44,7 @@ fn damage_snapshots(flash: &mut FakeFlash) {
 
 fn remaining_slots(va: &mut FlashVa) -> u64 {
     Value::parse(&va.get_info().unwrap())
-        .at(0x13)
+        .at(0x14)
         .as_u64()
         .unwrap()
 }
