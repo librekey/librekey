@@ -353,8 +353,12 @@ pub(crate) fn start<S: Storage, P: Platform>(
         } else {
             auth.state.creds[idx as usize].cred_protect()
         };
+        // CTAP 2.1 §6.2.2 step 7. Level 2 (userVerificationOptionalWith-
+        // CredentialIDList) is dropped only when the request carries no
+        // allowList *and* the "uv" bit is false; level 3 (userVerification-
+        // Required) always needs UV.
         match protect {
-            2 if !allow_list_present => continue,
+            2 if !uv && !allow_list_present => continue,
             3 if !uv => {
                 blocked_by_uv = true;
                 continue;

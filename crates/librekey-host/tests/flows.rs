@@ -537,7 +537,7 @@ fn cred_protect_levels_flow() {
         Some(cred3.cred_id.as_slice())
     );
 
-    // Level 2: only accessible when the credential ID is in allowList.
+    // Level 2 (userVerificationOptionalWithCredentialIDList).
     client.get_token(&mut va, "123456").unwrap();
     let mut mc2 = McReq::new(RP, b"cp2");
     mc2.rk = true;
@@ -549,7 +549,14 @@ fn cred_protect_levels_flow() {
     let cred2 = parse_auth_data(Value::parse(&r).at(2).as_bytes().unwrap())
         .cred
         .unwrap();
-    // (level-3 cred hides discoverable lookup without UV anyway; check via allowList)
+
+    // Without an allowList a verified request may use the level-2 credential
+    // too (CTAP 2.1 §6.2.2 step 7 drops it only when "uv" is false). Both
+    // credentials are applicable, newest first: the level-2 credential was
+    // bound last, so it comes first and the level-3 one is next in the
+    // sequence — the order a browser walks when the user signs in without a
+    // username. (Dropping the level-2 credential left the level-3 one as the
+    // single, silent answer.)
     client.get_token(&mut va, "123456").unwrap();
     let mut ga_l2_no_list = GaReq::new(RP, cdh(0x54));
     ga_l2_no_list.uv = true;
@@ -557,6 +564,12 @@ fn cred_protect_levels_flow() {
     let resp = Value::parse(&va.ctap2(0x02, &ga_l2_no_list.to_cbor()).unwrap());
     assert_eq!(
         resp.at(1).get_text("id").unwrap().as_bytes(),
+        Some(cred2.cred_id.as_slice())
+    );
+    assert_eq!(resp.at(5).as_u64(), Some(2), "numberOfCredentials");
+    let next = Value::parse(&va.ctap2(0x08, &[0xa0]).unwrap());
+    assert_eq!(
+        next.at(1).get_text("id").unwrap().as_bytes(),
         Some(cred3.cred_id.as_slice())
     );
 
@@ -575,6 +588,56 @@ fn cred_protect_levels_flow() {
     let mut mc_bad = McReq::new(RP, b"cpbad");
     mc_bad.cred_protect = Some(4);
     expect_err(va.ctap2(0x01, &mc_bad.to_cbor()), CtapError::InvalidOption);
+}
+
+/// credProtect level 2 (`userVerificationOptionalWithCredentialIDList`) needs
+/// user verification only when the request has no allowList (CTAP 2.1 §6.2.2
+/// step 7). Browsers bind passkeys with this level by default, so dropping the
+/// credential from every verified allowList-less request broke signing in
+/// without a username: Chrome's passkey was created, yet the device answered
+/// CTAP2_ERR_NO_CREDENTIALS.
+#[test]
+fn cred_protect_level_2_without_allow_list_is_usable_when_verified() {
+    let mut va = VirtualAuthenticator::new(b"cp2-seed", 4096);
+    let mut client = setup_pin(&mut va, 2, "123456");
+    let mut mc = McReq::new(RP, b"cp2-only");
+    mc.rk = true;
+    mc.uv = true;
+    mc.cred_protect = Some(2);
+    mc.cdh = cdh(0x60);
+    mc.pin = Some(client.pin_auth(&mc.cdh));
+    let r = va.ctap2(0x01, &mc.to_cbor()).unwrap();
+    let cred = parse_auth_data(Value::parse(&r).at(2).as_bytes().unwrap())
+        .cred
+        .unwrap();
+
+    // No allowList and no verification: the credential stays hidden.
+    expect_err(
+        va.ctap2(0x02, &GaReq::new(RP, cdh(0x61)).to_cbor()),
+        CtapError::NoCredentials,
+    );
+
+    // Named in the allowList, touch alone is enough.
+    let mut ga_named = GaReq::new(RP, cdh(0x62));
+    ga_named.allow = Some(vec![cred.cred_id.clone()]);
+    let resp = Value::parse(&va.ctap2(0x02, &ga_named.to_cbor()).unwrap());
+    assert_eq!(
+        resp.at(1).get_text("id").unwrap().as_bytes(),
+        Some(cred.cred_id.as_slice())
+    );
+    assert!(!parse_auth_data(resp.at(2).as_bytes().unwrap()).uv());
+
+    // No allowList, but verified.
+    client.get_token(&mut va, "123456").unwrap();
+    let mut ga_verified = GaReq::new(RP, cdh(0x63));
+    ga_verified.uv = true;
+    ga_verified.pin = Some(client.pin_auth(&ga_verified.cdh));
+    let resp = Value::parse(&va.ctap2(0x02, &ga_verified.to_cbor()).unwrap());
+    assert_eq!(
+        resp.at(1).get_text("id").unwrap().as_bytes(),
+        Some(cred.cred_id.as_slice())
+    );
+    assert!(parse_auth_data(resp.at(2).as_bytes().unwrap()).uv());
 }
 
 #[test]
