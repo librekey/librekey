@@ -146,7 +146,12 @@ impl KeypadScanner {
             return None;
         }
 
+        // A long press needs the key to be down for the whole time. `stable`
+        // lags the raw mask by the debounce time, so after a pause in scanning
+        // (a flash commit, a signature) it can still name a key the user
+        // released long ago; the raw sample tells the two apart.
         if let Some(k) = self.current
+            && raw == self.stable
             && !self.long_fired
             && now_ms.saturating_sub(self.press_start_ms) >= LONG_PRESS_MS
         {
